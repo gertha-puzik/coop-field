@@ -38,6 +38,7 @@ export function ItemGrantForm({
         playerName: p.name,
         login: p.login,
         weight: c.weight,
+        maxWeight: c.maxWeight ?? 30,
       })),
     ),
     selection = choices.filter((c) =>
@@ -55,7 +56,7 @@ export function ItemGrantForm({
         sum + (items.find((i) => i.id === r.itemId)?.weight || 0) * r.quantity,
       0,
     ),
-    overweight = selection.filter((c) => c.weight + added > 30 + 1e-7),
+    overweight = selection.filter((c) => c.weight + added > c.maxWeight + 1e-7),
     invalid = rows.some(
       (r) =>
         !items.some((i) => i.id === r.itemId) ||
@@ -210,7 +211,7 @@ export function ItemGrantForm({
                       ?.characters || []
                   ).map((c) => ({
                     value: c.id,
-                    label: `${c.name} · вес ${c.weight}/30`,
+                    label: `${c.name} · вес ${c.weight}/${c.maxWeight}`,
                   }))}
                   onChange={(value) => {
                     if (selection[0])
@@ -250,7 +251,7 @@ export function ItemGrantForm({
                       <span>
                         {c.playerName}
                         <small>
-                          {c.name} · {c.weight}/30
+                          {c.name} · {c.weight}/{c.maxWeight}
                         </small>
                       </span>
                     </label>

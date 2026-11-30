@@ -6,6 +6,8 @@ import { CONTROL_ROWS } from "../simulator/components/key-hint";
 import { GameChat } from "./game-chat";
 import { WorldItems } from "./world-items";
 import { usePlayerStats } from "./use-player-stats";
+import { SkillsHud, SkillsPanel } from "./skills-panel";
+import skillsStyle from "./skills-panel.module.css";
 import { PlayerStatsHud, PlayerStatsDetails } from "./player-stats";
 import statsStyle from "./player-stats.module.css";
 import { InventoryPanel } from "./inventory-panel";
@@ -14,6 +16,7 @@ import s from "./game-hud.module.css";
 export type GameHudProps = {
   characterId?: string;
   canSprintRef: RefObject<boolean>;
+  skillSpeedRef: RefObject<{land:number;swim:number}>;
   characterName: string;
   editorOpen: boolean;
   lines: CoopChatMessage[];
@@ -67,13 +70,13 @@ function BookIcon() {
 }
 export function GameHud(props: GameHudProps) {
   const [panel, setPanel] = useState<
-      "inventory" | "settings" | "controls" | "stats" | null
+      "inventory" | "settings" | "controls" | "stats" | "skills" | null
     >(null),
     [settingsTab, setSettingsTab] = useState<"basic" | "advanced" | "log">(
       "basic",
     ),
     [selected, setSelected] = useState(0);
-  const stats = usePlayerStats(props.canSprintRef, props.characterId, props.meId);
+  const stats = usePlayerStats(props.canSprintRef, props.skillSpeedRef, props.characterId, props.meId);
   const inventory = useInventory(props.characterId, props.meId),
     close = () => setPanel(null),
     panelRef = useRef(panel),
@@ -123,11 +126,12 @@ export function GameHud(props: GameHudProps) {
         return;
       }
       if (isInput) return;
-      if (event.code === "KeyB") {
+      if (event.code === "KeyB" || event.code === "KeyT") {
+        const next = event.code === "KeyB" ? "inventory" : "skills";
         event.preventDefault();
         event.stopImmediatePropagation();
         if (!event.repeat)
-          setPanel((old) => (old === "inventory" ? null : "inventory"));
+          setPanel((old) => (old === next ? null : next));
         return;
       }
       const digit = /^(?:Digit|Numpad)([1-5])$/.exec(event.code);
@@ -237,7 +241,8 @@ export function GameHud(props: GameHudProps) {
         blocked={!!panel && panel !== "inventory"}
       />
       <PlayerStatsHud stats={stats} onOpen={() => setPanel("stats")} />
-      {panel === "settings" || panel === "controls" || panel === "stats" ? (
+      {!props.editorOpen && <SkillsHud key={props.characterId} skills={stats?.skills} onOpen={() => setPanel("skills")} />}
+      {panel === "settings" || panel === "controls" || panel === "stats" || panel === "skills" ? (
         <div
           className={s.modalBackdrop}
           onPointerDown={(event) => {
@@ -250,17 +255,17 @@ export function GameHud(props: GameHudProps) {
             aria-modal="true"
             aria-labelledby="game-dialog-title"
             data-game-dialog
-            className={panel === "stats" ? `${s.dialog} ${statsStyle.details}` : s.dialog}
+            className={`${s.dialog} ${panel === "stats" ? statsStyle.details : panel === "skills" ? skillsStyle.window : ""}`}
           >
             <header>
               <h2 id="game-dialog-title">
-                {panel === "settings" ? "Настройки" : panel === "stats" ? "Подробнее" : "Управление"}
+                {panel === "settings" ? "Настройки" : panel === "stats" ? "Подробнее" : panel === "skills" ? "Навыки" : "Управление"}
               </h2>
               <button type="button" onClick={close} aria-label="Закрыть окно">
                 ×
               </button>
             </header>
-            {panel === "stats" ? <PlayerStatsDetails stats={stats} characterId={props.characterId} /> : panel === "controls" ? (
+            {panel === "skills" ? <SkillsPanel stats={stats} /> : panel === "stats" ? <PlayerStatsDetails stats={stats} characterId={props.characterId} /> : panel === "controls" ? (
               <>
                 <p className={s.lead}>Всё необходимое для путешествия</p>
                 <dl className={s.keys}>

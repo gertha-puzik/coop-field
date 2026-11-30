@@ -24,7 +24,7 @@ import { hasPermission } from "./access-roles.js";
 import { activeCharacter, attachSprite } from "./accounts.js";
 import { statusLabelOf, defaultStatusId } from "./statuses.js";
 import { isAfk, touchActivity } from "./presence.js";
-import { spendEnergy, statsRules } from "./inventory-store.js";
+import { spendEnergy, statsRules, skillView } from "./inventory-store.js";
 import { hungerState } from "./hunger.js";
 import { atmoAnchor } from "./atmo.js";
 import { locationFromRoom, locationRoom, knownLocation, placeOf, locationCatalogue } from "./location-world.js";
@@ -599,6 +599,7 @@ function adminOccupancy() {
         accountLogin: acc ? String(acc.login || "") : null,
         accountId: acc?.id || null,
         locationLabel: cat.locationId ? withTestLocation(cat.locationId,()=>`${placeOf(testMap,cat.locationId).zoneName} · ${placeOf(testMap,cat.locationId).name}`) : null,
+        skills: acc && cat.characterId && cat.locationId ? skillView(acc.id,cat.characterId) : null,
         accountRole: acc ? (acc.role === "admin" ? "admin" : "registered") : null,
       });
     }

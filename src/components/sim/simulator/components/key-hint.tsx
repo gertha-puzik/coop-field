@@ -41,6 +41,7 @@ export const CONTROL_ROWS: readonly Row[] = IS_ELYRIA
       { keys: ['Пробел'], label: 'присесть, отпустить — прыжок' },
       { keys: ['[', ']'], label: 'повернуть обзор' },
       { keys: ['Enter'], label: 'чат' },
+      { keys: ['T'], label: 'открыть навыки' },
       { keys: ['B / И'], label: 'открыть инвентарь' },
       { keys: ['1–5'], label: 'выбрать слот хотбара' },
       { keys: ['Shift + ЛКМ'], label: 'перенести предмет в хотбар или обратно' },

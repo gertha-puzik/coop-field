@@ -112,11 +112,10 @@ export async function handleInventoryHttp(req, res) {
               accountId: a.id,
               login: a.login,
               name: a.profile?.displayName || a.login,
-              characters: (a.characters || []).map((c) => ({
-                id: c.id,
-                name: c.name,
-                weight: inventoryView(a.id, c.id).weight,
-              })),
+              characters: (a.characters || []).map((c) => {
+                const {weight,maxWeight}=inventoryView(a.id,c.id);
+                return {id:c.id,name:c.name,weight,maxWeight};
+              }),
             })),
         });
     }

@@ -41,7 +41,7 @@ export type ItemRecipient = {
   accountId: string;
   login: string;
   name: string;
-  characters: { id: string; name: string; weight: number }[];
+  characters: { id: string; name: string; weight: number; maxWeight?:number }[];
 };
 export const itemSprite = (url: string) =>
   url.startsWith("/cfg/") ? httpOrigin() + url : url;

@@ -5,6 +5,7 @@ import path from "node:path";
 import { DATA_DIR } from "./config.js";
 import { DEFAULT_STATS_RULES, parseStatsRules, settleStats, comfortBonus } from "./player-stats.js";
 import { recoveryRanges, presenceOf } from "./presence.js";
+import { DEFAULT_SKILL_RULES, SKILL_IDS, SKILL_MAX, advanceSkill, emptySkill, parseSkillRules } from "./skills.js";
 import { writeFileAtomic } from "./atomic-file.js";
 export const BAG_SLOTS = 10,
   HOTBAR_SLOTS = 5,
@@ -47,11 +48,91 @@ function commit(next) {
   writeFileAtomic(file, JSON.stringify(next));
   store = next;
 }
+const training = new Map();
+export const skillRules = () => store.skillRules || DEFAULT_SKILL_RULES;
+const bonusFor = (key, id) => (store.playerStats?.[key]?.skills?.[id]?.level ?? 0) * skillRules()[id].bonus;
+const energyLimit = key => 100 + bonusFor(key,"energy");
+const weightLimit = key => MAX_WEIGHT + units(bonusFor(key,"carry"))/100;
+
+export function skillView(accountId, characterId) {
+  const key = keyOf(accountId,characterId);
+  return Object.fromEntries(SKILL_IDS.map(id=>{
+    const {level,progress} = store.playerStats?.[key]?.skills?.[id] ?? emptySkill();
+    return [id,{level,progress,bonus:bonusFor(key,id)}];
+  }));
+}
+
+function gainSkill(stats,id,amount,full) {
+  if (!amount) return stats;
+  const row = advanceSkill(stats.skills?.[id],skillRules()[id],amount,full);
+  return {...stats,skills:{...stats.skills,[id]:row}};
+}
+
+export function flushSkillTraining(now = Date.now(), force = true) {
+  const playerStats = {...store.playerStats};
+  const committed = [];
+  for (const [key, row] of training) {
+    const stats = persistedStats(key,now);
+    const next = gainSkill(gainSkill(gainSkill(gainSkill(stats,"land",row.land),"swim",row.swim),
+      "carry",row.carry),"carry",row.full,true);
+    const reached = SKILL_IDS.some(id=>(next.skills?.[id]?.level ?? 0) !== (stats.skills?.[id]?.level ?? 0) ||
+      (next.skills?.[id]?.progress ?? 0) !== (stats.skills?.[id]?.progress ?? 0));
+    if (!force && now-row.since < 10000 && !reached) continue;
+    playerStats[key] = next;
+    committed.push(key);
+  }
+  if (!committed.length) return;
+  commit({...store,playerStats});
+  for (const key of committed) training.delete(key);
+}
+
+export function trainActiveSkills(cat, seconds, now, movement) {
+  const key = keyOf(cat.accountId,cat.characterId);
+  const skills = store.playerStats?.[key]?.skills;
+  const rule = skillRules().carry;
+  const inventory = store.inventories[key];
+  const weight = inventory ? weightUnits(inventory) : 0;
+  const capacity = units(weightLimit(key));
+  const carry = (skills?.carry?.level ?? 0) < SKILL_MAX && weight >= capacity*rule.load/100;
+  const land = movement === "land" && (skills?.land?.level ?? 0) < SKILL_MAX;
+  const swim = movement === "swim" && (skills?.swim?.level ?? 0) < SKILL_MAX;
+  if (!land && !swim && !carry) return;
+  const row = training.get(key) ?? {land:0,swim:0,carry:0,full:0,since:now};
+  if (land) row.land += seconds;
+  if (swim) row.swim += seconds;
+  if (carry) row[weight >= capacity && movement ? "full" : "carry"] += seconds;
+  training.set(key,row);
+}
+
+export function saveSkillRules(raw) {
+  const rules = parseSkillRules(raw);
+  if (!rules) return null;
+  flushSkillTraining();
+  const now = Date.now();
+  const playerStats = Object.fromEntries(Object.keys(store.playerStats || {}).map(key=>[
+    key,persistedStats(key,now),
+  ]));
+  commit({...store,skillRules:rules,playerStats});
+  return rules;
+}
+
+export function setCharacterSkill(accountId,characterId,id,level) {
+  if (!SKILL_IDS.includes(id) || !Number.isInteger(level) || level < 0 || level > SKILL_MAX) return false;
+  flushSkillTraining();
+  const key = keyOf(accountId,characterId);
+  const stats = persistedStats(key,Date.now());
+  const energy = id === "energy" ? Math.min(stats.energy,100+level*skillRules().energy.bonus) : stats.energy;
+  setPlayerStats(key,{...stats,energy,skills:{...stats.skills,[id]:{...emptySkill(),level}}});
+  return true;
+}
+
 export const statsRules = () => store.statsRules || DEFAULT_STATS_RULES;
 const persistedStats = (key, now, rules = statsRules()) => {
   const old = store.playerStats?.[key];
   const accountId = key.slice(0, key.indexOf(":"));
-  return settleStats(old, rules, now, old ? recoveryRanges(accountId, old.at, now) : []);
+  const max = energyLimit(key);
+  const next = settleStats(old, rules, now, old ? recoveryRanges(accountId, old.at, now) : [], max);
+  return next.energy <= max ? next : {...next,energy:max};
 };
 function setPlayerStats(key, stats) {
   commit({ ...store, playerStats: { ...store.playerStats, [key]: stats } });
@@ -89,7 +170,8 @@ export function statsView(accountId, characterId, now = Date.now()) {
   const stats = persistedStats(key, now, rules);
   if (!store.playerStats?.[key]) setPlayerStats(key, stats);
   return {
-    energy: stats.energy, comfort: stats.comfort,
+    energy: stats.energy, maxEnergy: energyLimit(key), comfort: stats.comfort,
+    skills: skillView(accountId,characterId), skillRules: skillRules(),
     bonus: comfortBonus(stats.comfort, rules),
     recovering: ["away", "resting"].includes(presenceOf(accountId, now)),
     rules,
@@ -107,7 +189,7 @@ export function spendEnergy(accountId, characterId, cost, now = Date.now()) {
   const key = keyOf(accountId, characterId);
   const stats = persistedStats(key, now);
   if (stats.energy < cost) return false;
-  setPlayerStats(key, { ...stats, energy: stats.energy - cost });
+  setPlayerStats(key, gainSkill({...stats, energy:stats.energy-cost},"energy",cost));
   return true;
 }
 
@@ -115,7 +197,8 @@ export function drainEnergy(accountId, characterId, cost, now) {
   if (!cost) return;
   const key = keyOf(accountId, characterId);
   const stats = persistedStats(key, now);
-  if (stats.energy > 0) setPlayerStats(key, { ...stats, energy: Math.max(0, stats.energy - cost) });
+  const spent = Math.min(stats.energy,cost);
+  if (spent > 0) setPlayerStats(key, gainSkill({...stats,energy:stats.energy-spent},"energy",spent));
 }
 
 export function setCharacterStat(accountId, characterId, stat, value) {
@@ -126,7 +209,7 @@ export function setCharacterStat(accountId, characterId, stat, value) {
   const stats = persistedStats(key, now);
   setPlayerStats(key, {
     ...stats,
-    [stat]: value,
+    [stat]: stat === "energy" ? value * energyLimit(key) / 100 : value,
     ...(stat === "comfort" ? { comfortTickAt: now } : {}),
   });
   return true;
@@ -197,7 +280,7 @@ export function inventoryView(accountId, characterId) {
     ...copy(inventory),
     characterId,
     weight: weightUnits(inventory) / 100,
-    maxWeight: MAX_WEIGHT,
+    maxWeight: weightLimit(keyOf(accountId,characterId)),
     items: itemCatalogue({ includeDeleted: true }),
   };
 }
@@ -285,8 +368,8 @@ export function saveItem(raw) {
     },
     items = { ...store.items, [id]: item };
   if (
-    Object.values(store.inventories).some(
-      (inventory) => weightUnits(inventory, items) > MAX_WEIGHT * 100,
+    Object.entries(store.inventories).some(
+      ([key, inventory]) => weightUnits(inventory, items) > Math.max(units(weightLimit(key)),weightUnits(inventory)),
     )
   )
     return { error: "weight_in_use" };
@@ -320,8 +403,9 @@ export function useItem(accountId, characterId, raw) {
   if (!item || !(item.energyRestore || item.comfortRestore)) return { error: "not_consumable" };
   const now = Date.now();
   const stats = persistedStats(key, now);
-  const energy = Math.min(item.energyRestore || 0, 100 - stats.energy);
-  const comfort = Math.min(item.comfortRestore || 0, 100 - stats.comfort);
+  const multiplier = 1 + bonusFor(key,"food")/100;
+  const energy = Math.min((item.energyRestore || 0)*multiplier, energyLimit(key) - stats.energy);
+  const comfort = Math.min((item.comfortRestore || 0)*multiplier, 100 - stats.comfort);
   if (!(energy || comfort)) return { error: "stats_full" };
   const inventory = copy(old);
   if (--inventory[area][index].quantity === 0) inventory[area][index] = null;
@@ -336,7 +420,7 @@ export function useItem(accountId, characterId, raw) {
   commit({
     ...store,
     inventories: { ...store.inventories, [key]: inventory },
-    playerStats: { ...store.playerStats, [key]: next },
+    playerStats: { ...store.playerStats, [key]: gainSkill(next,"food",energy+comfort) },
   });
   return { inventory: inventoryView(accountId, characterId) };
 }
@@ -412,7 +496,7 @@ export function grantItems(actorId, accountId, characterId, raw) {
       : { error: "operation_conflict", status: 409 };
   const key = keyOf(accountId, characterId),
     next = copy(store.inventories[key] || empty());
-  if (weightUnits(next) + units(item.weight) * quantity > MAX_WEIGHT * 100)
+  if (weightUnits(next) + units(item.weight) * quantity > units(weightLimit(key)))
     return { error: "weight_limit" };
   if (!addToSlots(next, itemId, quantity)) return { error: "no_free_slot" };
   next.version++;
@@ -493,7 +577,7 @@ export function grantItemBatch(
         return { error: "invalid_quantity" };
       if (
         weightUnits(inventory) + units(item.weight) * row.quantity >
-        MAX_WEIGHT * 100
+        units(weightLimit(key))
       )
         return { error: "weight_limit" };
       if (!addToSlots(inventory, row.itemId, row.quantity))
@@ -522,6 +606,7 @@ export function forgetInventories(accountId) {
         JSON.parse(value)[1].some((r) => r.accountId === accountId))
     )
       delete operations[key];
+  for (const key of training.keys()) if (key.startsWith(accountId + ":")) training.delete(key);
   const playerStats = { ...store.playerStats };
   for (const key of Object.keys(playerStats))
     if (key.startsWith(accountId + ":")) delete playerStats[key];
@@ -553,7 +638,7 @@ export function worldItemAction(accountId, characterId, room, raw) {
       return { error: "stale_inventory", status: 409 };
     if (
       weightUnits(inventory) + units(store.items[stack.itemId].weight) >
-      MAX_WEIGHT * 100
+      units(weightLimit(key))
     )
       return { error: "weight_limit" };
     const area = raw.to?.area || "hotbar";
@@ -620,7 +705,7 @@ export function worldItemAction(accountId, characterId, room, raw) {
       const item = Object.hasOwn(store.items, row.itemId)
         ? store.items[row.itemId]
         : null;
-      if (weightUnits(inventory) + units(item.weight) > MAX_WEIGHT * 100)
+      if (weightUnits(inventory) + units(item.weight) > units(weightLimit(key)))
         return { error: "weight_limit" };
       if (!addToSlots(inventory, row.itemId, 1, ["bag"]))
         return { error: "no_free_slot" };

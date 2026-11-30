@@ -95,6 +95,7 @@ function applyMove(ws, cat, payload) {
   cat.aimDirty = false;
   cat.lastAim = now;
   cat.lastMove = now;
+  cat.skillMotion = {at:now,kind:"walk"};
   const patch = publicCat(cat, room);
   // Шагнувшему — одно эхо. Второй экземпляр той же клетки (broadcast без except)
   // клиент читал как отказ предикта: спрайт шагал назад и следующим кадром
@@ -195,10 +196,12 @@ function freeMove(ws, payload = {}) {
     if (after > Math.max(1e-7,before+1e-7)) return;
   }
   tickWaterEnergy(cat, nowGuard);
-  const sprintRequested = !waterDepthFor(cat) && !payload.stop && !jumping && (payload.sp === 1 || payload.sp === true);
-  const moving = nx !== cat.fx || ny !== cat.fy;
+  const previousDepth = waterDepthFor(cat);
+  const sprintRequested = !previousDepth && !payload.stop && !jumping && (payload.sp === 1 || payload.sp === true);
+  const moving = nx !== (cat.fx ?? cat.x-1) || ny !== (cat.fy ?? cat.y-1);
   const sprinting = acceptSprint(cat, sprintRequested && moving, nowGuard);
   if (sprintRequested && moving && !sprinting) {
+    cat.skillMotion = null;
     send(ws, EV.REFUSE, { code: "sprint_energy", text: "Не хватает энергии для бега." });
     return;
   }
@@ -208,6 +211,10 @@ function freeMove(ws, payload = {}) {
   cat.fy = ny;
   cat.fsp = Number(sprinting);
   cat.jp = Number(jumping);
+  const depth = waterDepthFor(cat);
+  cat.skillMotion = moving && !jumping && !payload.stop ? {
+    at:nowGuard,kind:sprinting && depth === 0 ? "land" : previousDepth === 4 && depth === 4 ? "swim" : "walk",
+  } : null;
   tickWaterEnergy(cat, nowGuard);
   const cell = nearestTestCell(cat.fx, cat.fy);
   if (cell) {

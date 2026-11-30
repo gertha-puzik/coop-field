@@ -591,6 +591,7 @@ export default function Simulator({ mode = 'hub' }: { mode?: PlayMode } = {}) {
   const [netReady, setNetReady] = useState(false);
   const [meId, setMeId] = useState<number | null>(null);
   const canSprintRef = useRef(false);
+  const skillSpeedRef = useRef({land:1,swim:1});
   /** Манекен «ПОЧУХАТЬ» включён в комнате (истина приходит с сервера, не из localStorage). */
   const [dummyOn, setDummyOn] = useState(false);
   /** Боевая мишень «РАБ» включена в комнате. */
@@ -2027,7 +2028,8 @@ export default function Simulator({ mode = 'hub' }: { mode?: PlayMode } = {}) {
         // быстро (полсотни мс), на выбегании плавно: кот не встаёт как вкопанный,
         // а мягко докатывается. После спринта выбегание дольше — инерция заметнее.
         const hasInput = vx !== 0 || vy !== 0;
-        const tSpd = PEACE_SPEED_DEFAULT * (sprint ? SPRINT_MULT : 1) * waterSpeed(currentWaterRules(),depth);
+        const skillSpeed = depth === 0 ? skillSpeedRef.current.land : depth === 4 ? skillSpeedRef.current.swim : 1;
+        const tSpd = PEACE_SPEED_DEFAULT * (sprint ? SPRINT_MULT : 1) * waterSpeed(currentWaterRules(),depth) * skillSpeed;
         let tvx = 0;
         let tvy = 0;
         if (hasInput) {
@@ -5053,7 +5055,7 @@ export default function Simulator({ mode = 'hub' }: { mode?: PlayMode } = {}) {
       ) : null}
 
       {/* Настройки — выдвижная панель поверх поля: место экрана не отдаёт, открывается кнопкой в шапке */}
-      {IS_ELYRIA ? <GameHud canSprintRef={canSprintRef} characterId={whoami?.activeCharacterId} characterName={whoami?.characters?.find(character=>character.id===whoami.activeCharacterId)?.name || playerName || 'Персонаж'} editorOpen={editorOpen}
+      {IS_ELYRIA ? <GameHud canSprintRef={canSprintRef} skillSpeedRef={skillSpeedRef} characterId={whoami?.activeCharacterId} characterName={whoami?.characters?.find(character=>character.id===whoami.activeCharacterId)?.name || playerName || 'Персонаж'} editorOpen={editorOpen}
         lines={chatLines} meId={meId} canSend={netReady} onSend={sendChat} weather={weatherFxOn} day={dayTintOn} battle={settings.arrow.battleMode}
         onWeather={toggleWeatherFx} onDay={toggleDayTint} onBattle={toggleBattleMode} onEditor={openEditor} canEdit={whoami?.role==='admin' || !!whoami?.permissions?.includes('world')}
         advanced={advancedSettings} status={netStatus} peers={peerCount} credits={GAME_CREDITS}

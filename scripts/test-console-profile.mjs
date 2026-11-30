@@ -96,10 +96,26 @@ try{
  const teleported=await req('/cfg/console/teleport',admin.cookie,'POST',{accountId:member.id,locationId:location.id,spawnIndex:spawn.index});assert.equal(teleported.status,200,JSON.stringify(teleported));
  const placed=await req('/cfg/console/field',admin.cookie);const player=placed.row.rooms.flatMap(room=>room.cats).find(cat=>cat.accountId===member.id);if(!spawn.automatic){assert.equal(player.x,spawn.c+1);assert.equal(player.y,spawn.r+1);}assert.ok(Number.isFinite(player.x)&&Number.isFinite(player.y));
  assert.equal((await req('/cfg/console/teleport',admin.cookie,'POST',{accountId:member.id,locationId:1,spawnIndex:999})).status,400);
+ const latestWhoami=inbox.find(([event,row])=>event==='whoami' && row.accountId)[1];
+ const rulesPath='/cfg/console/skills';
+ const skillConfig=await req(rulesPath,admin.cookie);assert.equal(skillConfig.status,200);assert.equal(skillConfig.row.rules.land.bonus,3);
+ assert.equal((await req(rulesPath,member.cookie)).status,403);
+ const tuned={...skillConfig.row.rules,swim:{...skillConfig.row.rules.swim,bonus:4}};
+ assert.equal((await req(rulesPath,admin.cookie,'POST',tuned)).status,200);
+ const levelPath='/cfg/console/player-skill',levelBody={accountId:member.id,catId:player.id,skill:'swim',level:2};
+ assert.equal((await req(levelPath,member.cookie,'POST',levelBody)).status,403);
+ assert.equal((await req(levelPath,admin.cookie,'POST',{...levelBody,level:11})).status,400);
+ assert.equal((await req(levelPath,admin.cookie,'POST',levelBody)).status,200);
+ const statsPath='/cfg/inventory/stats?characterId='+encodeURIComponent(latestWhoami.activeCharacterId);
+ const learned=(await req(statsPath,member.cookie)).row.stats;
+ assert.deepEqual(learned.skills.swim,{level:2,progress:0,bonus:8});
  ws.close();await once(ws,'close');
+ assert.equal((await req(levelPath,admin.cookie,'POST',levelBody)).status,404);
+
 
  await stop();await start();assert.equal((await req('/cfg/site-design',null)).row.settings.labels.userInfo,'Об игроке','site design persists');assert.equal((await fetch(origin+uploaded.url)).status,200,'uploaded frame persists');assert.deepEqual((await req('/cfg/site-design',null)).row.settings.palette,palette,'custom colors persist');assert.equal((await req('/cfg/site-design',admin.cookie,'POST',defaults)).status,200,'restore defaults');assert.equal((await req('/cfg/console',member.cookie)).status,200,'role persists');
  assert.equal((await req('/profiles/'+member.id,null)).row.socials.telegram,socials.telegram);
+ assert.equal((await req(statsPath,member.cookie)).row.stats.skills.swim.bonus,8,'skill level and rules persist');
  assert.equal((await req('/cfg/console/roles/observer',admin.cookie,'DELETE')).status,200);
  assert.equal((await req('/cfg/console',member.cookie)).status,403,'role deletion revokes access');
  r=await req('/cfg/console',admin.cookie);assert.ok(r.row.items.some(i=>i.group==='statuses'));assert.ok(r.row.items.some(i=>i.group==='roles'));

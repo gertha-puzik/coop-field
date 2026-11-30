@@ -4,9 +4,10 @@ import { consoleRequest,consoleError } from '@/lib/net/http-console';
 import { ConsoleSubtabs } from './console-subtabs';
 import { WaterSettingsTab } from './water-settings-tab';
 import { ResourceSpawnTab } from './resource-spawn-tab';
+import { SKILL_IDS, SKILL_NAMES, SKILL_MAX, type SkillId, type SkillView } from '@/lib/net/skills';
 import s from './admin-console.module.css';
 type Location={id:number;name:string;zoneName:string;spawns:{index:number;c:number;r:number;automatic?:boolean}[]};
-type Field={rooms:{room:string;title:string;cats:{id:number;accountId:string|null;accountLogin:string|null;login:string;x:number;y:number;locationLabel?:string}[]}[];locations:Location[]};
+type Field={rooms:{room:string;title:string;cats:{id:number;accountId:string|null;accountLogin:string|null;login:string;x:number;y:number;locationLabel?:string;skills?:SkillView|null}[]}[];locations:Location[]};
 const statLabels = { energy: 'энергии', comfort: 'комфорта' } as const;
 type Stat = keyof typeof statLabels;
 
@@ -22,8 +23,15 @@ function FieldPlayers() {
     if (!result.ok) setError(consoleError(result.reason));
     else setNote(`${login} · установлено ${value}% ${statLabels[stat]}`);
   };
+  async function setSkill(catId:number,accountId:string,login:string,skill:SkillId,level:number) {
+    setBusy(String(catId));setError('');setNote('');
+    const result = await consoleRequest('/player-skill','POST',{accountId,catId,skill,level});
+    setBusy('');
+    if (!result.ok) setError(consoleError(result.reason));
+    else {setNote(`${login} · ${SKILL_NAMES[skill]}: уровень ${level}`);await load();}
+  }
   return <section className={s.panel}><h2>Игроки на поле</h2>{error?<p role="alert" className={s.error}>{error}</p>:null}{note?<p role="status">{note}</p>:null}
-    <div className={s.tableWrap}><table className={s.table}><thead><tr><th>Игрок</th><th>Местонахождение</th><th>Координаты</th><th>Телепортировать на спавн</th><th>Характеристики</th></tr></thead><tbody>
+    <div className={s.tableWrap}><table className={s.table}><thead><tr><th>Игрок</th><th>Местонахождение</th><th>Координаты</th><th>Телепортировать на спавн</th><th>Характеристики и навыки</th></tr></thead><tbody>
       {data?.rooms.flatMap(room=>room.cats.map((cat)=><tr key={`${room.room}:${cat.id}`}><td>{cat.login}<br/><small>{cat.accountLogin}</small></td><td>{cat.locationLabel || room.title}</td><td>{cat.x}, {cat.y}</td><td>{cat.accountId?<div className={s.actions}>
         <select aria-label={`Точка спавна: ${cat.login}`} value={target[cat.accountId] || ''} onChange={e=>setTarget({...target,[cat.accountId!]:e.target.value})}><option value="">Выберите локацию и спавн</option>
           {data.locations.map(location=><optgroup key={location.id} label={`${location.zoneName} · ${location.name}`}>{location.spawns.map(spawn=><option key={spawn.index} value={`${location.id}:${spawn.index}`}>{spawn.automatic ? 'Свободная точка спавна' : `Спавн ${spawn.index+1} (${spawn.c+1}, ${spawn.r+1})`}</option>)}</optgroup>)}
@@ -42,6 +50,15 @@ function FieldPlayers() {
               <button type="submit" disabled={!!busy}>Установить % {statLabels[stat]}</button>
             </form>
           ))}
+          {cat.skills && <form className={s.actions} onSubmit={event=>{
+            event.preventDefault();
+            const form = new FormData(event.currentTarget);
+            void setSkill(cat.id,cat.accountId!,cat.login,form.get('skill') as SkillId,Number(form.get('level')));
+          }}>
+            <select name="skill" aria-label={`Навык — ${cat.login}`} disabled={!!busy}>{SKILL_IDS.map(id=><option key={id} value={id}>{SKILL_NAMES[id]} · ур. {cat.skills![id].level}</option>)}</select>
+            <input name="level" type="number" min={0} max={SKILL_MAX} step={1} required aria-label={`Уровень навыка — ${cat.login}`} disabled={!!busy} className={s.statInput}/>
+            <button type="submit" disabled={!!busy}>Установить уровень</button>
+          </form>}
         </div>
       ) : null}</td></tr>))}
     </tbody></table></div>{data && !data.rooms.length?<p className={s.muted}>На поле никого нет.</p>:null}

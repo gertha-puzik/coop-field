@@ -36,7 +36,7 @@ export function comfortBonus(comfort, rules) {
   return bonusSteps(comfort, rules) * rules.bonusPercent;
 }
 
-export function settleStats(old, rules, now, recoveryRanges) {
+export function settleStats(old, rules, now, recoveryRanges, maxEnergy = 100) {
   if (!old) return { energy: rules.startEnergy, comfort: rules.startComfort, at: now };
   if (now <= old.at) return old;
   const intervalMs = rules.comfortMinutes * 60_000;
@@ -66,7 +66,7 @@ export function settleStats(old, rules, now, recoveryRanges) {
   }
   return {
     ...old,
-    energy: Math.min(100, old.energy + recoveryMs / (rules.regenSeconds * 1000)),
+    energy: Math.min(maxEnergy, old.energy + recoveryMs / (rules.regenSeconds * 1000)),
     comfort: comfortAt(now),
     comfortTickAt: anchor + ticksAt(now) * intervalMs,
     at: now,
