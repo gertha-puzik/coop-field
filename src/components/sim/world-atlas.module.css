@@ -1,22 +1,3 @@
-.trigger {
-  pointer-events: auto;
-  display: flex;
-  align-items: center;
-  gap: .55rem;
-  padding: .4rem .75rem;
-  border: 1px solid #b6936a;
-  border-radius: 12px;
-  background: #282034;
-  color: #fae6bc;
-  cursor: pointer;
-}
-.trigger kbd {
-  padding: 0 .3rem;
-  border: 1px solid #9c7e65;
-  border-radius: 4px;
-  font-size: .75rem;
-}
-
 .dialog {
   position: fixed;
   inset: 0;

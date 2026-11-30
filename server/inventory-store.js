@@ -5,7 +5,7 @@ import path from "node:path";
 import { DATA_DIR } from "./config.js";
 import { DEFAULT_STATS_RULES, parseStatsRules, settleStats, comfortBonus } from "./player-stats.js";
 import { recoveryRanges, presenceOf } from "./presence.js";
-import { DEFAULT_SKILL_RULES, SKILL_IDS, SKILL_MAX, advanceSkill, emptySkill, parseSkillRules } from "./skills.js";
+import { DEFAULT_SKILL_RULES, SKILL_IDS, SKILL_MAX, advanceSkill, emptySkill, parseSkillRules, skillDifficulty } from "./skills.js";
 import { writeFileAtomic } from "./atomic-file.js";
 export const BAG_SLOTS = 10,
   HOTBAR_SLOTS = 5,
@@ -58,7 +58,7 @@ export function skillView(accountId, characterId) {
   const key = keyOf(accountId,characterId);
   return Object.fromEntries(SKILL_IDS.map(id=>{
     const {level,progress} = store.playerStats?.[key]?.skills?.[id] ?? emptySkill();
-    return [id,{level,progress,bonus:bonusFor(key,id)}];
+    return [id,{level,progress,bonus:bonusFor(key,id),difficulty:skillDifficulty(level)}];
   }));
 }
 

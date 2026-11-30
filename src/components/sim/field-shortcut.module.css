@@ -1,0 +1,23 @@
+.button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  gap: 8px;
+  padding: 6px 12px;
+  border: 1px solid #b6936a;
+  border-radius: 12px;
+  background: #282034;
+  color: #fae6bc;
+  font-size: 14px;
+  pointer-events: auto;
+  transition: background-color .15s, border-color .15s;
+}
+.button:hover { background: #40304a; border-color: #f2cb92; }
+.button:active { background: #534052; }
+.button:focus-visible { outline: 2px solid #f2cb92; outline-offset: 2px; }
+.button kbd {
+  padding: 0 5px;
+  border: 1px solid #b6936a;
+  border-radius: 4px;
+  font-size: .75rem;
+}

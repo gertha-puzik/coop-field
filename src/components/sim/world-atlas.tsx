@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { httpOrigin } from '@/lib/net/coop';
 import type { LocationPlace } from '@/lib/sim/location-map';
 import { decodeTerrainRect } from '@/lib/sim/terrain-shape';
+import { FieldShortcut } from './field-shortcut';
 import s from './world-atlas.module.css';
 
 // The four marked places retain the positions of the numbered points in the reference.
@@ -32,9 +33,7 @@ type AtlasTerrain = {
 };
 
 export function AtlasButton({open}: {open:()=>void}) {
-  return <button className={s.trigger} type="button" onClick={open} aria-keyshortcuts="M" title="Карта мира (M)">
-    Карта <kbd>M</kbd>
-  </button>;
+  return <FieldShortcut hotkey="M" label="Карта" icon="map" onClick={open} />;
 }
 
 function TerrainPreview({id}: {id:number}) {

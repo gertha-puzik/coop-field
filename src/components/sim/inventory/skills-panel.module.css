@@ -8,7 +8,7 @@
 }
 .window > header h2 { font-family:Georgia,serif; color:#ffdfaa; }
 .tabs { display:flex; gap:8px; margin:0 0 12px; }
-.tabs button,.trigger {
+.tabs button {
   display:inline-flex; align-items:center; gap:8px; border-radius:10px;
   padding:7px 12px; border:1px solid #9c756978; background:#282139; color:#ecd0b2;
 }
@@ -28,8 +28,6 @@
 .summary dt { display:flex; align-items:center; gap:6px; }
 .summary dd { margin:0; flex:none; color:#ffd292; font-weight:700; }
 .personal { display:grid; place-items:center; align-content:center; gap:14px; min-height:180px; margin:0; text-align:center; }
-.trigger { pointer-events:auto; padding:.4rem .75rem; }
-.trigger kbd { padding:0 .3rem; border:1px solid #9c7e65; border-radius:4px; font-size:.75rem; }
 .window > header > button {
   display:grid; place-items:center; flex:none; width:34px; height:34px;
   border:1px solid #d7aa6d; background:#282034; color:#ffe4bb;

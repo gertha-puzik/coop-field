@@ -41,6 +41,7 @@ export const CONTROL_ROWS: readonly Row[] = IS_ELYRIA
       { keys: ['Пробел'], label: 'присесть, отпустить — прыжок' },
       { keys: ['[', ']'], label: 'повернуть обзор' },
       { keys: ['Enter'], label: 'чат' },
+      { keys: ['M'], label: 'открыть карту мира' },
       { keys: ['T'], label: 'открыть навыки' },
       { keys: ['B / И'], label: 'открыть инвентарь' },
       { keys: ['1–5'], label: 'выбрать слот хотбара' },
