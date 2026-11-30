@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/players/profile-icons";
 import { createPortal } from "react-dom";
 import { itemSprite, type InventorySlot } from "@/lib/net/http-inventory";
@@ -66,6 +66,7 @@ export function InventoryPanel({
   onSelect,
   characterName,
   blocked,
+  aboveHotbar,
 }: {
   controller: InventoryController;
   open: boolean;
@@ -74,6 +75,7 @@ export function InventoryPanel({
   onSelect: (index: number) => void;
   characterName: string;
   blocked: boolean;
+  aboveHotbar?: ReactNode;
 }) {
   const { snapshot, busy, error, move } = controller;
   const [touchUse, setTouchUse] = useState<string | null>(null);
@@ -381,6 +383,7 @@ export function InventoryPanel({
         </div>
       ) : null}
       <section className={s.hotbar} aria-label="Хотбар">
+        {aboveHotbar}
         {snapshot?.mouth ? (
           <div className={s.mouthSlot}>
             <button

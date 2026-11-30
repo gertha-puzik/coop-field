@@ -4341,6 +4341,7 @@ export default function Simulator({ mode = 'hub' }: { mode?: PlayMode } = {}) {
   /* ---------- клавиатура ---------- */
 
   const [atlasOpen, setAtlasOpen] = useState(false);
+  const [mapControls, setMapControls] = useState<HTMLDivElement | null>(null);
   useSimKeyboard({
     canJumpHere,
     openAtlas: IS_ELYRIA ? () => setAtlasOpen(true) : undefined,
@@ -4897,7 +4898,7 @@ export default function Simulator({ mode = 'hub' }: { mode?: PlayMode } = {}) {
             джойстик движения и кнопку «прыжок» с семантикой клавиатуры
             (use-touch-controls.ts). Монтируется только вне редактора:
             редактор локации глушит и клавиши, и тач в одном стиле. */}
-        {IS_ELYRIA && testField && !editorOpen && <AtlasButton open={() => setAtlasOpen(true)} />}
+        {IS_ELYRIA && testField && !editorOpen && <div ref={setMapControls} className="pointer-events-none absolute top-3 left-3 z-[15] flex flex-wrap gap-2"><AtlasButton open={() => setAtlasOpen(true)} /></div>}
         {IS_ELYRIA && testField && !editorOpen && atlasOpen &&
           <WorldAtlas place={world.place} places={world.places} close={() => setAtlasOpen(false)} />}
         <FieldStage
@@ -5055,7 +5056,7 @@ export default function Simulator({ mode = 'hub' }: { mode?: PlayMode } = {}) {
       ) : null}
 
       {/* Настройки — выдвижная панель поверх поля: место экрана не отдаёт, открывается кнопкой в шапке */}
-      {IS_ELYRIA ? <GameHud canSprintRef={canSprintRef} skillSpeedRef={skillSpeedRef} characterId={whoami?.activeCharacterId} characterName={whoami?.characters?.find(character=>character.id===whoami.activeCharacterId)?.name || playerName || 'Персонаж'} editorOpen={editorOpen}
+      {IS_ELYRIA ? <GameHud mapControls={mapControls} canSprintRef={canSprintRef} skillSpeedRef={skillSpeedRef} characterId={whoami?.activeCharacterId} characterName={whoami?.characters?.find(character=>character.id===whoami.activeCharacterId)?.name || playerName || 'Персонаж'} editorOpen={editorOpen}
         lines={chatLines} meId={meId} canSend={netReady} onSend={sendChat} weather={weatherFxOn} day={dayTintOn} battle={settings.arrow.battleMode}
         onWeather={toggleWeatherFx} onDay={toggleDayTint} onBattle={toggleBattleMode} onEditor={openEditor} canEdit={whoami?.role==='admin' || !!whoami?.permissions?.includes('world')}
         advanced={advancedSettings} status={netStatus} peers={peerCount} credits={GAME_CREDITS}

@@ -8,7 +8,7 @@
 }
 .window > header h2 { font-family:Georgia,serif; color:#ffdfaa; }
 .tabs { display:flex; gap:8px; margin:0 0 12px; }
-.tabs button,.hud button {
+.tabs button,.trigger {
   display:inline-flex; align-items:center; gap:8px; border-radius:10px;
   padding:7px 12px; border:1px solid #9c756978; background:#282139; color:#ecd0b2;
 }
@@ -28,9 +28,16 @@
 .summary dt { display:flex; align-items:center; gap:6px; }
 .summary dd { margin:0; flex:none; color:#ffd292; font-weight:700; }
 .personal { display:grid; place-items:center; align-content:center; gap:14px; min-height:180px; margin:0; text-align:center; }
-.hud { position:fixed; z-index:25; right:16px; top:calc(env(safe-area-inset-top,0px) + 78px); display:grid; justify-items:end; gap:5px; pointer-events:none; }
-.hud button { pointer-events:auto; padding:4px 8px; font-size:12px; }
-.hud kbd { opacity:.8; }
-.messages { display:grid; gap:4px; justify-items:end; }
-.messages div { max-width:min(310px,75vw); padding:5px 8px; border-radius:7px; background:#20172be8; color:#ffda9d; font-size:12px; }
-@media(max-width:640px) { .columns { grid-template-columns:1fr; } .skill { grid-template-columns:28px 1fr; } .badge { width:28px; height:28px; } .hud { right:8px; top:calc(env(safe-area-inset-top,0px) + 65px); } }
+.trigger { pointer-events:auto; padding:.4rem .75rem; }
+.trigger kbd { padding:0 .3rem; border:1px solid #9c7e65; border-radius:4px; font-size:.75rem; }
+.window > header > button {
+  display:grid; place-items:center; flex:none; width:34px; height:34px;
+  border:1px solid #d7aa6d; background:#282034; color:#ffe4bb;
+}
+.messages {
+  position:absolute; left:50%; bottom:calc(100% + 10px); transform:translateX(-50%);
+  display:grid; gap:4px; justify-items:center; width:max-content; max-width:min(350px,90vw);
+  pointer-events:none;
+}
+.messages div { padding:5px 8px; border-radius:7px; background:#20172be8; color:#ffda9d; font-size:12px; text-align:center; }
+@media(max-width:640px) { .columns { grid-template-columns:1fr; } .skill { grid-template-columns:28px 1fr; } .badge { width:28px; height:28px; } }

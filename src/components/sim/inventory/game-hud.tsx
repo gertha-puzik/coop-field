@@ -1,12 +1,13 @@
 "use client";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import type { CoopChatMessage } from "@/lib/net/coop";
 import { Icon } from "@/components/players/profile-icons";
 import { CONTROL_ROWS } from "../simulator/components/key-hint";
 import { GameChat } from "./game-chat";
 import { WorldItems } from "./world-items";
 import { usePlayerStats } from "./use-player-stats";
-import { SkillsHud, SkillsPanel } from "./skills-panel";
+import { SkillNotifications, SkillsButton, SkillsPanel } from "./skills-panel";
 import skillsStyle from "./skills-panel.module.css";
 import { PlayerStatsHud, PlayerStatsDetails } from "./player-stats";
 import statsStyle from "./player-stats.module.css";
@@ -14,6 +15,7 @@ import { InventoryPanel } from "./inventory-panel";
 import { useInventory } from "./use-inventory";
 import s from "./game-hud.module.css";
 export type GameHudProps = {
+  mapControls: HTMLDivElement | null;
   characterId?: string;
   canSprintRef: RefObject<boolean>;
   skillSpeedRef: RefObject<{land:number;swim:number}>;
@@ -231,6 +233,7 @@ export function GameHud(props: GameHudProps) {
           <Icon name="users" size={27} />
         </button>
       </nav>
+      {props.mapControls && createPortal(<SkillsButton onOpen={() => setPanel("skills")} />,props.mapControls)}
       <InventoryPanel
         controller={inventory}
         open={panel === "inventory"}
@@ -239,9 +242,9 @@ export function GameHud(props: GameHudProps) {
         onSelect={setSelected}
         characterName={props.characterName}
         blocked={!!panel && panel !== "inventory"}
+        aboveHotbar={<SkillNotifications key={props.characterId} skills={stats?.skills} />}
       />
       <PlayerStatsHud stats={stats} onOpen={() => setPanel("stats")} />
-      {!props.editorOpen && <SkillsHud key={props.characterId} skills={stats?.skills} onOpen={() => setPanel("skills")} />}
       {panel === "settings" || panel === "controls" || panel === "stats" || panel === "skills" ? (
         <div
           className={s.modalBackdrop}
@@ -262,7 +265,9 @@ export function GameHud(props: GameHudProps) {
                 {panel === "settings" ? "Настройки" : panel === "stats" ? "Подробнее" : panel === "skills" ? "Навыки" : "Управление"}
               </h2>
               <button type="button" onClick={close} aria-label="Закрыть окно">
-                ×
+                {panel === "skills" ? <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden>
+                  <path d="M6 6l12 12M18 6L6 18" />
+                </svg> : "×"}
               </button>
             </header>
             {panel === "skills" ? <SkillsPanel stats={stats} /> : panel === "stats" ? <PlayerStatsDetails stats={stats} characterId={props.characterId} /> : panel === "controls" ? (
