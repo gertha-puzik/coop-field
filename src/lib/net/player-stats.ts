@@ -1,3 +1,5 @@
+import type { SkillRules, SkillView } from "./skills";
+
 export type StatsRules = {
   startEnergy: number;
   travelCost: number;
@@ -14,6 +16,9 @@ export type StatsRules = {
 
 export type PlayerStats = {
   energy: number;
+  maxEnergy: number;
+  skills: SkillView;
+  skillRules: SkillRules;
   comfort: number;
   bonus: number;
   recovering: boolean;

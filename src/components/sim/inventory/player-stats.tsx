@@ -10,11 +10,11 @@ const number = new Intl.NumberFormat("ru", { maximumFractionDigits: 2 });
 const date = new Intl.DateTimeFormat("ru", { dateStyle: "short", timeStyle: "short" });
 const format = (value: number) => number.format(value);
 
-function EnergyLevel({ value }: { value: number }) {
+function EnergyLevel({ value,max }: { value: number;max:number }) {
   return (
     <div className={s.energyLevel}>
-      <meter aria-label="Энергия" min={0} max={100} value={value} />
-      <strong>{format(Math.floor(value))} / 100</strong>
+      <meter aria-label="Энергия" min={0} max={max} value={value} />
+      <strong>{format(Math.floor(value))} / {format(max)}</strong>
     </div>
   );
 }
@@ -40,7 +40,7 @@ export function PlayerStatsHud({ stats, onOpen }: { stats: PlayerStats | null; o
       <div className={s.energy}>
         <button type="button" onClick={onOpen} aria-haspopup="dialog"><Icon name="chart" size={12} /> Подробнее <span aria-hidden>⌃</span></button>
         <div className={s.energyTitle}><span className={s.bolt} aria-hidden /> Энергия</div>
-        <EnergyLevel value={stats.energy} />
+        <EnergyLevel value={stats.energy} max={stats.maxEnergy ?? 100} />
       </div>
       <ComfortLevel value={stats.comfort} />
     </section>
@@ -56,11 +56,11 @@ export function PlayerStatsDetails({ stats, characterId }: { stats: PlayerStats 
       <div className={s.tiles}>
         <section>
           <h3><span className={s.bolt} aria-hidden /> Энергия</h3>
-          <EnergyLevel value={stats.energy} />
+          <EnergyLevel value={stats.energy} max={stats.maxEnergy ?? 100} />
           <p>Восстанавливается в AFK и офлайн. Сейчас 1 пункт за {format(showingRegen)} сек.</p>
-          <p>Переход между локациями −{format(rules.travelCost)} п. п.</p>
-          <p>Бег с Shift −{format(rules.sprintCost)} п. п. за {format(rules.sprintSeconds)} сек.</p>
-          {stats.recovering && stats.energy < 100 && <p>Энергия восстанавливается.</p>}
+          <p>Переход между локациями −{format(rules.travelCost)} ед.</p>
+          <p>Бег с Shift −{format(rules.sprintCost)} ед. за {format(rules.sprintSeconds)} сек.</p>
+          {stats.recovering && stats.energy < (stats.maxEnergy ?? 100) && <p>Энергия восстанавливается.</p>}
         </section>
         <section>
           <h3><Icon name="paw" size={22} /> Комфорт</h3>

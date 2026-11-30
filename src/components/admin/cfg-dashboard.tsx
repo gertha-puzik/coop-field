@@ -87,6 +87,7 @@ import { TexturesTab } from './textures-tab';
 // вынесена в dash-shell.tsx; компакт-селект темы — site-компонент.
 import { ConsoleGeneral } from './console-general';
 import { ConsoleUsers } from './console-users';
+import { SkillsSettingsTab } from './skills-settings-tab';
 import { PlayerStatsTab } from './player-stats-tab';
 import { LocationsWorkspace } from './locations-workspace';
 import { ConsoleWorld } from './console-world';
@@ -527,7 +528,10 @@ export default function CfgDashboard() {
   const tabs: DashTab[] = [
     {id:'general',title:'Общее',render:can('overview','invites','news','announcements')?()=> <ConsoleGeneral permissions={permissions}/>:null},
     {id:'users',title:'Игроки и администрация',render:can('players','roles','statuses')?()=> <ConsoleUsers permissions={permissions}/>:null},
-    {id:'characteristics',title:'Характеристики',render:can('config')?()=> <PlayerStatsTab onClose={() => pickTab('characteristics')}/>:null},
+    {id:'characteristics',title:'Характеристики и навыки',render:can('config')?()=> <ConsoleSubtabs tabs={[
+      {id:'stats',label:'Характеристики',content:<PlayerStatsTab onClose={() => pickTab('characteristics')}/>},
+      {id:'skills',label:'Навыки',content:<SkillsSettingsTab/>},
+    ]}/>:null},
     {id:'world',title:'Мир',render:can('world','config')?()=> <ConsoleWorld permissions={permissions} settings={renderCfg()} armor={armorPanel}/>:null},
     {id:'locations',title:'Редактор локаций',render:can('world')?()=> <LocationsWorkspace/>:null},
     {id:'assets',title:'Ресурсы',render:can('sprites','textures','items')?()=> <ConsoleSubtabs tabs={[

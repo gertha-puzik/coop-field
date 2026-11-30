@@ -1,0 +1,36 @@
+.window.window {
+  width:min(820px,96vw);
+  max-height:calc(100dvh - 24px);
+  background:var(--site-color-dialog,linear-gradient(145deg,#221b39,#151427));
+  border:2px solid #d7aa6d;
+  box-shadow:inset 0 0 0 4px #8c64483d,0 20px 70px #090611c9;
+  color:#ffe8c7;
+}
+.window > header h2 { font-family:Georgia,serif; color:#ffdfaa; }
+.tabs { display:flex; gap:8px; margin:0 0 12px; }
+.tabs button,.hud button {
+  display:inline-flex; align-items:center; gap:8px; border-radius:10px;
+  padding:7px 12px; border:1px solid #9c756978; background:#282139; color:#ecd0b2;
+}
+.tabs button[aria-selected=true] { background:linear-gradient(#55404b,#382b43); border-color:#e7b97e; color:#ffe4ad; }
+.columns { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(220px,1fr); gap:12px; align-items:start; }
+.list,.summary { padding:10px; border:1px solid #b78061; border-radius:16px; background:var(--site-color-panel,#211b32); }
+.list { display:grid; gap:6px; }
+.skill { display:grid; grid-template-columns:38px 1fr; gap:10px; align-items:center; padding:8px; border-radius:10px; background:#f3dfca; color:#2a2037; }
+.badge { display:grid; place-items:center; width:38px; height:38px; border-radius:11px; background:#342743; color:#f7c682; }
+.line { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.line span { flex:none; font-size:12px; }
+.skill small { display:block; font-size:11px; line-height:1.25; margin-top:4px; }
+.skill progress { width:100%; height:8px; accent-color:#ae7026; }
+.summary h3 { margin:0 0 7px; color:#ffdc9f; font-family:Georgia,serif; }
+.summary dl { margin:0; }
+.summary dl > div { display:flex; justify-content:space-between; gap:8px; padding:8px 0; border-top:1px solid #b780614d; font-size:13px; }
+.summary dt { display:flex; align-items:center; gap:6px; }
+.summary dd { margin:0; flex:none; color:#ffd292; font-weight:700; }
+.personal { display:grid; place-items:center; align-content:center; gap:14px; min-height:180px; margin:0; text-align:center; }
+.hud { position:fixed; z-index:25; right:16px; top:calc(env(safe-area-inset-top,0px) + 78px); display:grid; justify-items:end; gap:5px; pointer-events:none; }
+.hud button { pointer-events:auto; padding:4px 8px; font-size:12px; }
+.hud kbd { opacity:.8; }
+.messages { display:grid; gap:4px; justify-items:end; }
+.messages div { max-width:min(310px,75vw); padding:5px 8px; border-radius:7px; background:#20172be8; color:#ffda9d; font-size:12px; }
+@media(max-width:640px) { .columns { grid-template-columns:1fr; } .skill { grid-template-columns:28px 1fr; } .badge { width:28px; height:28px; } .hud { right:8px; top:calc(env(safe-area-inset-top,0px) + 65px); } }

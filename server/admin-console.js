@@ -7,7 +7,7 @@ import { auditItems, pushAdminAudit } from './admin-audit.js';
 import { presenceSlice } from './presence.js';
 import { adminLocations, teleportAccount } from './admin-world.js';
 import { adminOccupancy, rooms } from './room.js';
-import { statsRules, saveStatsRules, setCharacterStat } from './inventory-store.js';
+import { statsRules, saveStatsRules, setCharacterStat, skillRules, saveSkillRules, setCharacterSkill } from './inventory-store.js';
 import { waterRules, saveWaterRules } from './water.js';
 import { spawnOverview, changeSpawnSettings } from './resource-spawn.js';
 import { eraseAccount } from './account-delete.js';
@@ -28,7 +28,7 @@ export async function handleAdminConsoleHttp(req,res) {
     if(req.method==='GET' && p==='/water') return json(res,200,{ok:true,rules:waterRules()});
     const session=sessionFromRequest(req), actor=session?.account;
     if(!actor) return json(res,401,{ok:false,reason:'auth_required'});
-    const permission=(p==='/characteristics' || p==='/water')?'config':(p==='/player-stat' || p==='/resource-spawn')?'world':p==='/'?'overview':p==='/users' || p==='/delete'?'players':p==='/field' || p==='/teleport'?'world':'roles';
+    const permission=(p==='/characteristics' || p==='/water' || p==='/skills')?'config':(p==='/player-stat' || p==='/player-skill' || p==='/resource-spawn')?'world':p==='/'?'overview':p==='/users' || p==='/delete'?'players':p==='/field' || p==='/teleport'?'world':'roles';
     if(!hasPermission(actor,permission) && !(p==='/users' && hasPermission(actor,'roles'))) return json(res,403,{ok:false,reason:'forbidden'});
     if(req.method==='GET') {
       if(p==='/') {
@@ -37,6 +37,7 @@ export async function handleAdminConsoleHttp(req,res) {
       }
       if(p==='/users') return json(res,200,{ok:true,users:liveAccounts().map(userView)});
       if(p==='/roles') return json(res,200,{ok:true,roles:accessRoles(),permissions:PERMISSIONS});
+      if(p==='/skills') return json(res,200,{ok:true,rules:skillRules()});
       if(p==='/characteristics') return json(res,200,{ok:true,rules:statsRules()});
       if(p==='/resource-spawn') return json(res,200,{ok:true,...spawnOverview()});
       if(p==='/field') return json(res,200,{ok:true,rooms:adminOccupancy(),locations:adminLocations()});
@@ -56,6 +57,12 @@ export async function handleAdminConsoleHttp(req,res) {
       const rules=saveWaterRules(body);
       if(!rules) return json(res,400,{ok:false,reason:'invalid_request'});
       pushAdminAudit('config','Обновлены правила воды',actor.login);
+      return json(res,200,{ok:true,rules});
+    }
+    if(p==='/skills') {
+      const rules=saveSkillRules(body);
+      if(!rules) return json(res,400,{ok:false,reason:'invalid_request'});
+      pushAdminAudit('config','Обновлены правила навыков',actor.login);
       return json(res,200,{ok:true,rules});
     }
     if(p==='/characteristics') {
@@ -84,10 +91,16 @@ export async function handleAdminConsoleHttp(req,res) {
       for(const room of rooms.values()) for(const ws of room.sockets.keys()) if(ws.account?.id===target.id) ws.close(1000,'Account deleted');
       pushAdminAudit('players',`Удалён аккаунт ${login}`,actor.login); return json(res,200,{ok:true});
     }
-    if(p==='/player-stat') {
-      const cat=[...rooms.values()].map(room=>room.cats.get(body.catId))
-        .find(row=>row?.accountId===target.id && row.characterId && row.locationId);
+    if(p==='/player-stat' || p==='/player-skill') {
+      const cat=[...rooms.values()].flatMap(room=>[...room.sockets.values()])
+        .find(row=>row.id===body.catId && row.accountId===target.id && row.characterId && row.locationId);
       if(!cat) return json(res,404,{ok:false,reason:'not_on_field'});
+      if(p==='/player-skill') {
+        const {skill,level}=body;
+        if(!setCharacterSkill(target.id,cat.characterId,skill,level)) return json(res,400,{ok:false,reason:'invalid_request'});
+        pushAdminAudit('config',`Навык ${skill}: уровень ${level} у ${cat.login}`,actor.login);
+        return json(res,200,{ok:true});
+      }
       const {stat,value}=body;
       if(!setCharacterStat(target.id,cat.characterId,stat,value)) return json(res,400,{ok:false,reason:'invalid_stat'});
       const label=stat==='energy'?'энергии':'комфорта';

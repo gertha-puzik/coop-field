@@ -292,6 +292,7 @@ export function InventoryPanel({
     );
   }
   const weight = snapshot?.weight || 0;
+  const maxWeight = snapshot?.maxWeight ?? 30;
   return (
     <div
       className={s.overlay}
@@ -344,13 +345,13 @@ export function InventoryPanel({
             <div className={s.capacity}>
               <span>Общий вес</span>
               <strong>
-                {weight} <span>/ 30</span>
+                {weight} <span>/ {maxWeight}</span>
               </strong>
               <meter
                 min={0}
-                max={30}
+                max={maxWeight}
                 value={weight}
-                aria-label={`Вес ${weight} из 30`}
+                aria-label={`Вес ${weight} из ${maxWeight}`}
               />
             </div>
             <div className={s.bag}>
@@ -373,7 +374,7 @@ export function InventoryPanel({
                 {error}
               </p>
             ) : null}
-            {weight >= 30 ? (
+            {weight >= maxWeight ? (
               <p className={s.full}>Инвентарь заполнен по весу.</p>
             ) : null}
           </section>
@@ -425,7 +426,7 @@ export function InventoryPanel({
           <span>
             {selected >= 0 ? `Слот ${selected + 1}` : "Выберите слот"}
           </span>
-          <span title="Общий вес инвентаря и хотбара">Вес {weight}/30</span>
+          <span title="Общий вес инвентаря и хотбара">Вес {weight}/{maxWeight}</span>
         </div>
         {error && !open ? (
           <p role="alert" className={s.hotbarError}>

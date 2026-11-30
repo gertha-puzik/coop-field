@@ -1,5 +1,5 @@
 import { tickWaterEnergy } from "./water.js";
-import { checkpointStats } from './inventory-store.js';
+import { checkpointStats, trainActiveSkills, flushSkillTraining } from './inventory-store.js';
 import { handleInventoryHttp } from './inventory-http.js';
 import { handleSiteDesignHttp } from './site-design.js';
 import { handleAdminConsoleHttp } from "./admin-console.js";
@@ -70,7 +70,7 @@ import { handleMineSpritesHttp } from "./my-sprites.js";
 // безопасный метод без сессии, читается обоим сайтам).
 import { handleAvatarsHttp } from "./avatars.js";
 import { handleBannersHttp } from "./banners.js";
-import { handlePresenceHttp, bindPresenceRooms, bindPlaceResolver, touchActivity, onAfkChange, bindStatsPresence } from "./presence.js";
+import { presenceOf, handlePresenceHttp, bindPresenceRooms, bindPlaceResolver, touchActivity, onAfkChange, bindStatsPresence } from "./presence.js";
 import { defaultPlace, knownLocation, locationCatalogue } from "./location-world.js";
 import { handleFriendsHttp } from "./friends.js";
 import { handleActivityHttp } from "./activity.js";
@@ -595,13 +595,33 @@ export function startServer() {
   const catFlushTimer = setInterval(() => flushCatBook(), 2000);
   catFlushTimer.unref();
 
-  // Each live atmosphere scope advances and broadcasts at most once per tick.
+  // Sample live characters once per tick, even when multiple tabs are open.
+  let lastSkillTick = Date.now();
+  let nextSkillFlush = lastSkillTick + 1000;
   setInterval(() => {
     const now = Date.now();
+    const seconds = Math.max(0,Math.min(250,now-lastSkillTick))/1000;
+    lastSkillTick = now;
+    const active = new Map();
     for (const room of rooms.values()) {
       if (room.fmt !== 'test' || !room.sockets.size) continue;
       const water = locationWater(locationFromRoom(room.code)) ?? null;
-      for (const cat of room.sockets.values()) tickWaterEnergy(cat, now, water);
+      for (const cat of room.sockets.values()) {
+        tickWaterEnergy(cat, now, water);
+        if (!cat.accountId || !cat.characterId || !cat.locationId ||
+            presenceOf(cat.accountId,now) !== "traveling") continue;
+        const key = `${cat.accountId}:${cat.characterId}`;
+        const old = active.get(key);
+        if (!old || (cat.skillMotion?.at ?? 0) > (old.skillMotion?.at ?? 0)) active.set(key,cat);
+      }
+    }
+    for (const cat of active.values()) {
+      const motion = cat.skillMotion;
+      trainActiveSkills(cat,seconds,now,motion && now-motion.at <= 250 ? motion.kind : null);
+    }
+    if (now >= nextSkillFlush) {
+      nextSkillFlush = now + 1000;
+      flushSkillTraining(now,false);
     }
   }, 250).unref();
 
@@ -621,6 +641,7 @@ export function startServer() {
 
   /** Остановка: дожимаем книгу позиций и карту (если расходится с диском) в файлы. */
   function flushOnShutdown() {
+    flushSkillTraining();
     flushAuth();
     flushCatBook(true);
     try {
