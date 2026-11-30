@@ -1681,6 +1681,10 @@ export default function Simulator({ mode = 'hub' }: { mode?: PlayMode } = {}) {
         const land = leapLandingAt(charge, cursorWorldRef.current);
         if (!land?.ok) return; // под курсором садиться нельзя — остаётся присед-желе
         if (!land.battle) {
+          const net = netRef.current;
+          if (!net?.ready) return;
+          net.emit('freemove', { foot: freeFoot(), x: e.fx, y: e.fy, jp: 1 });
+          freeSyncRef.current.at = now;
           e.leap = {
             battle: false,
             t0: now,

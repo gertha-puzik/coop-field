@@ -59,6 +59,7 @@ export function PlayerStatsDetails({ stats, characterId }: { stats: PlayerStats 
           <EnergyLevel value={stats.energy} max={stats.maxEnergy ?? 100} />
           <p>Восстанавливается в AFK и офлайн. Сейчас 1 пункт за {format(showingRegen)} сек.</p>
           <p>Переход между локациями −{format(rules.travelCost)} ед.</p>
+          <p>Прыжок −2 ед.</p>
           <p>Бег с Shift −{format(rules.sprintCost)} ед. за {format(rules.sprintSeconds)} сек.</p>
           {stats.recovering && stats.energy < (stats.maxEnergy ?? 100) && <p>Энергия восстанавливается.</p>}
         </section>

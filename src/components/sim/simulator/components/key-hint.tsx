@@ -38,7 +38,7 @@ export const CONTROL_ROWS: readonly Row[] = IS_ELYRIA
       { keys: ['W', 'A', 'S', 'D'], label: 'идти' },
       { keys: ['Q', 'E', 'Z', 'X'], label: 'идти по диагонали' },
       { keys: ['Shift'], label: 'бежать (держать)' },
-      { keys: ['Пробел'], label: 'присесть, отпустить — прыжок' },
+      { keys: ['Пробел'], label: 'присесть, отпустить — прыжок за 2 ед. энергии' },
       { keys: ['[', ']'], label: 'повернуть обзор' },
       { keys: ['Enter'], label: 'чат' },
       { keys: ['M'], label: 'открыть карту мира' },

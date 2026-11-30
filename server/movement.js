@@ -15,12 +15,21 @@ import {
 import { WIDTH, HEIGHT } from "./config.js";
 import { send, broadcast, occupied, publicCat } from "./room.js";
 import { normalizeDeg, clearAimTimer } from "./combat.js";
+import { spendEnergy } from "./inventory-store.js";
 import { acceptSprint } from "./sprint-energy.js";
 import { rememberCat } from "./persist.js";
 import { tickWaterEnergy, waterDepthFor } from "./water.js";
 import { locationFromRoom } from "./location-world.js";
 import { withTestLocation, TEST_WIDTH, TEST_HEIGHT } from "./testmap.js";
 import { testWalkable, testEntryCell, cliffBetween, terrainLevelAt, terrainPointLevelAt, terrainBodyOverlap, elevJumpOk, testElev, nearestTestCell, testPointInIsland } from "./world.js";
+
+const JUMP_ENERGY_COST = 2;
+
+function payJumpEnergy(ws,cat,now) {
+  if (spendEnergy(cat.accountId,cat.characterId,JUMP_ENERGY_COST,now)) return true;
+  send(ws,EV.REFUSE,{code:"jump_energy",text:"Для прыжка нужно 2 ед. энергии."});
+  return false;
+}
 
 function move(ws, payload = {}) {
   const room = ws.room;
@@ -182,7 +191,10 @@ function freeMove(ws, payload = {}) {
   if (jumpRequested && !continuingJump && waterDepthFor(cat) > 1) return;
   const jumping = jumpRequested;
   if (jumping) {
-    if (!continuingJump) cat.freeJumpUntil = nowGuard + 2000;
+    if (!continuingJump) {
+      if (!payJumpEnergy(ws,cat,nowGuard)) return;
+      cat.freeJumpUntil = nowGuard + 2000;
+    }
   } else if (nowGuard >= (cat.freeJumpUntil || 0)) {
     const fromX = Number.isFinite(cat.fx) ? cat.fx : cat.x - 1;
     const fromY = Number.isFinite(cat.fy) ? cat.fy : cat.y - 1;
@@ -321,6 +333,7 @@ function jump(ws, payload = {}) {
   // Клетка захода перепадом не считается — как cliffBetween и клиентский прыжок.
   const entryHop = testEntryCell(cat.x - 1, cat.y - 1) || testEntryCell(x - 1, y - 1);
   if (!entryHop && !elevJumpOk(testElev(cat.x, cat.y), testElev(x, y), jumpFill(payload))) return;
+  if (!payJumpEnergy(ws,cat,now)) return;
   cat.lastJump = now;
   cat.lastMove = now; // шаг сразу после приземления не должен уходить в очередь
   cat.x = x;
