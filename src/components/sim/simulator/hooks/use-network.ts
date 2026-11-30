@@ -587,6 +587,27 @@ export function useSimNet(deps: SimNetDeps) {
         engineRef.current.moveLockUntil = performance.now() + NET_ROLLBACK_LOCK_MS;
       },
       onRefuse: (refuse) => {
+        if (refuse?.code === "jump_energy") {
+          const engine = engineRef.current;
+          const leap = engine.leap;
+          if (leap?.battle) {
+            const cell = rejectOwnMove(netMovesRef.current);
+            if (cell) {
+              engine.col = cell.col;
+              engine.row = cell.row;
+            }
+          } else if (leap) {
+            engine.fx = leap.x0;
+            engine.fy = leap.y0;
+            engine.liftV = leap.l0;
+          }
+          engine.leap = null;
+          engine.leapZ = 0;
+          engine.path = [];
+          engine.step = null;
+          engine.moveLockUntil = performance.now() + NET_ROLLBACK_LOCK_MS;
+          window.dispatchEvent(new Event("player-stats:refresh"));
+        }
         if (refuse?.code === "sprint_energy") deps.onSprintBlocked?.();
         if (refuse?.text) setNetStatus(refuse.text);
         // Основной путь — код отказа: редактура русских текстов на сервере

@@ -247,10 +247,14 @@ try {
         explicit.send('freemove', {x, y:5, foot:{dx:.25,dy:.5}, stop:true, jp});
         return waterObserver.wait(f=>f[0]==='freemove' && f[1].x===x, from);
     };
+    const valleyCat = explicit.frames.find(f=>f[0]==='you')[1].id;
     await moveInValley(6,0);
+    assert.equal((await setStat('energy',30,valleyCat)).status,200);
+    const beforeFreeJump = (await getStats()).energy;
     assert.equal((await moveInValley(6.3,1)).jp,1,'depth one permits takeoff');
     assert.equal((await moveInValley(7,1)).jp,1,'a jump already in flight can cross deeper water');
     await moveInValley(7.1,0);
+    assert.equal((await getStats()).energy,beforeFreeJump-2,'a free jump costs 2 once across all flight packets and landing');
     const blockedJump = waterObserver.frames.length;
     explicit.send('space',{on:true});
     explicit.send('freemove',{x:7.3,y:5,foot:{dx:.25,dy:.5},stop:true,jp:1});
@@ -258,6 +262,25 @@ try {
     assert(!waterObserver.frames.slice(blockedJump).some(([event,data])=>
         (event==='freemove' && data.x===7.3) || (event==='space' && data.on)),
         'depth two prevents a new jump and crouch');
+    assert.equal((await getStats()).energy,beforeFreeJump-2,'a blocked underwater jump is free');
+    await moveInValley(6,0);
+    assert.equal((await setStat('energy',1,valleyCat)).status,200);
+    let reply = explicit.frames.length;
+    explicit.send('freemove',{x:6.3,y:5,foot:{dx:.25,dy:.5},jp:1});
+    await explicit.wait(f=>f[0]==='refuse'&&f[1].code==='jump_energy',reply);
+    assert.equal((await getStats()).energy,1);
+    reply = explicit.frames.length;
+    explicit.send('cellsync',{x:1,y:1});
+    await explicit.wait(f=>f[0]==='update cat'&&f[1].id===valleyCat&&f[1].x===1&&f[1].y===1,reply);
+    explicit.send('jump',{x:2,y:1});
+    await explicit.wait(f=>f[0]==='refuse'&&f[1].code==='jump_energy',reply);
+    assert.equal((await getStats()).energy,1);
+    assert.equal((await setStat('energy',2,valleyCat)).status,200);
+    reply = explicit.frames.length;
+    explicit.send('jump',{x:2,y:1});
+    await explicit.wait(f=>f[0]==='update cat'&&f[1].id===valleyCat&&f[1].x===2&&f[1].y===1,reply);
+    assert.equal((await getStats()).energy,0,'a confirmed battle jump costs exactly 2');
+    assert.equal((await setStat('energy',100,valleyCat)).status,200);
     waterObserver.ws.close();
     await once(waterObserver.ws,'close');
     // Cached world scopes must restore after nesting and after exceptions.
