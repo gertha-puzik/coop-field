@@ -8,7 +8,7 @@ export const SKILL_NAMES = {
 } as const;
 export type SkillId = keyof typeof SKILL_NAMES;
 export const SKILL_IDS = Object.keys(SKILL_NAMES) as SkillId[];
-export type SkillView = Record<SkillId,{level:number;progress:number;bonus:number}>;
+export type SkillView = Record<SkillId,{level:number;progress:number;bonus:number;difficulty?:number}>;
 type Rule = {bonus:number;every:number;gain:number};
 export type SkillRules = Record<SkillId,Rule> & {
   carry: Rule & {load:number;fullEvery:number;fullGain:number};

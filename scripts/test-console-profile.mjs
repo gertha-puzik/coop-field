@@ -108,7 +108,7 @@ try{
  assert.equal((await req(levelPath,admin.cookie,'POST',levelBody)).status,200);
  const statsPath='/cfg/inventory/stats?characterId='+encodeURIComponent(latestWhoami.activeCharacterId);
  const learned=(await req(statsPath,member.cookie)).row.stats;
- assert.deepEqual(learned.skills.swim,{level:2,progress:0,bonus:8});
+ assert.deepEqual(learned.skills.swim,{level:2,progress:0,bonus:8,difficulty:2});
  ws.close();await once(ws,'close');
  assert.equal((await req(levelPath,admin.cookie,'POST',levelBody)).status,404);
 

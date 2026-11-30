@@ -27,15 +27,27 @@ export function parseSkillRules(raw) {
   return rules;
 }
 
+export const skillDifficulty = level => Math.min(5, 1 + Math.floor(level / 2));
+
 export function advanceSkill(row, rule, amount, full = false) {
   const old = row ?? emptySkill();
   if (old.level >= SKILL_MAX || amount <= 0) return old;
   const key = full ? "fullRemainder" : "remainder";
-  const every = full ? rule.fullEvery : rule.every;
-  const total = old[key] + amount;
-  const steps = Math.floor((total + 1e-9) / every);
-  const progress = old.progress + steps * (full ? rule.fullGain : rule.gain);
-  const level = Math.min(SKILL_MAX,old.level + Math.floor(progress / 100));
-  if (level === SKILL_MAX) return {...emptySkill(),level};
-  return {...old,level,progress:progress % 100,[key]:Math.max(0,total-steps*every)};
+  const base = full ? rule.fullEvery : rule.every;
+  const gain = full ? rule.fullGain : rule.gain;
+  let remaining = old[key] + amount;
+  let {level, progress} = old;
+  while (level < SKILL_MAX) {
+    const interval = base * skillDifficulty(level);
+    const steps = Math.min(Math.floor((remaining + 1e-9) / interval), Math.ceil((100-progress) / gain));
+    if (steps <= 0) break;
+    remaining -= steps * interval;
+    progress += steps * gain;
+    if (progress >= 100) {
+      level++;
+      progress -= 100;
+    }
+  }
+  return level === SKILL_MAX ? {...emptySkill(),level} :
+    {...old,level,progress,[key]:Math.max(0,remaining)};
 }

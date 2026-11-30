@@ -35,6 +35,7 @@ export function SkillsSettingsTab() {
   }
   return <section className={s.panel}>
     <h2>Базовые навыки</h2>
+    <p>Базовые интервалы действуют для уровней 1–2. Далее интервалы умножаются на 2, 3, 4 и 5 каждые два уровня.</p>
     {error && <p role="alert" className={s.error}>{error}</p>}
     {note && <p role="status">{note}</p>}
     {!draft ? !error && <p>Загружаем правила навыков…</p> : <form className={s.stack} onSubmit={event=>{event.preventDefault();void save();}}>

@@ -145,12 +145,12 @@ try {
   assert.ok(consume().inventory);
   const {energy,comfort} = itemUseHistory(...ids,0).entries[0];
   assert.deepEqual([energy,comfort],[4.5,3]);
-  assert.equal(skill("food").progress,5,"item bonus counts toward training");
+  assert.equal(skill("food").progress,0,"level 5 needs 21 units per award");
   setCharacterStat(...ids,"energy",100);
   setCharacterStat(...ids,"comfort",99);
   assert.ok(grantItems("admin",...ids,{itemId:"nugget",quantity:1,operationId:"training-capped-food"}).inventory);
   assert.ok(consume().inventory);
-  assert.equal(skill("food").progress,5,"overflow does not train saturation");
+  assert.equal(skill("food").progress,0,"overflow does not train saturation");
 
   setCharacterSkill(...ids,"carry",2);
   assert.equal(inventoryView(...ids).maxWeight,36);
@@ -160,20 +160,33 @@ try {
   assert.equal(skill("carry").progress,0);
   trainActiveSkills(learner,15,time,"walk");
   flushSkillTraining(time);
+  assert.equal(skill("carry").progress,0);
+  trainActiveSkills(learner,15,time,"walk");
+  flushSkillTraining(time);
   assert.equal(skill("carry").progress,2);
   trainActiveSkills(learner,15,time,null);
   flushSkillTraining(time);
-  assert.equal(skill("carry").progress,3,"full inventory at rest only gets the normal bonus");
+  assert.equal(skill("carry").progress,2,"full inventory at rest only gets the normal bonus");
   assert.equal(grantItems("admin",...ids,{itemId:"nugget",quantity:1,operationId:"training-heavy-carry"}).error,"weight_limit");
   setCharacterSkill(...ids,"carry",0);
   assert.equal(inventoryView(...ids).weight,36,"lowering the cap preserves items");
   const faster = {...skillRules(),energy:{...skillRules().energy,every:1,gain:100}};
   assert.ok(saveSkillRules(faster));
   setCharacterSkill(...ids,"energy",9);
-  assert.ok(spendEnergy(...ids,1));
-  assert.deepEqual(skill("energy"),{level:10,progress:0,bonus:100});
-  assert.equal(statsView(...ids).energy,109,"unlocking a cap never refills remaining energy");
+  assert.ok(spendEnergy(...ids,5));
+  assert.deepEqual(skill("energy"),{level:10,progress:0,bonus:100,difficulty:5});
+  assert.equal(statsView(...ids).energy,105,"unlocking a cap never refills remaining energy");
 
+  const {advanceSkill,DEFAULT_SKILL_RULES,emptySkill}=await import("../server/skills.js");
+  const land=DEFAULT_SKILL_RULES.land;
+  const almostTwo={...emptySkill(),level:1,progress:99,remainder:4};
+  assert.deepEqual(advanceSkill(almostTwo,land,10),{...emptySkill(),level:2,remainder:9});
+  assert.deepEqual(advanceSkill(almostTwo,land,11),{...emptySkill(),level:2,progress:1});
+  assert.deepEqual(advanceSkill(undefined,land,14999),{...emptySkill(),level:9,progress:99,remainder:24});
+  assert.deepEqual(advanceSkill(undefined,land,15000),{...emptySkill(),level:10});
+  const boostedFood=advanceSkill({...emptySkill(),level:5,remainder:14},DEFAULT_SKILL_RULES.food,7.5);
+  assert.equal(boostedFood.progress,5);
+  assert.equal(boostedFood.remainder,.5);
   console.log("player stats: PASS — decay, comfort bonus, sprint threshold, offline recovery and deep-water depletion");
 } finally {
   Date.now = realNow;
