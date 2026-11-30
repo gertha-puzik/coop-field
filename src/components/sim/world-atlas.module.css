@@ -1,7 +1,5 @@
 .trigger {
-  position: absolute;
-  inset: 12px auto auto 12px;
-  z-index: 15;
+  pointer-events: auto;
   display: flex;
   align-items: center;
   gap: .55rem;

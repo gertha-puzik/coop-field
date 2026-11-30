@@ -57,7 +57,13 @@ export function SkillsPanel({stats}:{stats:PlayerStats|null}) {
   </>;
 }
 
-export function SkillsHud({skills,onOpen}:{skills?:SkillView;onOpen:()=>void}) {
+export function SkillsButton({onOpen}:{onOpen:()=>void}) {
+  return <button className={s.trigger} type="button" onClick={onOpen} aria-haspopup="dialog" aria-keyshortcuts="T">
+    <Icon name="paw" size={16}/> Навыки <kbd>T</kbd>
+  </button>;
+}
+
+export function SkillNotifications({skills}:{skills?:SkillView}) {
   const previous = useRef<SkillView | undefined>(undefined);
   const [messages,setMessages] = useState<string[]>([]);
   useEffect(()=>{
@@ -79,10 +85,7 @@ export function SkillsHud({skills,onOpen}:{skills?:SkillView;onOpen:()=>void}) {
     const timer = window.setTimeout(()=>setMessages([]),4500);
     return ()=>window.clearTimeout(timer);
   },[messages]);
-  return <div className={s.hud}>
-    <button type="button" onClick={onOpen} aria-haspopup="dialog" aria-keyshortcuts="T">
-      <Icon name="paw" size={16}/> Навыки <kbd>T</kbd>
-    </button>
-    <div className={s.messages} role="status">{messages.map(message=><div key={message}>{message}</div>)}</div>
+  return <div className={s.messages} role="status">
+    {messages.map(message=><div key={message}>{message}</div>)}
   </div>;
 }
