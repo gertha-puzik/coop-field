@@ -3,9 +3,6 @@ name: Godot 3D walk
 on:
   push:
     branches: [experiment/godot-third-person]
-    paths:
-      - "experiments/godot-third-person/**"
-      - ".github/workflows/godot-third-person.yml"
 
 permissions:
   contents: read
