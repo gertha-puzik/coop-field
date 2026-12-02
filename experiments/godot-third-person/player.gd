@@ -11,6 +11,7 @@ const JUMP_SPEED := 5.8
 const COLLIDER_CENTER := 0.56
 
 @export var player_model: PackedScene
+var spawn_yaw := 0.0
 var visual := Node3D.new()
 var yaw := Node3D.new()
 var pitch := Node3D.new()
@@ -41,6 +42,9 @@ func _ready() -> void:
 	visual.add_child(model.instantiate())
 	yaw.position = Vector3(0, 1.19, 0)
 	add_child(yaw)
+	yaw.rotation.y = spawn_yaw
+	facing = spawn_yaw
+	visual.rotation.y = facing
 	yaw.add_child(pitch)
 	pitch.rotation.x = deg_to_rad(-14)
 	pitch.add_child(arm)
@@ -134,8 +138,8 @@ func _respawn() -> void:
 	velocity = Vector3.ZERO
 	jump_requested = false
 	last_direction = Vector3.ZERO
-	facing = 0.0
+	facing = spawn_yaw
 	support_normal = Vector3.UP
 	collider.quaternion = Quaternion.IDENTITY
 	collider.position = Vector3.UP * COLLIDER_CENTER
-	visual.quaternion = Quaternion.IDENTITY
+	visual.rotation = Vector3(0, facing, 0)
