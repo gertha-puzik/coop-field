@@ -172,7 +172,7 @@ func _hud() -> void:
 	panel.add_theme_stylebox_override("panel", background)
 	overlay.add_child(panel)
 	var text := Label.new()
-	text.text = "Долина · прогулка от третьего лица\nWASD — ходьба · Q/E/Z/X — диагонали\nМышь — обзор · Esc — отпустить курсор · R — к началу"
+	text.text = "Долина · прогулка от третьего лица\nWASD — ходьба · Q/E/Z/X — диагонали · Пробел — прыжок\nМышь — обзор · Alt — сохранить направление · Esc — отпустить курсор · R — к началу"
 	text.add_theme_font_size_override("font_size", 16)
 	panel.add_child(text)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
