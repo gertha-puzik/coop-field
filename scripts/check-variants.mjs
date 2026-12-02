@@ -42,6 +42,7 @@ const ELYRIA = path.isAbsolute(elyriaArg) ? elyriaArg : path.resolve(ROOT, elyri
 const GROTTO_FORBIDDEN = [
   "Элизи", "elisium", "phainonsmilk", "/players/", "/admin/", "/auth/",
   "coop_session", "Зарегистри", "Каталог игроков", "Панель админа", "/game/",
+  "/godot-trial/", "Попробовать пробную версию",
 ];
 /** Снятые легаси-маршруты, которых НЕ должно быть в актуальной Элизии. */
 const ELYRIA_FORBIDDEN = ["/combat/", "/hunger/"];
@@ -167,6 +168,9 @@ function main() {
   if (fs.existsSync(GROTTO)) {
     // (a) публичный корень не несёт НИЧЕГО из мира Элизии.
     checkNoMarkers("www-grotto", GROTTO, GROTTO_FORBIDDEN);
+    if (fs.existsSync(path.join(GROTTO, "godot-trial"))) {
+      fail("www-grotto: найдены архивы пробной версии Godot");
+    }
   }
   if (fs.existsSync(ELYRIA)) {
     // (b) Элизия: без снятых маршрутов, со своей подписью и закрытыми зонами.

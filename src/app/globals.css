@@ -917,6 +917,12 @@ option:disabled,
   max-width: 340px;
 }
 
+.wander-trial-button {
+  margin-top: 0.75rem;
+  width: 100%;
+  max-width: 340px;
+}
+
 .wander-window:hover {
   transform: translateY(-4px);
   border-color: rgba(246, 215, 162, 0.7);
