@@ -5,7 +5,7 @@ function trialDownload(platform: "windows" | "linux", configured?: string) {
   if (process.env.NEXT_PUBLIC_SITE !== "elyria") return "";
   if (configured?.startsWith("https://")) return configured;
   const archive = `/godot-trial/elyria-${platform}-x86_64.zip`;
-  const release = "https://github.com/gertha-puzik/coop-field/releases/download/godot-trial-v0.1.0";
+  const release = "https://github.com/gertha-puzik/coop-field/releases/download/godot-trial-v0.2.0";
   return existsSync(`public${archive}`) ? archive : `${release}/elyria-${platform}-x86_64.zip`;
 }
 
