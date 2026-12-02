@@ -12,6 +12,7 @@ import { WanderNewsHotspot } from '@/components/menu/wander-home-board';
 // Пересводка W2 (2026-11-08): навигацию аккаунтов главной несёт общая шапка
 // сайта. Макет 2026-11-14: на главной кнопки справа вверху (home). Фон —
 // авторский арт /menu/home-bg.jpg; доска справа — кликабельный hotspot.
+import { GodotTrial } from '@/components/menu/godot-trial';
 import { SiteHeader } from '@/components/site/site-header';
 
 const display = Lilita_One({ weight: '400', subsets: ['latin'], display: 'swap' });
@@ -347,6 +348,7 @@ export function WanderMenu() {
               </a>
             ) : null}
           </div>
+          {IS_ELYRIA ? <GodotTrial /> : null}
         </div>
       </div>
     </NightSky>

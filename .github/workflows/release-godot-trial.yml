@@ -1,0 +1,36 @@
+name: Пробный релиз Godot
+
+on:
+  push:
+    tags:
+      - 'godot-trial-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Подготовка Godot
+        run: |
+          set -euo pipefail
+          version=4.6.3
+          downloads="https://github.com/godotengine/godot-builds/releases/download/$version-stable"
+          editor="Godot_v$version-stable_linux.x86_64"
+          templates="$HOME/.local/share/godot/export_templates/$version.stable"
+          mkdir -p "$templates"
+          curl --fail --location --retry 3 --silent --show-error "$downloads/$editor.zip" -o "$RUNNER_TEMP/godot.zip"
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --silent --show-error             "$downloads/Godot_v$version-stable_export_templates.tpz" -o "$RUNNER_TEMP/templates.tpz"
+          unzip -jo "$RUNNER_TEMP/templates.tpz"             templates/linux_release.x86_64 templates/windows_release_x86_64.exe -d "$templates"
+          echo "GODOT_BIN=$RUNNER_TEMP/$editor" >> "$GITHUB_ENV"
+      - name: Экспорт Windows и Linux
+        run: ./scripts/build-godot-trial.sh
+      - name: Публикация предварительного релиза
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" public/godot-trial/*.zip             --verify-tag --prerelease --latest=false             --title "Элизия — пробная версия Godot ${GITHUB_REF_NAME#godot-trial-v}"             --notes "Распакуйте архив для Windows или Linux x64, запустите Элизию и войдите игровым аккаунтом. В пробной версии доступны Долина, мирная ходьба и чат."
