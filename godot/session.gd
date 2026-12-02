@@ -11,6 +11,7 @@ var _room := "test"
 var _retry_at := 0
 var _delay := 1000
 var _joined := false
+var character_id := ""
 
 func _ready() -> void:
 	add_child(_http)
@@ -31,6 +32,7 @@ func login(origin: String, login_name: String, password: String) -> void:
 		_socket.close()
 	_socket = null
 	_cookie = ""
+	character_id = ""
 	_retry_at = 0
 	_joined = false
 	_delay = 1000
@@ -39,13 +41,28 @@ func login(origin: String, login_name: String, password: String) -> void:
 	var error := _http.request(origin + "/auth/login", ["Content-Type: application/json"], HTTPClient.METHOD_POST, body)
 	status_changed.emit("Вход…" if error == OK else "Не удалось начать вход.")
 
+func has_session() -> bool:
+	return not _cookie.is_empty()
+
 func server_origin() -> String:
 	return _origin
 
-func _on_login(result: int, code: int, headers: PackedStringArray, _body: PackedByteArray) -> void:
-	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
-		status_changed.emit("Ошибка входа (HTTP %d)." % code)
+func _on_login(result: int, code: int, headers: PackedStringArray, body: PackedByteArray) -> void:
+	if result != HTTPRequest.RESULT_SUCCESS:
+		status_changed.emit("Не удалось связаться с сервером. Проверьте адрес и подключение.")
 		return
+	if code != 200:
+		match code:
+			401:
+				status_changed.emit("Логин или пароль не подошли. Введите логин, с которым входите на сайт.")
+			429:
+				status_changed.emit("Слишком много попыток входа. Подождите и попробуйте снова.")
+			_:
+				status_changed.emit("Сервер отклонил вход (HTTP %d)." % code)
+		return
+	var identity: Variant = JSON.parse_string(body.get_string_from_utf8())
+	if identity is Dictionary:
+		character_id = str(identity.get("activeCharacterId", ""))
 	for header in headers:
 		if header.to_lower().begins_with("set-cookie:"):
 			var pair := header.substr(11).strip_edges().get_slice(";", 0)
@@ -56,6 +73,37 @@ func _on_login(result: int, code: int, headers: PackedStringArray, _body: Packed
 		status_changed.emit("Сервер не выдал игровую сессию.")
 		return
 	_open()
+
+func request_json(path: String, payload: Dictionary, complete: Callable) -> void:
+	if _cookie.is_empty():
+		complete.call({"reason": "auth_required"})
+		return
+	var request := HTTPRequest.new()
+	request.max_redirects = 0
+	request.timeout = 10
+	request.body_size_limit = 2 * 1024 * 1024
+	add_child(request)
+	var cookie := _cookie
+	var origin := _origin
+	request.request_completed.connect(
+		func(result: int, _code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+			request.queue_free()
+			if _cookie != cookie or _origin != origin:
+				return
+			var row: Variant = JSON.parse_string(body.get_string_from_utf8()) if result == HTTPRequest.RESULT_SUCCESS else null
+			complete.call(row if row is Dictionary else {"reason": "offline"})
+	)
+	var headers := PackedStringArray(["Cookie: " + cookie])
+	var method := HTTPClient.METHOD_GET
+	var body := ""
+	if not payload.is_empty():
+		method = HTTPClient.METHOD_POST
+		headers.append("Origin: " + origin)
+		headers.append("Content-Type: application/json")
+		body = JSON.stringify(payload)
+	if request.request(origin + path, headers, method, body) != OK:
+		request.queue_free()
+		complete.call({"reason": "offline"})
 
 func _open() -> void:
 	_joined = false
@@ -93,7 +141,7 @@ func _process(_delta: float) -> void:
 		WebSocketPeer.STATE_OPEN:
 			if not _joined:
 				_joined = true
-				send_event("join", {"room": _room})
+				send_event("join", {"room": _room, "resume": true})
 			while _socket.get_available_packet_count() > 0:
 				var packet := _socket.get_packet()
 				if not _socket.was_string_packet():

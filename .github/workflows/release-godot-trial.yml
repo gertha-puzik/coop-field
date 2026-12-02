@@ -33,4 +33,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create "$GITHUB_REF_NAME" public/godot-trial/*.zip             --verify-tag --prerelease --latest=false             --title "Элизия — пробная версия Godot ${GITHUB_REF_NAME#godot-trial-v}"             --notes "Распакуйте архив для Windows или Linux x64, запустите Элизию и войдите игровым аккаунтом. В пробной версии доступны Долина, мирная ходьба и чат."
+          gh release create "$GITHUB_REF_NAME" public/godot-trial/*.zip             --verify-tag --prerelease --latest=false             --title "Элизия — пробная версия Godot ${GITHUB_REF_NAME#godot-trial-v}"             --notes "Распакуйте архив для Windows или Linux x64, запустите Элизию и войдите игровым аккаунтом. Управление и возможности клиента описаны в godot/README.md."
