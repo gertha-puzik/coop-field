@@ -34,14 +34,14 @@ jobs:
           "$GODOT_BIN" --headless --path "$PROJECT" --editor --import
           "$GODOT_BIN" --headless --path "$PROJECT" --quit-after 30 > "$RUNNER_TEMP/startup.log" 2>&1
           cat "$RUNNER_TEMP/startup.log"
-          ! rg -q 'ERROR' "$RUNNER_TEMP/startup.log"
+          ! grep -q 'ERROR' "$RUNNER_TEMP/startup.log"
       - name: Export Windows x64
         run: |
           set -euo pipefail
           output="$RUNNER_TEMP/elysia-windows"
           mkdir -p "$output"
           "$GODOT_BIN" --headless --path "$PROJECT" --export-release 'Windows x86_64' "$output/Elysia3D.exe" | tee "$RUNNER_TEMP/valley-export.log"
-          rg -q 'res://assets/valley.json' "$RUNNER_TEMP/valley-export.log"
+          grep -Fq 'res://assets/valley.json' "$RUNNER_TEMP/valley-export.log"
           test -s "$output/Elysia3D.exe"
           cp "$PROJECT/"{README.md,GODOT-LICENSES.txt} "$output/"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
