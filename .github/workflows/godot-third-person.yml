@@ -1,6 +1,7 @@
 name: Godot 3D walk
 
 on:
+  workflow_dispatch:
   push:
     branches: [experiment/godot-third-person]
 
@@ -39,7 +40,8 @@ jobs:
           set -euo pipefail
           output="$RUNNER_TEMP/elysia-windows"
           mkdir -p "$output"
-          "$GODOT_BIN" --headless --path "$PROJECT" --export-release 'Windows x86_64' "$output/Elysia3D.exe"
+          "$GODOT_BIN" --headless --path "$PROJECT" --export-release 'Windows x86_64' "$output/Elysia3D.exe" | tee "$RUNNER_TEMP/valley-export.log"
+          rg -q 'res://assets/valley.json' "$RUNNER_TEMP/valley-export.log"
           test -s "$output/Elysia3D.exe"
           cp "$PROJECT/"{README.md,GODOT-LICENSES.txt} "$output/"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
