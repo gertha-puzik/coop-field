@@ -189,7 +189,9 @@ func _on_frame(event: String, data: Variant) -> void:
 		"freemove":
 			if connected and peers.has(str(data.get("id", ""))):
 				var point := Vector2(float(data.x), float(data.y)) + FOOT
-				_set_target(peers[str(data.id)], terrain.position_at(point))
+				var peer: Node3D = peers[str(data.id)]
+				peer.set_meta("jumping", bool(data.get("jp", 0)))
+				_set_target(peer, terrain.position_at(point))
 		"atmo":
 			if connected:
 				atmosphere.sync_room(data)
@@ -287,7 +289,7 @@ func _process(delta: float) -> void:
 		var weight := 1.0 - exp(-18.0 * delta)
 		var cat_model := actor.get_node("CatModel")
 		var speed := Vector2(direction.x, direction.z).length() * weight / maxf(delta, 0.001)
-		cat_model.set_walk_speed(speed)
+		cat_model.set_walk_speed(0.0 if actor.get_meta("jumping", false) else speed)
 		actor.position = actor.position.lerp(target, weight)
 	move_elapsed += delta
 	if move_elapsed < MOVE_INTERVAL:
