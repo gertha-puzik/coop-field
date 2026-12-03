@@ -126,8 +126,8 @@ func _build_play() -> void:
 	caption.add_child(paper)
 	var words := VBoxContainer.new()
 	paper.add_child(words)
-	words.add_child(_label("Прогулка по Долине", 35, INK, true))
-	words.add_child(_label("Тестовая 3D-сборка Элизии", 16, INK))
+	words.add_child(_label("Прогулка в 3D", 35, INK, true))
+	words.add_child(_label("Тестовые сборки Вандерпавс", 16, INK))
 
 	var cards := HBoxContainer.new()
 	cards.add_theme_constant_override("separation", 12)

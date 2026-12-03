@@ -1,14 +1,16 @@
 config_version=5
 
 [application]
-config/name="Элизия — прогулка в 3D"
+config/name="Вандерпавс"
+config/icon="res://assets/paw.svg"
+config/windows_native_icon="res://assets/paw.ico"
 run/main_scene="res://world.tscn"
 config/features=PackedStringArray("4.6", "GL Compatibility")
 
 [display]
 window/size/viewport_width=1280
 window/size/viewport_height=720
-window/stretch/mode="canvas_items"
+window/stretch/mode="viewport"
 
 [physics]
 common/physics_interpolation=true

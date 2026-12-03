@@ -8,6 +8,7 @@ const TOPS := [Color("#7498b3"), Color("#527eac"), Color("#67618c"), Color("#131
 const HORIZONS := [Color("#f2c5a1"), Color("#cedfe3"), Color("#f3a278"), Color("#3b5279")]
 const SUN_COLORS := [Color("#ffe0bd"), Color("#fff4dc"), Color("#ffc69c"), Color("#a2b8e5")]
 const LIGHT := [0.58, 0.85, 0.44, 0.12]
+const SUN_TILT := [-26.0, -54.0, -19.0, -32.0]
 const AMBIENT := [0.42, 0.49, 0.38, 0.28]
 
 var player: Node3D
@@ -23,7 +24,6 @@ var clouds := Node3D.new()
 var cloud_material := StandardMaterial3D.new()
 var _previous_phase := -1
 var _previous_weather := -1
-var _transition := 0.0
 var _visual_tick := 0.0
 var _previous_remaining := -1
 
@@ -75,41 +75,36 @@ func _update_visuals(delta: float) -> void:
 	var phase := floori(clock / PHASE_SECONDS)
 	var remaining := ceili(WEATHER_SECONDS - weather_elapsed)
 	var changed := phase != _previous_phase or weather != _previous_weather
-	if changed:
-		var first := _previous_phase == -1
-		_previous_phase = phase
-		_previous_weather = weather
-		_transition = 2.0
+	var first := _previous_phase == -1
+	_previous_phase = phase
+	_previous_weather = weather
+	_visual_tick += delta
+	if first or _visual_tick >= 0.05:
+		_render(phase, 1.0 if first else 1.0 - exp(-2.3 * _visual_tick))
 		_visual_tick = 0.0
-		if first:
-			_transition = 0.0
-			_render(phase, 1.0)
-	if _transition > 0.0:
-		_visual_tick += delta
-		if _visual_tick >= 0.08:
-			_transition = maxf(0.0, _transition - _visual_tick)
-			_render(phase, 1.0 if _transition == 0.0 else 1.0 - exp(-2.3 * _visual_tick))
-			_visual_tick = 0.0
 	if remaining != _previous_remaining or changed:
 		_previous_remaining = remaining
 		label.text = "%s · %s · смена погоды через %d:%02d" % [
 			PHASES[phase], WEATHERS[weather], floori(float(remaining) / 60.0), remaining % 60]
 
 func _render(phase: int, weight: float) -> void:
+	var next := (phase + 1) % PHASES.size()
+	# Match the browser cycle: blend into the next phase over the final 30%.
+	var mix := smoothstep(0.7, 1.0, fposmod(clock / PHASE_SECONDS, 1.0))
 	var shade: float = [0.0, 0.32, 0.54][weather]
-	var top: Color = TOPS[phase].lerp(Color("#495568"), shade)
-	var horizon: Color = HORIZONS[phase].lerp(Color("#8797a6"), shade)
+	var top: Color = TOPS[phase].lerp(TOPS[next], mix).lerp(Color("#495568"), shade)
+	var horizon: Color = HORIZONS[phase].lerp(HORIZONS[next], mix).lerp(Color("#8797a6"), shade)
 	sky.sky_top_color = sky.sky_top_color.lerp(top, weight)
 	sky.sky_horizon_color = sky.sky_horizon_color.lerp(horizon, weight)
 	sky.ground_horizon_color = sky.ground_horizon_color.lerp(horizon, weight)
 	sky.ground_bottom_color = sky.ground_bottom_color.lerp(top.darkened(0.4), weight)
-	sun.light_color = sun.light_color.lerp(SUN_COLORS[phase], weight)
-	sun.light_energy = lerpf(sun.light_energy, LIGHT[phase] * (1.0 - shade), weight)
-	var tilt: float = [-26.0, -54.0, -19.0, -32.0][phase]
+	sun.light_color = sun.light_color.lerp(SUN_COLORS[phase].lerp(SUN_COLORS[next], mix), weight)
+	sun.light_energy = lerpf(sun.light_energy, lerpf(LIGHT[phase], LIGHT[next], mix) * (1.0 - shade), weight)
+	var tilt := lerpf(SUN_TILT[phase], SUN_TILT[next], mix)
 	sun.rotation_degrees.x = lerpf(sun.rotation_degrees.x, tilt, weight)
 	sun.rotation_degrees.y = -35
 	environment.ambient_light_color = environment.ambient_light_color.lerp(horizon.lightened(0.25), weight)
-	environment.ambient_light_energy = lerpf(environment.ambient_light_energy, AMBIENT[phase], weight)
+	environment.ambient_light_energy = lerpf(environment.ambient_light_energy, lerpf(AMBIENT[phase], AMBIENT[next], mix), weight)
 	environment.fog_light_color = environment.fog_light_color.lerp(horizon, weight)
 	environment.fog_density = lerpf(environment.fog_density, 0.003 + shade * 0.019, weight)
 	rain.emitting = weather == 2

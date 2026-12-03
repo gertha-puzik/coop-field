@@ -1,26 +1,29 @@
 extends Node3D
 
 const Player = preload("res://player.gd")
-const Valley = preload("res://valley.gd")
+const JumpCourse = preload("res://jump_course.gd")
+const PauseMenu = preload("res://pause_menu.gd")
 const Atmosphere = preload("res://atmosphere.gd")
 
 @export var player_model: PackedScene
 
 func _ready() -> void:
-	var valley := Valley.new()
-	valley.name = "ValleySnapshot"
-	add_child(valley)
+	var course := JumpCourse.new()
+	course.name = "JumpCourse"
+	add_child(course)
 	var player := Player.new()
 	player.name = "CatPlayer"
 	player.player_model = player_model
-	player.position = valley.build()
-	player.spawn_yaw = PI
+	player.position = course.build()
 	add_child(player)
 	var atmosphere := Atmosphere.new()
 	atmosphere.name = "Atmosphere"
 	atmosphere.player = player
 	add_child(atmosphere)
 	_hud(atmosphere.label)
+	var pause_menu := PauseMenu.new()
+	pause_menu.player = player
+	add_child(pause_menu)
 
 func _hud(weather_label: Label) -> void:
 	var overlay := CanvasLayer.new()
@@ -38,7 +41,7 @@ func _hud(weather_label: Label) -> void:
 	panel.add_theme_stylebox_override("panel", background)
 	overlay.add_child(panel)
 	var text := Label.new()
-	text.text = "Долина · WASD и Q/E/Z/X · Пробел — прыжок\nМышь — обзор · Alt — сохранить направление · R — к началу\nF6 — время суток · F7 — погода · Esc — отпустить курсор"
+	text.text = "Тренировочная поляна · WASD и Q/E/Z/X · Пробел — прыжок\nМышь — обзор · Alt — сохранить направление · R — к началу\nF6 — время суток · F7 — погода · Esc — меню"
 	text.add_theme_font_size_override("font_size", 16)
 	var column := VBoxContainer.new()
 	panel.add_child(column)
