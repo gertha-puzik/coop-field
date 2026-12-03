@@ -1,42 +1,40 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Dialog } from '@/components/ui/dialog';
 
-const downloads = [
-  { name: 'Windows (64-разрядная)', url: process.env.NEXT_PUBLIC_GODOT_TRIAL_WINDOWS_URL },
-  { name: 'Linux (64-разрядная)', url: process.env.NEXT_PUBLIC_GODOT_TRIAL_LINUX_URL },
-].filter((item) => item.url);
+const releases = 'https://github.com/gertha-puzik/coop-field/releases';
+const archive = 'Wanderpaws-Launcher-Windows-x64.zip';
+
+type Release = { tag_name: string; draft: boolean; assets: { name: string }[] };
 
 export function GodotTrial() {
-  const [open, setOpen] = useState(false);
-  const close = useCallback(() => setOpen(false), []);
+  const [download, setDownload] = useState(releases);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch('https://api.github.com/repos/gertha-puzik/coop-field/releases?per_page=100', {
+      signal: controller.signal,
+    }).then(async (response) => {
+      if (!response.ok) return;
+      const catalogue: Release[] = await response.json();
+      if (!Array.isArray(catalogue)) return;
+      const available = catalogue.filter(({ tag_name, draft, assets }) =>
+        !draft && /^wanderpaws-preview-v\d+\.\d+\.\d+$/.test(tag_name) &&
+        assets?.some(({ name }) => name === archive));
+      const latest = available.sort((a, b) =>
+        b.tag_name.localeCompare(a.tag_name, 'en', { numeric: true }))[0];
+      if (latest) setDownload(`${releases}/download/${latest.tag_name}/${archive}`);
+    }).catch(() => {
+      // The release listing is still usable when GitHub limits API requests.
+    });
+    return () => controller.abort();
+  }, []);
 
   return (
-    <>
-      <Button className="wander-trial-button" variant="outline" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-        Попробовать пробную версию
-      </Button>
-      <Dialog open={open} onClose={close} labelledBy="godot-trial-title" describedBy="godot-trial-description">
-        <h2 id="godot-trial-title" className="text-lg font-semibold">Пробная версия Godot</h2>
-        <p id="godot-trial-description" className="mt-2 text-sm">
-          {downloads.length
-            ? 'Скачайте архив для своей системы, распакуйте его и запустите Элизию. Войдите своим игровым аккаунтом.'
-            : 'Установочные сборки пока недоступны. В Элизию можно войти через браузер.'}
-        </p>
-        {downloads.length ? (
-          <div className="mt-4 flex flex-wrap gap-2">
-            {downloads.map(({ name, url }) => (
-              <Button key={name} variant="primary" asChild><a href={url} download>Скачать для {name}</a></Button>
-            ))}
-          </div>
-        ) : null}
-        <div className="mt-4 flex flex-wrap gap-2">
-          <Button variant="outline" asChild><a href="/game/">Играть в браузере</a></Button>
-          <Button variant="ghost" onClick={close}>Закрыть</Button>
-        </div>
-      </Dialog>
-    </>
+    <div className="mt-3 flex flex-wrap justify-center gap-2">
+      <Button variant="outline" asChild><a href="/game/">Играть в браузере</a></Button>
+      <Button variant="outline" asChild><a href={download}>Скачать лаунчер · Windows</a></Button>
+    </div>
   );
 }
