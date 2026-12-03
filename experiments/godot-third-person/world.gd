@@ -7,6 +7,7 @@ const Atmosphere = preload("res://atmosphere.gd")
 
 const Valley = preload("res://valley.gd")
 const Room = preload("res://room.gd")
+const Workshop = preload("res://workshop.gd")
 
 @export var player_model: PackedScene
 
@@ -14,6 +15,9 @@ var terrain: Node3D
 var player := Player.new()
 var atmosphere := Atmosphere.new()
 var room := Room.new()
+var workshop := Workshop.new()
+var in_workshop := false
+var workshop_spawn := Vector3.ZERO
 var location := Label.new()
 var hud := PanelContainer.new()
 
@@ -35,10 +39,15 @@ func _ready() -> void:
 	room.offline_requested.connect(_offline)
 	room.map_received.connect(_online)
 	add_child(room)
+	workshop.layout_changed.connect(_rebuild_workshop)
+	workshop.editing_changed.connect(_editing_changed)
+	add_child(workshop)
 	_offline(false)
 	var pause_menu := PauseMenu.new()
 	pause_menu.player = player
 	pause_menu.room = room
+	pause_menu.workshop = workshop
+	pause_menu.workshop_requested.connect(_open_workshop)
 	pause_menu.main_visibility_changed.connect(func(open: bool) -> void: hud.visible = open)
 	add_child(pause_menu)
 	room._show_login(true)
@@ -51,6 +60,7 @@ func _replace_map(next: Node3D) -> void:
 	add_child(terrain)
 
 func _offline(course: bool) -> void:
+	in_workshop = false
 	if course:
 		var practice := JumpCourse.new()
 		practice.name = "JumpCourse"
@@ -70,12 +80,42 @@ func _offline(course: bool) -> void:
 		location.text = "Долина · офлайн"
 
 func _online(map: Dictionary, caption: String) -> void:
+	in_workshop = false
 	var valley := Valley.new()
 	_replace_map(valley)
 	player.terrain_step = Valley.LIFT
 	player.relocate(valley.build(map), false)
 	room.terrain = valley
 	location.text = caption + " · общая комната"
+
+func _open_workshop() -> void:
+	room._offline(true)
+	in_workshop = true
+	_rebuild_workshop(workshop.layout)
+	_editing_changed(false)
+
+func _rebuild_workshop(layout: Dictionary) -> void:
+	var valley := Valley.new()
+	_replace_map(valley)
+	valley.decorative_assets = true
+	workshop_spawn = valley.build(layout)
+	player.terrain_step = Valley.LIFT
+	location.text = "Мастерская 3D · локальная карта"
+
+func _editing_changed(enabled: bool) -> void:
+	player.input_blocked = enabled
+	player.set_physics_process(not enabled)
+	room.set_process_unhandled_input(not enabled)
+	room.set_process_input(not enabled)
+	if not enabled:
+		player.camera.make_current()
+		player.relocate(workshop_spawn, true)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if enabled else Input.MOUSE_MODE_CAPTURED
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if in_workshop and not workshop.active and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F8:
+		workshop.set_editing(true)
+		get_viewport().set_input_as_handled()
 
 func _hud(weather_label: Label) -> void:
 	var overlay := CanvasLayer.new()

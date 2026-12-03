@@ -4,10 +4,18 @@ const MAP_PATH := "res://assets/valley.json"
 const TERRAIN_SHADER := preload("res://valley.gdshader")
 const TREE := preload("res://assets/tree.obj")
 const GRASS := preload("res://assets/grass-ground.png")
+const MODEL_SCENES := {
+	"tree": preload("res://assets/megakit/CommonTree_1.gltf"),
+	"stone": preload("res://assets/megakit/Rock_Medium_1.gltf"),
+	"plant": preload("res://assets/megakit/Fern_1.gltf"),
+	"grass": preload("res://assets/megakit/Grass_Common_Short.gltf"),
+}
+const MODEL_HEIGHTS := {"tree": 5.6, "stone": 0.5, "plant": 0.8, "grass": 0.32}
 const CELL := 1.75
 const LIFT := 0.48
 const SUBDIVISIONS := 5
 
+var decorative_assets := false
 var map: Dictionary
 var paint: Image
 var cols: int
@@ -15,6 +23,7 @@ var rows: int
 var zones: Dictionary = {}
 var elevation: Dictionary = {}
 var water: Dictionary = {}
+var paths: Dictionary = {}
 var _elevation_rects: Dictionary = {}
 var _water_rects: Dictionary = {}
 
@@ -33,6 +42,7 @@ func build(source: Dictionary = {}) -> Vector3:
 				zones[Vector2i(column, row)] = zone.kind
 	elevation = map.get("elev", {})
 	water = map.get("water", {})
+	paths = map.get("paths", {}) if decorative_assets else {}
 	_elevation_rects = _index_rects(elevation)
 	_water_rects = _index_rects(water)
 	_build_terrain()
@@ -124,8 +134,11 @@ func _build_terrain() -> void:
 			var b := a + Vector2.ONE * step
 			var corners := [a, Vector2(b.x, a.y), b, Vector2(a.x, b.y)]
 			var center := (a + b) * 0.5
-			var tint := Color("#a18d57") if zones.get(Vector2i(center.floor())) == "cells" else Color("#728446")
-			_quad(terrain, corners, [h, h, h, h], Vector3.UP, tint, 0.0, zones.get(Vector2i(center.floor())) != "cells")
+			var cell := Vector2i(center.floor())
+			var path := paths.has("%d,%d" % [cell.x, cell.y])
+			var grassy: bool = zones.get(cell) != "cells" and not path
+			var tint := Color("#728446") if grassy else Color("#a18d57")
+			_quad(terrain, corners, [h, h, h, h], Vector3.UP, tint, 0.0, grassy)
 			if _level(center, water) > 0:
 				_quad(pond, corners, [h + 0.03, h + 0.03, h + 0.03, h + 0.03], Vector3.UP, Color("#497690"), 1.0)
 				water_count += 1
@@ -191,7 +204,7 @@ func _scatter() -> void:
 	var stones: Array[Transform3D] = []
 	for i in range(clampi(cols * rows * 3, 350, 5000)):
 		var point := Vector2(random.randf() * cols, random.randf() * rows)
-		if not supports(point) or zones.get(Vector2i(point.floor())) == "cells" or _level(point, water) > 0:
+		if not supports(point) or zones.get(Vector2i(point.floor())) == "cells" or _level(point, water) > 0 or paths.has("%d,%d" % [floori(point.x), floori(point.y)]):
 			continue
 		var height := random.randf_range(0.5, 1.2)
 		var at := position_at(point)
@@ -236,7 +249,11 @@ func _add_object(object: Dictionary) -> void:
 	var point := Vector2(float(object.get("x", float(object.get("c", 0)) + 0.5)), float(object.get("y", float(object.get("r", 0)) + 0.5)))
 	var at := _point(point, _level(point, elevation) * LIFT)
 	var size := float(object.get("s", 1.0))
-	match object.get("kind", ""):
+	var kind := str(object.get("kind", ""))
+	if decorative_assets and MODEL_SCENES.has(kind):
+		_add_kit_model(kind, at, size, float(object.get("rot", 0)))
+		return
+	match kind:
 		"entry":
 			var arrow := SurfaceTool.new()
 			arrow.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -269,6 +286,36 @@ func _add_object(object: Dictionary) -> void:
 			sheet.size = Vector2(0.9, 1.2) * size
 			var front := _mesh(self, sheet, at + Vector3.UP * 0.6 * size, _material(Color("#71a7bd")))
 			front.rotation_degrees = Vector3(90, float(object.get("rot", 0)), 0)
+
+func _add_kit_model(kind: String, at: Vector3, size: float, angle: float) -> void:
+	var container: Node3D
+	match kind:
+		"tree":
+			container = _prop_collision(at, 0.42 * size, 4.0 * size)
+		"stone":
+			container = _prop_collision(at, 0.48 * size, 0.5 * size)
+		_:
+			container = Node3D.new()
+			add_child(container)
+			container.position = at
+	var scene: PackedScene = MODEL_SCENES[kind]
+	var visual := Node3D.new()
+	container.add_child(visual)
+	visual.rotation_degrees.y = angle
+	var model := scene.instantiate() as Node3D
+	visual.add_child(model)
+	var bounds := AABB()
+	var found := false
+	for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+		var relative := model.global_transform.affine_inverse() * mesh.global_transform
+		var box := relative * mesh.get_aabb()
+		bounds = bounds.merge(box) if found else box
+		found = true
+	if not found or bounds.size.y <= 0.0:
+		return
+	var factor: float = MODEL_HEIGHTS[kind] * size / bounds.size.y
+	model.scale = Vector3.ONE * factor
+	model.position = -Vector3(bounds.get_center().x, bounds.position.y, bounds.get_center().z) * factor
 
 func _prop_collision(at: Vector3, radius: float, height: float) -> StaticBody3D:
 	var body := StaticBody3D.new()

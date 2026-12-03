@@ -1,6 +1,7 @@
 extends CanvasLayer
 
 signal main_visibility_changed(open: bool)
+signal workshop_requested
 
 const Player = preload("res://player.gd")
 const RESOLUTIONS := [Vector2i(1280, 720), Vector2i(1600, 900), Vector2i(1920, 1080)]
@@ -8,6 +9,7 @@ const SETTINGS_PATH := "user://display.cfg"
 
 var player: Player
 var room: Node
+var workshop: CanvasLayer
 var maps := VBoxContainer.new()
 var overlay := ColorRect.new()
 var main_menu := VBoxContainer.new()
@@ -53,6 +55,10 @@ func _ready() -> void:
 	_button(maps, "Тренировочная поляна · офлайн", func() -> void:
 		_resume()
 		room._offline(true))
+	_button(maps, "Мастерская 3D · локальная", func() -> void:
+		_resume()
+		workshop_requested.emit()
+		workshop.set_editing(true))
 	main_menu.visibility_changed.connect(func() -> void: map_panel.visible = main_menu.visible)
 	var pages := VBoxContainer.new()
 	panel.add_child(pages)
@@ -97,6 +103,8 @@ func _button(parent: Control, caption: String, action: Callable) -> Button:
 	return button
 
 func _input(event: InputEvent) -> void:
+	if workshop and workshop.active:
+		return
 	if not event is InputEventKey or event.physical_keycode != KEY_ESCAPE:
 		return
 	get_viewport().set_input_as_handled()
