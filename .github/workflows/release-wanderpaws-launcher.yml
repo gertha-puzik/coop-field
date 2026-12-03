@@ -45,6 +45,33 @@ jobs:
           test -s "$output/WanderpawsLauncher.exe"
           zip -jq "$output/Elysia-3D-Windows-x64.zip" "$output/Elysia3D.exe" "$game/GODOT-LICENSES.txt"
           zip -jq "$output/Wanderpaws-Launcher-Windows-x64.zip" "$output/WanderpawsLauncher.exe" "$game/GODOT-LICENSES.txt" "$launcher/README.md"
+      - name: Build incremental update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/wanderpaws"
+          target="${GITHUB_REF_NAME#build-wanderpaws-preview-v}"
+          base="$(gh release list --limit 100 --json tagName --jq '.[].tagName' |
+            awk -v target="$target" '/^wanderpaws-preview-v[0-9]+\.[0-9]+\.[0-9]+$/ {
+              sub(/^wanderpaws-preview-v/, "")
+              split($0, a, "."); split(target, b, ".")
+              if (a[1]+0 < b[1]+0 || (a[1]+0 == b[1]+0 && (a[2]+0 < b[2]+0 ||
+                (a[2]+0 == b[2]+0 && a[3]+0 < b[3]+0)))) print
+            }' | sort -V | tail -n 1)"
+          if [ -z "$base" ]; then
+            exit 0
+          fi
+          patch="$output/Elysia-3D-Delta-from-v$base.zip"
+          old="$RUNNER_TEMP/previous.zip"
+          if ! gh release download "wanderpaws-preview-v$base" --pattern Elysia-3D-Windows-x64.zip --output "$old"; then
+            echo "Previous archive unavailable; publishing full package."
+            exit 0
+          fi
+          python3 experiments/wanderpaws-launcher/build_delta.py "$old" "$output/Elysia3D.exe" "$patch"
+          if [ "$(stat -c %s "$patch")" -ge "$(stat -c %s "$output/Elysia-3D-Windows-x64.zip")" ]; then
+            rm "$patch"
+          fi
       - name: Publish preview release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -55,4 +82,4 @@ jobs:
           gh release create "wanderpaws-preview-v$version" "$RUNNER_TEMP"/wanderpaws/*.zip \
             --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Wanderpaws · тестовая сборка v$version" \
-            --notes "Исправлено восстановление разрешения и полноэкранного режима при запуске. Настройки сохраняются сразу. Обновлено окно входа в Долину и добавлены подробные сообщения об ошибках подключения."
+            --notes "Пробная скелетная анимация ходьбы кота. Новый лаунчер может скачивать только изменения, если установлена подходящая предыдущая версия игры."

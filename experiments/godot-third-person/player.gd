@@ -22,6 +22,7 @@ var last_direction := Vector3.ZERO
 var jump_requested := false
 var facing := 0.0
 var support_normal := Vector3.UP
+var cat_visual: Node3D
 var home := Vector3.ZERO
 var input_blocked := false
 var local_respawn := true
@@ -41,7 +42,8 @@ func _ready() -> void:
 	add_child(collider)
 	add_child(visual)
 	var model := player_model if player_model else Cat
-	visual.add_child(model.instantiate())
+	cat_visual = model.instantiate()
+	visual.add_child(cat_visual)
 	yaw.position = Vector3(0, 1.19, 0)
 	add_child(yaw)
 	yaw.rotation.y = spawn_yaw
@@ -128,6 +130,8 @@ func _walk(input: Vector2, delta: float, free_look: bool) -> void:
 	_align_to_surface(delta)
 	var actual := get_real_velocity()
 	var actual_speed := Vector2(actual.x, actual.z).length()
+	if cat_visual.has_method("set_walk_speed"):
+		cat_visual.set_walk_speed(actual_speed if is_on_floor() else 0.0)
 	if actual_speed > 0.15:
 		var target := atan2(-actual.x, -actual.z)
 		facing = lerp_angle(facing, target, 1.0 - exp(-15.0 * delta))

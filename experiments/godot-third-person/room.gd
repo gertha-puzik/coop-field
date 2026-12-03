@@ -256,7 +256,9 @@ func _update_cat(cat: Dictionary) -> void:
 		var actor := Node3D.new()
 		actors.add_child(actor)
 		actor.position = target
-		actor.add_child(Cat.instantiate())
+		var cat_model := Cat.instantiate()
+		cat_model.name = "CatModel"
+		actor.add_child(cat_model)
 		var label := Label3D.new()
 		label.name = "Nameplate"
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -282,7 +284,11 @@ func _process(delta: float) -> void:
 		var direction := target - actor.position
 		if Vector2(direction.x, direction.z).length_squared() > 0.0004:
 			actor.rotation.y = lerp_angle(actor.rotation.y, atan2(-direction.x, -direction.z), 1.0 - exp(-15.0 * delta))
-		actor.position = actor.position.lerp(target, 1.0 - exp(-18.0 * delta))
+		var weight := 1.0 - exp(-18.0 * delta)
+		var cat_model := actor.get_node("CatModel")
+		var speed := Vector2(direction.x, direction.z).length() * weight / maxf(delta, 0.001)
+		cat_model.set_walk_speed(speed)
+		actor.position = actor.position.lerp(target, weight)
 	move_elapsed += delta
 	if move_elapsed < MOVE_INTERVAL:
 		return
