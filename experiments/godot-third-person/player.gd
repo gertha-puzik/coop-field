@@ -23,6 +23,8 @@ var jump_requested := false
 var facing := 0.0
 var support_normal := Vector3.UP
 var home := Vector3.ZERO
+var input_blocked := false
+var local_respawn := true
 
 func _ready() -> void:
 	home = position
@@ -60,11 +62,20 @@ func _ready() -> void:
 	camera.near = 0.06
 	camera.current = true
 
+func relocate(point: Vector3, can_respawn: bool) -> void:
+	home = point
+	yaw.rotation.y = spawn_yaw
+	local_respawn = can_respawn
+	_respawn()
+
 func _unhandled_input(event: InputEvent) -> void:
+	if input_blocked:
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
 			KEY_R:
-				_respawn()
+				if local_respawn:
+					_respawn()
 			KEY_SPACE:
 				if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 					jump_requested = true
@@ -90,10 +101,10 @@ func _controls() -> Vector2:
 	return Vector2(clampi(horizontal, -1, 1), clampi(vertical, -1, 1)).normalized()
 
 func _physics_process(delta: float) -> void:
-	var input := _controls() if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Vector2.ZERO
+	var input := _controls() if not input_blocked and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Vector2.ZERO
 	var free_look := Input.is_physical_key_pressed(KEY_ALT)
 	_walk(input, delta, free_look)
-	if position.y < -10:
+	if position.y < -10 and local_respawn:
 		_respawn()
 
 func _walk(input: Vector2, delta: float, free_look: bool) -> void:

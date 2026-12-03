@@ -15,6 +15,12 @@ var player: Node3D
 var clock := 1.5 * PHASE_SECONDS
 var weather_elapsed := 0.0
 var weather := 0
+var room_clock := false
+var phase_duration := PHASE_SECONDS
+var weather_duration := WEATHER_SECONDS
+var _clock_received := 0
+var _clock_elapsed := 0.0
+var _weather_elapsed_at_anchor := 0.0
 var environment := Environment.new()
 var sky := ProceduralSkyMaterial.new()
 var sun := DirectionalLight3D.new()
@@ -53,7 +59,32 @@ func _process(delta: float) -> void:
 	if is_instance_valid(player):
 		rain.global_position = player.global_position + Vector3.UP * 5.5
 
+func sync_room(anchor: Dictionary) -> void:
+	if not anchor.has("t") or not anchor.has("cs"):
+		return
+	room_clock = true
+	phase_duration = maxf(1.0, float(anchor.get("pl", 420000)) / 1000.0)
+	weather_duration = maxf(1.0, float(anchor.get("wl", 720000)) / 1000.0)
+	_clock_elapsed = (float(anchor.t) - float(anchor.cs)) / 1000.0
+	_weather_elapsed_at_anchor = (float(anchor.t) - float(anchor.get("ws", anchor.t))) / 1000.0
+	_clock_received = Time.get_ticks_msec()
+	weather = int({"clear": 0, "cloudy": 1, "rain": 2}.get(anchor.get("w"), 0))
+	_advance(0.0)
+
+func use_local_clock() -> void:
+	room_clock = false
+	phase_duration = PHASE_SECONDS
+	weather_duration = WEATHER_SECONDS
+	clock = 1.5 * PHASE_SECONDS
+	weather = 0
+	weather_elapsed = 0.0
+
 func _advance(delta: float) -> void:
+	if room_clock:
+		var elapsed := (Time.get_ticks_msec() - _clock_received) / 1000.0
+		clock = fposmod(_clock_elapsed + elapsed, phase_duration * PHASES.size())
+		weather_elapsed = _weather_elapsed_at_anchor + elapsed
+		return
 	clock = fposmod(clock + delta, PHASE_SECONDS * PHASES.size())
 	weather_elapsed += delta
 	if weather_elapsed >= WEATHER_SECONDS:
@@ -61,19 +92,19 @@ func _advance(delta: float) -> void:
 		weather_elapsed = 0.0
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if not event is InputEventKey or not event.pressed or event.echo:
+	if room_clock or not event is InputEventKey or not event.pressed or event.echo:
 		return
 	match event.physical_keycode:
 		KEY_F6:
-			var next := (floori(clock / PHASE_SECONDS) + 1) % PHASES.size()
+			var next := (floori(clock / phase_duration) + 1) % PHASES.size()
 			clock = (next + 0.5) * PHASE_SECONDS
 		KEY_F7:
 			weather = (weather + 1) % WEATHERS.size()
 			weather_elapsed = 0.0
 
 func _update_visuals(delta: float) -> void:
-	var phase := floori(clock / PHASE_SECONDS)
-	var remaining := ceili(WEATHER_SECONDS - weather_elapsed)
+	var phase := floori(clock / phase_duration)
+	var remaining := maxi(0, ceili(weather_duration - weather_elapsed))
 	var changed := phase != _previous_phase or weather != _previous_weather
 	var first := _previous_phase == -1
 	_previous_phase = phase
@@ -90,7 +121,7 @@ func _update_visuals(delta: float) -> void:
 func _render(phase: int, weight: float) -> void:
 	var next := (phase + 1) % PHASES.size()
 	# Match the browser cycle: blend into the next phase over the final 30%.
-	var mix := smoothstep(0.7, 1.0, fposmod(clock / PHASE_SECONDS, 1.0))
+	var mix := smoothstep(0.7, 1.0, fposmod(clock / phase_duration, 1.0))
 	var shade: float = [0.0, 0.32, 0.54][weather]
 	var top: Color = TOPS[phase].lerp(TOPS[next], mix).lerp(Color("#495568"), shade)
 	var horizon: Color = HORIZONS[phase].lerp(HORIZONS[next], mix).lerp(Color("#8797a6"), shade)

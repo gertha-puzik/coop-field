@@ -3,6 +3,7 @@ extends Node3D
 const MAP_PATH := "res://assets/valley.json"
 const TERRAIN_SHADER := preload("res://valley.gdshader")
 const TREE := preload("res://assets/tree.obj")
+const GRASS := preload("res://assets/grass-ground.png")
 const CELL := 1.75
 const LIFT := 0.48
 const SUBDIVISIONS := 5
@@ -14,9 +15,11 @@ var rows: int
 var zones: Dictionary = {}
 var elevation: Dictionary = {}
 var water: Dictionary = {}
+var _elevation_rects: Dictionary = {}
+var _water_rects: Dictionary = {}
 
-func build() -> Vector3:
-	map = JSON.parse_string(FileAccess.get_file_as_string(MAP_PATH))
+func build(source: Dictionary = {}) -> Vector3:
+	map = JSON.parse_string(FileAccess.get_file_as_string(MAP_PATH)) if source.is_empty() else source
 	cols = int(map.cols)
 	rows = int(map.rows)
 	var raw_paint := str(map.get("paint", ""))
@@ -30,6 +33,8 @@ func build() -> Vector3:
 				zones[Vector2i(column, row)] = zone.kind
 	elevation = map.get("elev", {})
 	water = map.get("water", {})
+	_elevation_rects = _index_rects(elevation)
+	_water_rects = _index_rects(water)
 	_build_terrain()
 	for object in map.get("objects", []):
 		_add_object(object)
@@ -38,8 +43,37 @@ func build() -> Vector3:
 	for spawn in spawns:
 		var at := Vector2(float(spawn.c) + 0.5, float(spawn.r) + 0.5)
 		if _has_ground(at):
-			return _point(at, _level(at, elevation) * LIFT + 0.04)
+			if source.is_empty():
+				_add_training_props(at)
+			return position_at(at)
+	for row in range(rows):
+		for column in range(cols):
+			var at := Vector2(column + 0.5, row + 0.5)
+			if _has_ground(at):
+				return position_at(at)
 	return Vector3(0, 1, 0)
+
+func position_at(point: Vector2) -> Vector3:
+	return _point(point, _level(point, elevation) * LIFT + 0.04)
+
+func supports(point: Vector2) -> bool:
+	var subcell := (point * SUBDIVISIONS).floor() + Vector2(0.5, 0.5)
+	return _has_ground(subcell / SUBDIVISIONS)
+
+func _index_rects(values: Dictionary) -> Dictionary:
+	var index: Dictionary = {}
+	for key in values:
+		var parts := str(key).split_floats(",")
+		if parts.size() != 4:
+			continue
+		var rect := Rect2(parts[0], parts[1], parts[2], parts[3])
+		for y in range(maxi(0, floori(rect.position.y)), mini(rows, ceili(rect.end.y))):
+			for x in range(maxi(0, floori(rect.position.x)), mini(cols, ceili(rect.end.x))):
+				var cell := Vector2i(x, y)
+				if not index.has(cell):
+					index[cell] = []
+				index[cell].append([rect, float(values[key])])
+	return index
 
 func _has_ground(point: Vector2) -> bool:
 	var cell := Vector2i(point.floor())
@@ -52,7 +86,13 @@ func _has_ground(point: Vector2) -> bool:
 	return paint.get_pixelv(pixel).a >= 0.5
 
 func _level(point: Vector2, data: Dictionary) -> float:
-	return float(data.get("%d,%d" % [floori(point.x), floori(point.y)], 0))
+	var cell := Vector2i(point.floor())
+	var index := _elevation_rects if is_same(data, elevation) else _water_rects
+	var overrides: Array = index.get(cell, [])
+	for i in range(overrides.size() - 1, -1, -1):
+		if overrides[i][0].has_point(point):
+			return overrides[i][1]
+	return float(data.get("%d,%d" % [cell.x, cell.y], 0))
 
 func _point(point: Vector2, height: float) -> Vector3:
 	return Vector3(point.x * CELL, height, point.y * CELL)
@@ -84,7 +124,7 @@ func _build_terrain() -> void:
 			var corners := [a, Vector2(b.x, a.y), b, Vector2(a.x, b.y)]
 			var center := (a + b) * 0.5
 			var tint := Color("#a18d57") if zones.get(Vector2i(center.floor())) == "cells" else Color("#728446")
-			_quad(terrain, corners, [h, h, h, h], Vector3.UP, tint, 0.0)
+			_quad(terrain, corners, [h, h, h, h], Vector3.UP, tint, 0.0, zones.get(Vector2i(center.floor())) != "cells")
 			if _level(center, water) > 0:
 				_quad(pond, corners, [h + 0.03, h + 0.03, h + 0.03, h + 0.03], Vector3.UP, Color("#497690"), 1.0)
 				water_count += 1
@@ -103,11 +143,14 @@ func _build_terrain() -> void:
 						Vector3(offset.x, 0, offset.y), tint.darkened(0.35), 1.0)
 
 	var mesh := terrain.commit()
+	if mesh == null:
+		return
 	var surface := MeshInstance3D.new()
 	surface.mesh = mesh
 	var material := ShaderMaterial.new()
 	material.shader = TERRAIN_SHADER
 	material.set_shader_parameter("painted", paint != null)
+	material.set_shader_parameter("grass", GRASS)
 	if paint != null:
 		paint.generate_mipmaps()
 		material.set_shader_parameter("map_paint", ImageTexture.create_from_image(paint))
@@ -121,19 +164,33 @@ func _build_terrain() -> void:
 		water_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 		_mesh(self, pond.commit(), Vector3.ZERO, water_material)
 
-func _quad(builder: SurfaceTool, corners: Array, heights: Array, normal: Vector3, color: Color, tint_weight: float) -> void:
+func _quad(builder: SurfaceTool, corners: Array, heights: Array, normal: Vector3, color: Color, tint_weight: float, grassy := false) -> void:
 	for index in [0, 1, 2, 0, 2, 3]:
 		var point: Vector2 = corners[index]
 		builder.set_uv(point / Vector2(cols, rows))
 		builder.set_normal(normal)
+		builder.set_uv2(Vector2(float(grassy), 0.0))
 		builder.set_color(Color(color.r, color.g, color.b, tint_weight))
 		builder.add_vertex(_point(point, heights[index]))
 
+func _add_training_props(origin: Vector2) -> void:
+	for offset in [Vector2(-2, 0), Vector2(2, -1), Vector2(-3, -2), Vector2(3, 2),
+			Vector2(-2, 2), Vector2(1, 3)]:
+		var point: Vector2 = origin + offset
+		if supports(point):
+			_add_object({"kind": "tree", "c": floori(point.x), "r": floori(point.y),
+				"x": point.x, "y": point.y, "s": 0.82})
+	for offset in [Vector2(0, -2), Vector2(0, -3.2), Vector2(1, -3.8)]:
+		var point: Vector2 = origin + offset
+		if supports(point):
+			_add_object({"kind": "stone", "c": floori(point.x), "r": floori(point.y),
+				"x": point.x, "y": point.y, "s": 1.4})
+
 func _add_object(object: Dictionary) -> void:
-	var point := Vector2(float(object.get("x", float(object.c) + 0.5)), float(object.get("y", float(object.r) + 0.5)))
+	var point := Vector2(float(object.get("x", float(object.get("c", 0)) + 0.5)), float(object.get("y", float(object.get("r", 0)) + 0.5)))
 	var at := _point(point, _level(point, elevation) * LIFT)
 	var size := float(object.get("s", 1.0))
-	match object.kind:
+	match object.get("kind", ""):
 		"entry":
 			var arrow := SurfaceTool.new()
 			arrow.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -141,7 +198,7 @@ func _add_object(object: Dictionary) -> void:
 				arrow.set_normal(Vector3.UP)
 				arrow.add_vertex(vertex)
 			var marker := _mesh(self, arrow.commit(), at + Vector3.UP * 0.025, _material(Color("#efdd9b")))
-			marker.name = "Entry_" + str(object.id)
+			marker.name = "Entry_" + str(object.get("id", ""))
 			var directions := {"up": 0, "right": -90, "down": 180, "left": 90}
 			marker.rotation_degrees.y = float(directions.get(object.get("dir"), 0))
 		"tree":
@@ -152,11 +209,11 @@ func _add_object(object: Dictionary) -> void:
 			tree.scale = Vector3.ONE * factor
 			tree.rotation_degrees.y = float(object.get("rot", 0))
 		"stone":
-			var body := _prop_collision(at, 0.48 * size, 0.55 * size)
+			var body := _prop_collision(at, 0.48 * size, 0.5 * size)
 			var rock := SphereMesh.new()
 			rock.radial_segments = 7
 			rock.rings = 4
-			_mesh(body, rock, Vector3.UP * 0.21 * size, _material(Color("#858b80"))).scale = Vector3(1.0, 0.55, 0.9) * size
+			_mesh(body, rock, Vector3.UP * 0.23 * size, _material(Color("#858b80"))).scale = Vector3(1.0, 0.55, 0.9) * size
 		"plant":
 			var plant := PrismMesh.new()
 			plant.size = Vector3(0.26, 0.39, 0.21) * size

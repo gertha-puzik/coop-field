@@ -5,25 +5,67 @@ const JumpCourse = preload("res://jump_course.gd")
 const PauseMenu = preload("res://pause_menu.gd")
 const Atmosphere = preload("res://atmosphere.gd")
 
+const Valley = preload("res://valley.gd")
+const Room = preload("res://room.gd")
+
 @export var player_model: PackedScene
 
+var terrain: Node3D
+var player := Player.new()
+var atmosphere := Atmosphere.new()
+var room := Room.new()
+var location := Label.new()
+
 func _ready() -> void:
-	var course := JumpCourse.new()
-	course.name = "JumpCourse"
-	add_child(course)
-	var player := Player.new()
 	player.name = "CatPlayer"
 	player.player_model = player_model
-	player.position = course.build()
+	player.spawn_yaw = PI
 	add_child(player)
-	var atmosphere := Atmosphere.new()
 	atmosphere.name = "Atmosphere"
 	atmosphere.player = player
 	add_child(atmosphere)
 	_hud(atmosphere.label)
+	room.name = "Room"
+	room.player = player
+	room.atmosphere = atmosphere
+	room.offline_requested.connect(_offline)
+	room.map_received.connect(_online)
+	add_child(room)
+	_offline(false)
 	var pause_menu := PauseMenu.new()
 	pause_menu.player = player
 	add_child(pause_menu)
+
+func _replace_map(next: Node3D) -> void:
+	if terrain:
+		remove_child(terrain)
+		terrain.queue_free()
+	terrain = next
+	add_child(terrain)
+
+func _offline(course: bool) -> void:
+	if course:
+		var practice := JumpCourse.new()
+		practice.name = "JumpCourse"
+		_replace_map(practice)
+		player.spawn_yaw = 0
+		player.relocate(practice.build(), true)
+		room.terrain = null
+		location.text = "Тренировочная поляна · офлайн"
+	else:
+		var valley := Valley.new()
+		_replace_map(valley)
+		player.spawn_yaw = PI
+		player.relocate(valley.build(), true)
+		room.terrain = valley
+		location.text = "Долина · офлайн"
+
+func _online(map: Dictionary, caption: String) -> void:
+	var valley := Valley.new()
+	_replace_map(valley)
+	player.relocate(valley.build(map), false)
+	room.terrain = valley
+	location.text = caption + " · общая комната"
 
 func _hud(weather_label: Label) -> void:
 	var overlay := CanvasLayer.new()
@@ -41,10 +83,11 @@ func _hud(weather_label: Label) -> void:
 	panel.add_theme_stylebox_override("panel", background)
 	overlay.add_child(panel)
 	var text := Label.new()
-	text.text = "Тренировочная поляна · WASD и Q/E/Z/X · Пробел — прыжок\nМышь — обзор · Alt — сохранить направление · R — к началу\nF6 — время суток · F7 — погода · Esc — меню"
+	text.text = "WASD и Q/E/Z/X · Пробел — прыжок\nМышь — обзор · Alt — сохранить направление · R — к началу\nF2 — комната и карты · Enter — чат · Esc — меню"
 	text.add_theme_font_size_override("font_size", 16)
 	var column := VBoxContainer.new()
 	panel.add_child(column)
+	column.add_child(location)
 	column.add_child(text)
 	column.add_child(weather_label)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED

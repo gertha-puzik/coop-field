@@ -92,7 +92,7 @@ func _input(event: InputEvent) -> void:
 func _resume() -> void:
 	overlay.hide()
 	get_tree().paused = false
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if player.input_blocked else Input.MOUSE_MODE_CAPTURED
 
 func _show_main() -> void:
 	settings.hide()

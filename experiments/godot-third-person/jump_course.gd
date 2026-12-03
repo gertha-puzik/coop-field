@@ -1,6 +1,7 @@
 extends Node3D
 
 const TREE = preload("res://assets/tree.obj")
+const GRASS = preload("res://assets/grass-ground.png")
 const STONE := Color("#8a8e82")
 const MEADOW := Color("#7e9c59")
 
@@ -36,7 +37,14 @@ func _box(at: Vector3, size: Vector3, color: Color, incline := 0.0) -> void:
 	body.add_child(collider)
 	var mesh := BoxMesh.new()
 	mesh.size = size
-	_mesh(body, mesh, Vector3.ZERO, color)
+	var surface := _mesh(body, mesh, Vector3.ZERO, color)
+	if color == MEADOW:
+		var material := surface.material_override as StandardMaterial3D
+		material.albedo_color = Color("#aab393")
+		material.albedo_texture = GRASS
+		material.uv1_triplanar = true
+		material.uv1_scale = Vector3.ONE / 3.5
+		material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 
 func _tree(at: Vector3, height: float) -> void:
 	var body := StaticBody3D.new()
