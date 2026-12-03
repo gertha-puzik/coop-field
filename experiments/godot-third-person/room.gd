@@ -65,7 +65,7 @@ func _build_ui() -> void:
 	rows.add_theme_constant_override("separation", 8)
 	login_panel.add_child(rows)
 	var heading := Label.new()
-	heading.text = "Общая Долина"
+	heading.text = "Тестовая Долина · онлайн"
 	heading.add_theme_font_size_override("font_size", 22)
 	rows.add_child(heading)
 	server.text = "https://phainonsmilk.ru"
@@ -77,7 +77,6 @@ func _build_ui() -> void:
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rows.add_child(status)
 	_button(rows, "Войти в Долину", _login)
-	_button(rows, "Долина офлайн", func() -> void: _offline(false))
 	_button(rows, "Тренировочная поляна офлайн", func() -> void: _offline(true))
 	_button(rows, "Закрыть", func() -> void: _show_login(false))
 	password.text_submitted.connect(func(_value: String) -> void: _login())

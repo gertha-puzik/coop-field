@@ -2,6 +2,8 @@ config_version=5
 
 [application]
 config/name="Wanderpaws Launcher"
+config/icon="res://assets/paw.svg"
+config/windows_native_icon="res://assets/paw.ico"
 run/main_scene="res://launcher.tscn"
 config/features=PackedStringArray("4.6", "GL Compatibility")
 

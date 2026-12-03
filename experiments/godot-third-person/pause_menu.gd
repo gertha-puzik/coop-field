@@ -1,10 +1,14 @@
 extends CanvasLayer
 
+signal main_visibility_changed(open: bool)
+
 const Player = preload("res://player.gd")
 const RESOLUTIONS := [Vector2i(1280, 720), Vector2i(1600, 900), Vector2i(1920, 1080)]
 const SETTINGS_PATH := "user://display.cfg"
 
 var player: Player
+var room: Node
+var maps := VBoxContainer.new()
 var overlay := ColorRect.new()
 var main_menu := VBoxContainer.new()
 var settings := VBoxContainer.new()
@@ -23,8 +27,11 @@ func _ready() -> void:
 	var center := CenterContainer.new()
 	overlay.add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var columns := HBoxContainer.new()
+	center.add_child(columns)
+	columns.add_theme_constant_override("separation", 20)
 	var panel := PanelContainer.new()
-	center.add_child(panel)
+	columns.add_child(panel)
 	panel.custom_minimum_size.x = 365
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color("#303829")
@@ -34,6 +41,19 @@ func _ready() -> void:
 	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
 		style.set_content_margin(side, 25)
 	panel.add_theme_stylebox_override("panel", style)
+	var map_panel := PanelContainer.new()
+	columns.add_child(map_panel)
+	map_panel.add_theme_stylebox_override("panel", style)
+	map_panel.add_child(maps)
+	maps.add_theme_constant_override("separation", 10)
+	_title(maps, "Режим игры")
+	_button(maps, "Тестовая Долина · онлайн", func() -> void:
+		_resume()
+		room._show_login(not room.connected))
+	_button(maps, "Тренировочная поляна · офлайн", func() -> void:
+		_resume()
+		room._offline(true))
+	main_menu.visibility_changed.connect(func() -> void: map_panel.visible = main_menu.visible)
 	var pages := VBoxContainer.new()
 	panel.add_child(pages)
 	pages.add_child(main_menu)
@@ -96,15 +116,18 @@ func _input(event: InputEvent) -> void:
 
 func _resume() -> void:
 	overlay.hide()
+	main_visibility_changed.emit(false)
 	get_tree().paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if player.input_blocked else Input.MOUSE_MODE_CAPTURED
 
 func _show_main() -> void:
 	settings.hide()
 	main_menu.show()
+	main_visibility_changed.emit(true)
 	screen_button.grab_focus()
 
 func _open_settings() -> void:
+	main_visibility_changed.emit(false)
 	main_menu.hide()
 	settings.show()
 	resolution.grab_focus()

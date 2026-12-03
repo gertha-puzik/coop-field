@@ -111,23 +111,9 @@ func _build_play() -> void:
 	var art := TextureRect.new()
 	art.texture = preload("res://assets/valley.jpg")
 	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hero.add_child(art)
-	var inset := MarginContainer.new()
-	for side in ["left", "right", "top", "bottom"]:
-		inset.add_theme_constant_override("margin_" + side, 18)
-	hero.add_child(inset)
-	var caption := VBoxContainer.new()
-	caption.alignment = BoxContainer.ALIGNMENT_END
-	inset.add_child(caption)
-	var paper := _panel(Color("#f0e1c2"), Color("#ad9664"), 12, 13)
-	paper.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	caption.add_child(paper)
-	var words := VBoxContainer.new()
-	paper.add_child(words)
-	words.add_child(_label("Прогулка в 3D", 35, INK, true))
-	words.add_child(_label("Тестовые сборки Вандерпавс", 16, INK))
 
 	var cards := HBoxContainer.new()
 	cards.add_theme_constant_override("separation", 12)

@@ -8,7 +8,10 @@ const SENSITIVITY := 0.0026
 const CAMERA_MASK := 1
 const GRAVITY := 19.0
 const JUMP_SPEED := 5.8
+const MIN_ZOOM := 2.2
+const MAX_ZOOM := 10.0
 const COLLIDER_CENTER := 0.56
+const COLLIDER_RADIUS := 0.36
 
 @export var player_model: PackedScene
 var spawn_yaw := 0.0
@@ -26,6 +29,8 @@ var cat_visual: Node3D
 var home := Vector3.ZERO
 var input_blocked := false
 var local_respawn := true
+var target_zoom := 4.9
+var terrain_step := 0.0
 
 func _ready() -> void:
 	home = position
@@ -35,7 +40,7 @@ func _ready() -> void:
 	floor_max_angle = deg_to_rad(46)
 	floor_constant_speed = true
 	var capsule := CapsuleShape3D.new()
-	capsule.radius = 0.36
+	capsule.radius = COLLIDER_RADIUS
 	capsule.height = 1.12
 	collider.shape = capsule
 	collider.position.y = COLLIDER_CENTER
@@ -52,7 +57,7 @@ func _ready() -> void:
 	yaw.add_child(pitch)
 	pitch.rotation.x = deg_to_rad(-14)
 	pitch.add_child(arm)
-	arm.spring_length = 4.9
+	arm.spring_length = target_zoom
 	arm.margin = 0.12
 	arm.collision_mask = CAMERA_MASK
 	var camera_probe := SphereShape3D.new()
@@ -81,8 +86,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_SPACE:
 				if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 					jump_requested = true
-	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	elif event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_LEFT:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		elif event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			var direction := -1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0
+			target_zoom = clampf(target_zoom * pow(1.15, direction * maxf(1.0, event.factor)), MIN_ZOOM, MAX_ZOOM)
 	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		yaw.rotate_y(-event.screen_relative.x * SENSITIVITY)
 		pitch.rotation.x = clampf(pitch.rotation.x - event.screen_relative.y * SENSITIVITY,
@@ -103,6 +112,7 @@ func _controls() -> Vector2:
 	return Vector2(clampi(horizontal, -1, 1), clampi(vertical, -1, 1)).normalized()
 
 func _physics_process(delta: float) -> void:
+	arm.spring_length = lerpf(arm.spring_length, target_zoom, 1.0 - exp(-13.0 * delta))
 	var input := _controls() if not input_blocked and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Vector2.ZERO
 	var free_look := Input.is_physical_key_pressed(KEY_ALT)
 	_walk(input, delta, free_look)
@@ -122,13 +132,18 @@ func _walk(input: Vector2, delta: float, free_look: bool) -> void:
 	velocity.x = planar.x
 	velocity.z = planar.y
 	if jump_requested and is_on_floor():
-		velocity.y = JUMP_SPEED
+		velocity.y = sqrt(2.0 * GRAVITY * terrain_step * 2.0) + GRAVITY / Engine.physics_ticks_per_second if terrain_step > 0.0 else JUMP_SPEED
 	elif not is_on_floor():
 		velocity.y -= GRAVITY * delta
 	jump_requested = false
+	var before := global_position
+	var motion := Vector3(planar.x, 0, planar.y) * delta
+	var stepped := terrain_step > 0.0 and is_on_floor() and velocity.y <= 0.0 and _step_up(motion)
 	move_and_slide()
+	if stepped:
+		apply_floor_snap()
 	_align_to_surface(delta)
-	var actual := get_real_velocity()
+	var actual := (global_position - before) / delta
 	var actual_speed := Vector2(actual.x, actual.z).length()
 	if cat_visual.has_method("set_walk_speed"):
 		cat_visual.set_walk_speed(actual_speed if is_on_floor() else 0.0)
@@ -136,6 +151,27 @@ func _walk(input: Vector2, delta: float, free_look: bool) -> void:
 		var target := atan2(-actual.x, -actual.z)
 		facing = lerp_angle(facing, target, 1.0 - exp(-15.0 * delta))
 	visual.quaternion = Quaternion(Vector3.UP, support_normal) * Quaternion(Vector3.UP, facing)
+
+func _step_up(motion: Vector3) -> bool:
+	if motion.length_squared() < 0.000001 or not test_move(global_transform, motion):
+		return false
+	var raised := global_transform
+	var lift := Vector3.UP * (terrain_step + 0.035)
+	if test_move(raised, lift):
+		return false
+	raised.origin += lift
+	var probe := motion + motion.normalized() * COLLIDER_RADIUS
+	if test_move(raised, probe):
+		return false
+	raised.origin += probe
+	var floor_hit := KinematicCollision3D.new()
+	if not test_move(raised, -lift - Vector3.UP * 0.06, floor_hit):
+		return false
+	var rise := raised.origin.y + floor_hit.get_travel().y - global_position.y
+	if rise < 0.01 or rise > terrain_step + 0.025 or floor_hit.get_normal().y < cos(floor_max_angle):
+		return false
+	global_position.y = raised.origin.y + floor_hit.get_travel().y + 0.003
+	return true
 
 func _align_to_surface(delta: float) -> void:
 	var normal := get_floor_normal() if is_on_floor() else Vector3.UP

@@ -36,6 +36,7 @@ func build(source: Dictionary = {}) -> Vector3:
 	_elevation_rects = _index_rects(elevation)
 	_water_rects = _index_rects(water)
 	_build_terrain()
+	_scatter()
 	for object in map.get("objects", []):
 		_add_object(object)
 	var spawns: Array = map.get("spawns", []).duplicate()
@@ -172,6 +173,51 @@ func _quad(builder: SurfaceTool, corners: Array, heights: Array, normal: Vector3
 		builder.set_uv2(Vector2(float(grassy), 0.0))
 		builder.set_color(Color(color.r, color.g, color.b, tint_weight))
 		builder.add_vertex(_point(point, heights[index]))
+
+func _scatter() -> void:
+	var random := RandomNumberGenerator.new()
+	random.seed = 4162
+	var grass := PrismMesh.new()
+	grass.size = Vector3(0.14, 0.20, 0.14)
+	var green := _material(Color.WHITE)
+	green.vertex_color_use_as_albedo = true
+	grass.material = green
+	var rock := SphereMesh.new()
+	rock.radial_segments = 6
+	rock.rings = 3
+	rock.height = 0.5
+	rock.material = _material(Color("#a6a592"))
+	var plants: Array[Transform3D] = []
+	var stones: Array[Transform3D] = []
+	for i in range(clampi(cols * rows * 3, 350, 5000)):
+		var point := Vector2(random.randf() * cols, random.randf() * rows)
+		if not supports(point) or zones.get(Vector2i(point.floor())) == "cells" or _level(point, water) > 0:
+			continue
+		var height := random.randf_range(0.5, 1.2)
+		var at := position_at(point)
+		var turn := Basis(Vector3.UP, random.randf_range(0, TAU))
+		if i % 19 == 0:
+			stones.append(Transform3D(turn.scaled(Vector3(0.31, 0.39, 0.27) * height), at))
+		else:
+			at.y += 0.07 * height
+			plants.append(Transform3D(turn.scaled(Vector3(1, height, 1)), at))
+	_add_scatter(grass, plants, true, random)
+	_add_scatter(rock, stones, false, random)
+
+func _add_scatter(mesh: Mesh, transforms: Array[Transform3D], colored: bool, random: RandomNumberGenerator) -> void:
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.use_colors = colored
+	batch.mesh = mesh
+	batch.instance_count = transforms.size()
+	for i in range(transforms.size()):
+		batch.set_instance_transform(i, transforms[i])
+		if colored:
+			batch.set_instance_color(i, Color("#557945").lerp(Color("#a2ac62"), random.randf()))
+	var patch := MultiMeshInstance3D.new()
+	patch.multimesh = batch
+	patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(patch)
 
 func _add_training_props(origin: Vector2) -> void:
 	for offset in [Vector2(-2, 0), Vector2(2, -1), Vector2(-3, -2), Vector2(3, 2),
