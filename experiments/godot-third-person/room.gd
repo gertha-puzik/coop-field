@@ -23,6 +23,7 @@ var last_supported := Vector2.ZERO
 var move_elapsed := 0.0
 var was_moving := false
 var jump_sent := false
+var login_overlay := ColorRect.new()
 var login_panel := PanelContainer.new()
 var status := Label.new()
 var login_name := LineEdit.new()
@@ -44,10 +45,24 @@ func _ready() -> void:
 	_build_ui()
 
 func _build_ui() -> void:
-	add_child(login_panel)
-	login_panel.position = Vector2(18, 128)
-	login_panel.custom_minimum_size.x = 360
+	add_child(login_overlay)
+	login_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	login_overlay.color = Color("#101711a8")
+	var center := CenterContainer.new()
+	login_overlay.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.add_child(login_panel)
+	login_panel.custom_minimum_size.x = 450
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#273326")
+	style.border_color = Color("#ab9b72")
+	style.set_corner_radius_all(14)
+	style.set_border_width_all(1)
+	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		style.set_content_margin(side, 22)
+	login_panel.add_theme_stylebox_override("panel", style)
 	var rows := VBoxContainer.new()
+	rows.add_theme_constant_override("separation", 8)
 	login_panel.add_child(rows)
 	var heading := Label.new()
 	heading.text = "Общая Долина"
@@ -66,7 +81,7 @@ func _build_ui() -> void:
 	_button(rows, "Тренировочная поляна офлайн", func() -> void: _offline(true))
 	_button(rows, "Закрыть", func() -> void: _show_login(false))
 	password.text_submitted.connect(func(_value: String) -> void: _login())
-	login_panel.hide()
+	login_overlay.hide()
 
 	add_child(chat_panel)
 	chat_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
@@ -86,6 +101,7 @@ func _build_ui() -> void:
 	message.focus_entered.connect(_update_input)
 	message.focus_exited.connect(_update_input)
 	chat_panel.hide()
+	move_child(login_overlay, -1)
 
 func _button(parent: Control, caption: String, action: Callable) -> void:
 	var btn := Button.new()
@@ -97,19 +113,19 @@ func _input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
 		return
 	if event.physical_keycode == KEY_F2:
-		_show_login(not login_panel.visible)
+		_show_login(not login_overlay.visible)
 		get_viewport().set_input_as_handled()
-	elif event.physical_keycode == KEY_ENTER and connected and not login_panel.visible and not message.has_focus():
+	elif event.physical_keycode == KEY_ENTER and connected and not login_overlay.visible and not message.has_focus():
 		message.grab_focus()
 		get_viewport().set_input_as_handled()
 
 func _update_input() -> void:
-	player.input_blocked = login_panel.visible or message.has_focus()
+	player.input_blocked = login_overlay.visible or message.has_focus()
 	if not get_tree().paused:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if player.input_blocked else Input.MOUSE_MODE_CAPTURED
 
 func _show_login(open: bool) -> void:
-	login_panel.visible = open
+	login_overlay.visible = open
 	if open:
 		login_name.grab_focus()
 	else:
@@ -124,9 +140,9 @@ func _login() -> void:
 		return
 	_clear_room()
 	session.login(server.text, login_name.text.strip_edges(), password.text)
-	password.clear()
 
 func _offline(course: bool) -> void:
+	password.clear()
 	session.disconnect_room()
 	_clear_room()
 	atmosphere.use_local_clock()
@@ -215,6 +231,7 @@ func _join(data: Dictionary) -> void:
 		_update_cat(cat)
 	atmosphere.sync_room(data.get("atmo", {}))
 	connected = true
+	password.clear()
 	status.text = "Подключено к общей Долине."
 	chat_panel.show()
 	_show_login(false)

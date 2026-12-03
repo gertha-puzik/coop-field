@@ -10,6 +10,7 @@ var main_menu := VBoxContainer.new()
 var settings := VBoxContainer.new()
 var resolution := OptionButton.new()
 var fullscreen := CheckButton.new()
+var display_status := Label.new()
 var resume_button: Button
 var screen_button: Button
 
@@ -52,9 +53,13 @@ func _ready() -> void:
 		resolution.add_item("%d × %d" % [size.x, size.y])
 	fullscreen.text = "Полноэкранный режим"
 	settings.add_child(fullscreen)
-	_button(settings, "Применить", _save_display)
+	display_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	settings.add_child(display_status)
+	resolution.item_selected.connect(func(_index: int) -> void: _save_display())
+	fullscreen.toggled.connect(func(_enabled: bool) -> void: _save_display())
 	_button(settings, "Назад", _show_main)
 	_load_display()
+	_apply_display()
 	overlay.hide()
 
 func _title(parent: Control, caption: String) -> void:
@@ -100,7 +105,6 @@ func _show_main() -> void:
 	screen_button.grab_focus()
 
 func _open_settings() -> void:
-	_load_display()
 	main_menu.hide()
 	settings.show()
 	resolution.grab_focus()
@@ -109,9 +113,7 @@ func _load_display() -> void:
 	var config := ConfigFile.new()
 	config.load(SETTINGS_PATH)
 	resolution.select(clampi(int(config.get_value("display", "resolution", 0)), 0, RESOLUTIONS.size() - 1))
-	fullscreen.button_pressed = bool(config.get_value("display", "fullscreen", false))
-	if not overlay.visible:
-		_apply_display()
+	fullscreen.set_pressed_no_signal(bool(config.get_value("display", "fullscreen", false)))
 
 func _apply_display() -> void:
 	var window := get_window()
@@ -129,4 +131,5 @@ func _save_display() -> void:
 	var config := ConfigFile.new()
 	config.set_value("display", "resolution", resolution.selected)
 	config.set_value("display", "fullscreen", fullscreen.button_pressed)
-	config.save(SETTINGS_PATH)
+	var error := config.save(SETTINGS_PATH)
+	display_status.text = "Настройки сохранены" if error == OK else "Не удалось сохранить настройки (%s)" % error_string(error)
