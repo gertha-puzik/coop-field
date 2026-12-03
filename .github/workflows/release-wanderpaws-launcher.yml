@@ -1,0 +1,58 @@
+name: Wanderpaws preview release
+
+on:
+  push:
+    tags:
+      - 'build-wanderpaws-preview-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install Godot export tools
+        run: |
+          set -euo pipefail
+          version=4.6.3
+          editor="Godot_v$version-stable_linux.x86_64"
+          source="https://github.com/godotengine/godot-builds/releases/download/$version-stable"
+          templates="$HOME/.local/share/godot/export_templates/$version.stable"
+          mkdir -p "$templates"
+          curl -fsSL --retry 3 "$source/$editor.zip" -o "$RUNNER_TEMP/godot.zip"
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP"
+          curl -fsSL --retry 3 "$source/Godot_v$version-stable_export_templates.tpz" -o "$RUNNER_TEMP/templates.tpz"
+          unzip -jo "$RUNNER_TEMP/templates.tpz" templates/windows_release_x86_64.exe -d "$templates"
+          echo "GODOT_BIN=$RUNNER_TEMP/$editor" >> "$GITHUB_ENV"
+      - name: Build game and launcher
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/wanderpaws"
+          game=experiments/godot-third-person
+          launcher=experiments/wanderpaws-launcher
+          mkdir -p "$output"
+          for project in "$game" "$launcher"; do
+            "$GODOT_BIN" --headless --path "$project" --editor --import
+            "$GODOT_BIN" --headless --path "$project" --quit-after 30 > "$RUNNER_TEMP/start.log" 2>&1
+            cat "$RUNNER_TEMP/start.log"
+            ! grep -q 'ERROR' "$RUNNER_TEMP/start.log" || exit 1
+          done
+          "$GODOT_BIN" --headless --path "$game" --export-release 'Windows x86_64' "$output/Elysia3D.exe"
+          "$GODOT_BIN" --headless --path "$launcher" --export-release 'Windows x86_64' "$output/WanderpawsLauncher.exe"
+          test -s "$output/Elysia3D.exe"
+          test -s "$output/WanderpawsLauncher.exe"
+          zip -jq "$output/Elysia-3D-Windows-x64.zip" "$output/Elysia3D.exe" "$game/GODOT-LICENSES.txt"
+          zip -jq "$output/Wanderpaws-Launcher-Windows-x64.zip" "$output/WanderpawsLauncher.exe" "$game/GODOT-LICENSES.txt" "$launcher/README.md"
+      - name: Publish preview release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#build-wanderpaws-preview-v}"
+          [[ "$version" =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]]
+          gh release create "wanderpaws-preview-v$version" "$RUNNER_TEMP"/wanderpaws/*.zip \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Wanderpaws · Долина v$version" \
+            --notes "Офлайн-прогулка по архивной Долине от третьего лица. Распакуйте архив лаунчера и нажмите «Установить». В игре F6 переключает время суток, F7 — погоду."
