@@ -2,6 +2,7 @@ extends CanvasLayer
 
 signal main_visibility_changed(open: bool)
 signal workshop_requested
+signal center_requested
 
 const Player = preload("res://player.gd")
 const RESOLUTIONS := [Vector2i(1280, 720), Vector2i(1600, 900), Vector2i(1920, 1080)]
@@ -9,6 +10,11 @@ const SETTINGS_PATH := "user://display.cfg"
 
 var player: Player
 var room: Node
+var atmosphere: Node
+var admin := VBoxContainer.new()
+var admin_status := Label.new()
+var pose_picker := FileDialog.new()
+var walking_pose := false
 var workshop: CanvasLayer
 var maps := VBoxContainer.new()
 var overlay := ColorRect.new()
@@ -64,11 +70,14 @@ func _ready() -> void:
 	panel.add_child(pages)
 	pages.add_child(main_menu)
 	pages.add_child(settings)
+	pages.add_child(admin)
+	admin.hide()
 	for page in [main_menu, settings]:
 		page.add_theme_constant_override("separation", 10)
 	_title(main_menu, "Вандерпавс")
 	resume_button = _button(main_menu, "Продолжить", _resume)
 	screen_button = _button(main_menu, "Настройки экрана", _open_settings)
+	_button(main_menu, "Админ-панель", _open_admin)
 	_button(main_menu, "Выйти из игры", func() -> void: get_tree().quit())
 	_title(settings, "Настройки экрана")
 	var title := Label.new()
@@ -84,6 +93,7 @@ func _ready() -> void:
 	resolution.item_selected.connect(func(_index: int) -> void: _save_display())
 	fullscreen.toggled.connect(func(_enabled: bool) -> void: _save_display())
 	_button(settings, "Назад", _show_main)
+	_build_admin()
 	_load_display()
 	_apply_display()
 	overlay.hide()
@@ -117,7 +127,7 @@ func _input(event: InputEvent) -> void:
 		overlay.show()
 		_show_main()
 		resume_button.grab_focus()
-	elif settings.visible:
+	elif settings.visible or admin.visible:
 		_show_main()
 	else:
 		_resume()
@@ -130,6 +140,7 @@ func _resume() -> void:
 
 func _show_main() -> void:
 	settings.hide()
+	admin.hide()
 	main_menu.show()
 	main_visibility_changed.emit(true)
 	screen_button.grab_focus()
@@ -139,6 +150,55 @@ func _open_settings() -> void:
 	main_menu.hide()
 	settings.show()
 	resolution.grab_focus()
+
+func _build_admin() -> void:
+	_title(admin, "Админ-панель")
+	var phase := OptionButton.new()
+	var weather := OptionButton.new()
+	for name_text in ["Утро", "День", "Вечер", "Ночь"]:
+		phase.add_item(name_text)
+	for name_text in ["Солнечно", "Облачно", "Дождь"]:
+		weather.add_item(name_text)
+	admin.add_child(phase)
+	admin.add_child(weather)
+	_button(admin, "Применить время и погоду", func() -> void:
+		if room.connected:
+			room.session.send_event("atmo", {"dp": ["morning", "day", "evening", "night"][phase.selected],
+				"w": ["clear", "cloudy", "rain"][weather.selected]})
+			admin_status.text = "Запрос отправлен. Изменение зависит от настроек комнаты."
+		else:
+			atmosphere.set_preview(phase.selected, weather.selected)
+			admin_status.text = "Время и погода применены.")
+	_button(admin, "Телепорт в центр локации", func() -> void:
+		if room.connected:
+			admin_status.text = "Телепорт доступен в локальной игре."
+		else:
+			center_requested.emit()
+			_resume())
+	_title(admin, "Персонаж")
+	_button(admin, "Загрузить позу покоя · GLB", func() -> void: _open_pose(false))
+	_button(admin, "Загрузить позу ходьбы · GLB", func() -> void: _open_pose(true))
+	admin_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	admin_status.custom_minimum_size.x = 300
+	admin.add_child(admin_status)
+	_button(admin, "Назад", _show_main)
+	add_child(pose_picker)
+	pose_picker.access = FileDialog.ACCESS_FILESYSTEM
+	pose_picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	pose_picker.filters = PackedStringArray(["*.glb ; Модель Godot"])
+	pose_picker.file_selected.connect(func(path: String) -> void:
+		var model := player.cat_visual
+		admin_status.text = model.replace_pose(path, walking_pose) if model.has_method("replace_pose") else "Модель не поддерживает смену позы.")
+
+func _open_admin() -> void:
+	main_visibility_changed.emit(false)
+	main_menu.hide()
+	settings.hide()
+	admin.show()
+
+func _open_pose(for_walk: bool) -> void:
+	walking_pose = for_walk
+	pose_picker.popup_centered_ratio(0.64)
 
 func _load_display() -> void:
 	var config := ConfigFile.new()

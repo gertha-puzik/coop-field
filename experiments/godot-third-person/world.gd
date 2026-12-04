@@ -8,6 +8,7 @@ const Atmosphere = preload("res://atmosphere.gd")
 const Valley = preload("res://valley.gd")
 const Room = preload("res://room.gd")
 const Workshop = preload("res://workshop.gd")
+const WeatherHud = preload("res://weather_hud.gd")
 
 @export var player_model: PackedScene
 
@@ -20,6 +21,7 @@ var in_workshop := false
 var workshop_spawn := Vector3.ZERO
 var location := Label.new()
 var hud := PanelContainer.new()
+var weather_hud := WeatherHud.new()
 
 func _ready() -> void:
 	get_window().title = "Wanderpaws"
@@ -33,6 +35,11 @@ func _ready() -> void:
 	atmosphere.player = player
 	add_child(atmosphere)
 	_hud(atmosphere.label)
+	var weather_layer := CanvasLayer.new()
+	weather_layer.layer = 2
+	add_child(weather_layer)
+	weather_hud.atmosphere = atmosphere
+	weather_layer.add_child(weather_hud)
 	room.name = "Room"
 	room.player = player
 	room.atmosphere = atmosphere
@@ -46,6 +53,8 @@ func _ready() -> void:
 	var pause_menu := PauseMenu.new()
 	pause_menu.player = player
 	pause_menu.room = room
+	pause_menu.atmosphere = atmosphere
+	pause_menu.center_requested.connect(_teleport_center)
 	pause_menu.workshop = workshop
 	pause_menu.workshop_requested.connect(_open_workshop)
 	pause_menu.main_visibility_changed.connect(func(open: bool) -> void: hud.visible = open)
@@ -70,6 +79,7 @@ func _offline(course: bool) -> void:
 		player.relocate(practice.build(), true)
 		room.terrain = null
 		location.text = "Тренировочная поляна · офлайн"
+		weather_hud.set_place("Тренировочная поляна")
 	else:
 		var valley := Valley.new()
 		_replace_map(valley)
@@ -78,6 +88,7 @@ func _offline(course: bool) -> void:
 		player.relocate(valley.build(), true)
 		room.terrain = valley
 		location.text = "Долина · офлайн"
+		weather_hud.set_place("Долина")
 
 func _online(map: Dictionary, caption: String) -> void:
 	in_workshop = false
@@ -87,6 +98,7 @@ func _online(map: Dictionary, caption: String) -> void:
 	player.relocate(valley.build(map), false)
 	room.terrain = valley
 	location.text = caption + " · общая комната"
+	weather_hud.set_place(caption)
 
 func _open_workshop() -> void:
 	room._offline(true)
@@ -101,8 +113,10 @@ func _rebuild_workshop(layout: Dictionary) -> void:
 	workshop_spawn = valley.build(layout)
 	player.terrain_step = Valley.LIFT
 	location.text = "Мастерская 3D · локальная карта"
+	weather_hud.set_place("Мастерская 3D")
 
 func _editing_changed(enabled: bool) -> void:
+	weather_hud.visible = not enabled
 	player.input_blocked = enabled
 	player.set_physics_process(not enabled)
 	room.set_process_unhandled_input(not enabled)
@@ -116,6 +130,20 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if in_workshop and not workshop.active and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F8:
 		workshop.set_editing(true)
 		get_viewport().set_input_as_handled()
+
+func _teleport_center() -> void:
+	var point := Vector3(0, 0.05, 0)
+	if terrain is Valley:
+		var center := Vector2(terrain.cols, terrain.rows) * 0.5
+		var nearest := INF
+		for row in range(terrain.rows):
+			for column in range(terrain.cols):
+				var cell := Vector2(column + 0.5, row + 0.5)
+				var distance := center.distance_squared_to(cell)
+				if distance < nearest and terrain.supports(cell):
+					nearest = distance
+					point = terrain.position_at(cell)
+	player.relocate(point, true)
 
 func _hud(weather_label: Label) -> void:
 	var overlay := CanvasLayer.new()

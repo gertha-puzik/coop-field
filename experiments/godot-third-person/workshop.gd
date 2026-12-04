@@ -3,16 +3,22 @@ extends CanvasLayer
 signal layout_changed(layout: Dictionary)
 signal editing_changed(enabled: bool)
 
+const Kit = preload("res://kit_catalog.gd")
 const Valley = preload("res://valley.gd")
 const SAVE_PATH := "user://workshop-map.json"
 const WIDTH := 26
 const HEIGHT := 20
 const TOOLS := ["Дерево", "Камень", "Растение", "Переместить", "Удалить", "Поднять землю", "Опустить землю", "Вода", "Убрать воду", "Точка появления", "Пучок травы", "Нарисовать тропу", "Вернуть траву", "Изменить размер и поворот"]
-const KINDS := ["tree", "stone", "plant"]
 
 var layout: Dictionary
 var undo: Array[Dictionary] = []
-var panel := PanelContainer.new()
+var panel := Control.new()
+var palette := GridContainer.new()
+var category := OptionButton.new()
+var search := LineEdit.new()
+var selected_model := "CommonTree_1"
+var dialog := FileDialog.new()
+var importing := false
 var mode := OptionButton.new()
 var angle := SpinBox.new()
 var scale_box := SpinBox.new()
@@ -26,42 +32,206 @@ func _ready() -> void:
 	layout = _load_layout()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.size = HEIGHT * Valley.CELL + 3.0
-	camera.position = Vector3(WIDTH * Valley.CELL * 0.71, 70, HEIGHT * Valley.CELL * 0.5)
+	camera.position = Vector3(WIDTH * Valley.CELL * 0.27, 70, HEIGHT * Valley.CELL * 0.5)
 	camera.rotation.x = -PI / 2.0
 	add_child(camera)
 	add_child(panel)
-	panel.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
-	panel.offset_left = -300
-	panel.offset_top = 16
-	panel.offset_right = -16
-	panel.offset_bottom = -16
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color("#24372c")
-	style.set_corner_radius_all(10)
-	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
-		style.set_content_margin(side, 16)
-	panel.add_theme_stylebox_override("panel", style)
-	var list := VBoxContainer.new()
-	list.add_theme_constant_override("separation", 8)
-	panel.add_child(list)
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var header := _bar(Control.PRESET_TOP_WIDE, Rect2(0, 0, 0, 55))
+	var tools := HBoxContainer.new()
+	header.add_child(tools)
 	var title := Label.new()
-	title.text = "Редактор локации"
-	title.add_theme_font_size_override("font_size", 22)
-	list.add_child(title)
-	for caption in TOOLS:
-		mode.add_item(caption)
-	mode.item_selected.connect(func(_index: int) -> void:
-		moving_index = -1
-		note.text = "Выберите клетку левой кнопкой мыши.")
-	list.add_child(mode)
-	_number(list, "Поворот новых объектов", angle, -180.0, 180.0, 15.0, 0.0)
-	_number(list, "Размер новых объектов", scale_box, 0.5, 2.0, 0.1, 1.0)
-	_button(list, "Отменить последнее", _undo)
-	_button(list, "Сохранить карту", _save_layout)
-	_button(list, "Тестировать карту", func() -> void: set_editing(false))
+	title.text = "Редактор локации   ·   %d × %d" % [WIDTH, HEIGHT]
+	tools.add_child(title)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_button(tools, "Отменить", _undo)
+	_button(tools, "Импорт JSON", func() -> void: _pick_file(true))
+	_button(tools, "Экспорт JSON", func() -> void: _pick_file(false))
+	_button(tools, "Тестировать", func() -> void: set_editing(false))
+
+	var sidebar := _bar(Control.PRESET_LEFT_WIDE, Rect2(0, 55, 340, -110))
+	var columns := HBoxContainer.new()
+	sidebar.add_child(columns)
+	var tabs := VBoxContainer.new()
+	columns.add_child(tabs)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	columns.add_child(list)
+	var objects := VBoxContainer.new()
+	var brushes := VBoxContainer.new()
+	list.add_child(objects)
+	list.add_child(brushes)
+	var sections := {"Объекты": [0, 3, 4, 13], "Поверхность": [7, 8, 11, 12], "Высоты": [5, 6], "Мир": [9]}
+	for caption in sections:
+		var indexes: Array = sections[caption]
+		var show_palette: bool = caption == "Объекты"
+		_button(tabs, caption, func() -> void:
+			objects.visible = show_palette
+			mode.clear()
+			for index in indexes:
+				mode.add_item(TOOLS[index], index)
+			_select_mode())
+	for index in sections["Объекты"]:
+		mode.add_item(TOOLS[index], index)
+	mode.set_item_text(0, "Разместить модель")
+	mode.item_selected.connect(func(_index: int) -> void: _select_mode())
+	brushes.add_child(mode)
+	var groups: Array = []
+	for group in Kit.MODELS.values():
+		if not groups.has(group):
+			groups.append(group)
+	groups.sort()
+	category.add_item("Все модели")
+	for group in groups:
+		category.add_item(group)
+	category.item_selected.connect(func(_index: int) -> void: _refresh_palette())
+	objects.add_child(category)
+	search.placeholder_text = "Найти модель"
+	search.text_changed.connect(func(_value: String) -> void: _refresh_palette())
+	objects.add_child(search)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.y = 210
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	objects.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	objects.add_child(scroll)
+	palette.columns = 2
+	scroll.add_child(palette)
+	_refresh_palette()
+	_number(brushes, "Поворот", angle, -180.0, 180.0, 15.0, 0.0)
+	_number(brushes, "Размер", scale_box, 0.5, 2.0, 0.1, 1.0)
+
+	var footer := _bar(Control.PRESET_BOTTOM_WIDE, Rect2(0, -55, 0, 55))
+	var foot := HBoxContainer.new()
+	footer.add_child(foot)
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	list.add_child(note)
+	note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	foot.add_child(note)
+	_button(foot, "Сохранить локацию", _save_layout)
+	add_child(dialog)
+	dialog.access = FileDialog.ACCESS_FILESYSTEM
+	dialog.filters = PackedStringArray(["*.json ; Карта Wanderpaws"])
+	dialog.file_selected.connect(_transfer_map)
 	panel.hide()
+
+func _bar(preset: Control.LayoutPreset, box: Rect2) -> PanelContainer:
+	var bar := PanelContainer.new()
+	panel.add_child(bar)
+	bar.set_anchors_and_offsets_preset(preset)
+	bar.offset_left = box.position.x
+	bar.offset_top = box.position.y
+	bar.offset_right = box.end.x
+	bar.offset_bottom = box.end.y
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#24222e")
+	style.border_color = Color("#504657")
+	style.set_border_width_all(1)
+	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		style.set_content_margin(side, 8)
+	bar.add_theme_stylebox_override("panel", style)
+	return bar
+
+func _select_mode() -> void:
+	moving_index = -1
+
+func _tool() -> int:
+	return mode.get_selected_id()
+
+func _refresh_palette() -> void:
+	for child in palette.get_children():
+		palette.remove_child(child)
+		child.queue_free()
+	var group := category.get_item_text(category.selected)
+	var query := search.text.strip_edges().to_lower()
+	for model_id: String in Kit.MODELS:
+		if category.selected > 0 and Kit.MODELS[model_id] != group:
+			continue
+		var caption := model_id.replace("_", " ")
+		if not query.is_empty() and not caption.to_lower().contains(query):
+			continue
+		var tile := Button.new()
+		tile.text = caption
+		tile.custom_minimum_size = Vector2(103, 40)
+		tile.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		tile.tooltip_text = caption
+		tile.pressed.connect(func() -> void:
+			selected_model = model_id
+			mode.select(0)
+			_select_mode()
+			note.text = "Выбрано: " + caption)
+		palette.add_child(tile)
+
+func _pick_file(reading: bool) -> void:
+	importing = reading
+	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE if reading else FileDialog.FILE_MODE_SAVE_FILE
+	if not reading:
+		dialog.current_file = "wanderpaws-map.json"
+	dialog.popup_centered_ratio(0.68)
+
+func _transfer_map(path: String) -> void:
+	if importing:
+		var imported := _read_layout(path)
+		if imported.is_empty():
+			note.text = "Файл не является картой Мастерской 26 × 20."
+			return
+		undo.append(layout.duplicate(true))
+		layout = imported
+		moving_index = -1
+		layout_changed.emit(layout)
+		note.text = "Карта импортирована. Сохраните её, чтобы открыть при следующем запуске."
+		return
+	if not path.to_lower().ends_with(".json"):
+		path += ".json"
+	note.text = "Карта экспортирована." if _write_layout(path) == OK else "Не удалось экспортировать карту."
+
+func _read_layout(path: String) -> Dictionary:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null or file.get_length() > 1024 * 1024:
+		return {}
+	var data: Variant = JSON.parse_string(file.get_as_text())
+	if not data is Dictionary or data.get("cols") != WIDTH or data.get("rows") != HEIGHT:
+		return {}
+	for field in ["objects", "spawns"]:
+		var entries: Variant = data.get(field)
+		if not entries is Array or entries.size() > WIDTH * HEIGHT:
+			return {}
+		for entry in entries:
+			if not entry is Dictionary or not _valid_cell(entry.get("c"), entry.get("r")):
+				return {}
+			if field == "objects":
+				var model := str(entry.get("model", ""))
+				if not Kit.MODELS.has(model) and (not model.is_empty() or entry.get("kind") not in ["tree", "stone", "plant", "grass"]):
+					return {}
+				for property in ["s", "rot"]:
+					var value: Variant = entry.get(property, 1)
+					if not (value is float or value is int) or not is_finite(float(value)):
+						return {}
+				entry.s = clampf(float(entry.get("s", 1)), 0.5, 2.0)
+				entry.erase("x")
+				entry.erase("y")
+	data.paths = data.get("paths", {})
+	for field in ["paths", "elev", "water"]:
+		var cells: Variant = data.get(field)
+		if not cells is Dictionary or cells.size() > WIDTH * HEIGHT:
+			return {}
+		for key: String in cells:
+			var parts := key.split(",")
+			if parts.size() != 2 or not parts[0].is_valid_int() or not parts[1].is_valid_int() or not _valid_cell(int(parts[0]), int(parts[1])):
+				return {}
+			var value: Variant = cells[key]
+			if field != "paths" and (not (value is float or value is int) or not is_finite(float(value)) or float(value) < 0 or float(value) > 6):
+				return {}
+	data.zones = _ground_zones()
+	data.erase("paint")
+	return data
+
+func _valid_cell(x: Variant, y: Variant) -> bool:
+	return (x is float or x is int) and (y is float or y is int) and is_finite(float(x)) and is_finite(float(y)) and float(x) == int(x) and float(y) == int(y) and Rect2i(0, 0, WIDTH, HEIGHT).has_point(Vector2i(int(x), int(y)))
+
+func _ground_zones() -> Array:
+	return [{"kind": "green", "c0": 0, "r0": 0, "c1": WIDTH - 1, "r1": HEIGHT - 1}]
 
 func _number(list: VBoxContainer, caption: String, input: SpinBox, low: float, high: float, step: float, value: float) -> void:
 	var label := Label.new()
@@ -73,7 +243,7 @@ func _number(list: VBoxContainer, caption: String, input: SpinBox, low: float, h
 	input.value = value
 	list.add_child(input)
 
-func _button(list: VBoxContainer, caption: String, action: Callable) -> void:
+func _button(list: Container, caption: String, action: Callable) -> void:
 	var button := Button.new()
 	button.text = caption
 	button.pressed.connect(action)
@@ -111,25 +281,26 @@ func _unhandled_input(event: InputEvent) -> void:
 func _edit_cell(cell: Vector2i) -> void:
 	var objects: Array = layout.objects
 	var index := _object_at(cell)
-	if (mode.selected < KINDS.size() or mode.selected == 10) and index >= 0:
+	var tool := _tool()
+	if tool == 0 and index >= 0:
 		note.text = "В этой клетке уже есть объект."
 		return
-	if mode.selected == 3 and moving_index < 0:
+	if tool == 3 and moving_index < 0:
 		moving_index = index
 		note.text = "Выберите новое место." if index >= 0 else "Сначала выберите объект."
 		return
-	if mode.selected == 3 and index >= 0:
+	if tool == 3 and index >= 0:
 		note.text = "Выберите свободную клетку."
 		return
-	if mode.selected in [4, 13] and index < 0:
+	if tool in [4, 13] and index < 0:
 		return
 	undo.append(layout.duplicate(true))
 	if undo.size() > 32:
 		undo.pop_front()
 	var key := "%d,%d" % [cell.x, cell.y]
-	match mode.selected:
-		0, 1, 2, 10:
-			objects.append({"kind": "grass" if mode.selected == 10 else KINDS[mode.selected], "c": cell.x, "r": cell.y,
+	match tool:
+		0:
+			objects.append({"kind": "kit", "model": selected_model, "c": cell.x, "r": cell.y,
 				"s": scale_box.value, "rot": angle.value})
 		3:
 			objects[moving_index].c = cell.x
@@ -138,7 +309,7 @@ func _edit_cell(cell: Vector2i) -> void:
 		4:
 			objects.remove_at(index)
 		5, 6:
-			var step := 1 if mode.selected == 5 else -1
+			var step := 1 if tool == 5 else -1
 			layout.elev[key] = clampi(int(layout.elev.get(key, 0)) + step, 0, 6)
 		7:
 			layout.water[key] = 1
@@ -173,25 +344,24 @@ func _undo() -> void:
 	note.text = "Последнее действие отменено."
 
 func _save_layout() -> void:
-	var staged := SAVE_PATH + ".new"
+	note.text = "Карта сохранена на этом устройстве." if _write_layout(SAVE_PATH) == OK else "Не удалось сохранить карту."
+
+func _write_layout(path: String) -> Error:
+	var staged := path + ".new"
 	var file := FileAccess.open(staged, FileAccess.WRITE)
 	if file == null:
-		note.text = "Не удалось открыть файл карты."
-		return
+		return FileAccess.get_open_error()
 	var written := file.store_string(JSON.stringify(layout))
 	file.close()
-	var error := DirAccess.rename_absolute(staged, SAVE_PATH) if written else ERR_FILE_CANT_WRITE
-	note.text = "Карта сохранена на этом устройстве." if error == OK else "Не удалось сохранить карту."
+	return DirAccess.rename_absolute(staged, path) if written else ERR_FILE_CANT_WRITE
 
 func _load_layout() -> Dictionary:
-	if FileAccess.file_exists(SAVE_PATH):
-		var stored: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))
-		if stored is Dictionary and stored.get("cols") == WIDTH and stored.get("rows") == HEIGHT and stored.get("objects") is Array and stored.get("spawns") is Array and stored.get("elev") is Dictionary and stored.get("water") is Dictionary:
-			stored.paths = stored.get("paths", {})
-			return stored
+	var stored := _read_layout(SAVE_PATH)
+	if not stored.is_empty():
+		return stored
 	return {
 		"cols": WIDTH, "rows": HEIGHT,
-		"zones": [{"kind": "green", "c0": 0, "r0": 0, "c1": WIDTH - 1, "r1": HEIGHT - 1}],
+		"zones": _ground_zones(),
 		"spawns": [{"c": 13, "r": 13}],
 		"elev": {"12,8": 1, "13,8": 1, "14,8": 2},
 		"water": {}, "paths": {},

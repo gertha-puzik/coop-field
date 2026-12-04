@@ -220,7 +220,11 @@ func _join(data: Dictionary) -> void:
 	var identity := own_id
 	_clear_room()
 	own_id = identity
-	map_received.emit(map, str(data.get("location", {}).get("name", "Долина")))
+	var caption := str(data.get("location", {}).get("name", "Долина"))
+	var place: Variant = map.get("place", {})
+	if place is Dictionary and not str(place.get("zoneName", "")).is_empty():
+		caption = "%s — %s" % [place.zoneName, place.get("name", caption)]
+	map_received.emit(map, caption)
 	var point := _feet(own)
 	if not terrain.supports(point):
 		point = Vector2(float(own.x) - 0.5, float(own.y) - 0.5)

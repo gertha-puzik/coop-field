@@ -71,6 +71,12 @@ func sync_room(anchor: Dictionary) -> void:
 	weather = int({"clear": 0, "cloudy": 1, "rain": 2}.get(anchor.get("w"), 0))
 	_advance(0.0)
 
+func set_preview(phase: int, kind: int) -> void:
+	clock = (clampi(phase, 0, 3) + 0.5) * phase_duration
+	weather = clampi(kind, 0, 2)
+	weather_elapsed = 0.0
+	_render(floori(clock / phase_duration), 1.0)
+
 func use_local_clock() -> void:
 	room_clock = false
 	phase_duration = PHASE_SECONDS

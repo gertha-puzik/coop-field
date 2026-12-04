@@ -4,13 +4,9 @@ const MAP_PATH := "res://assets/valley.json"
 const TERRAIN_SHADER := preload("res://valley.gdshader")
 const TREE := preload("res://assets/tree.obj")
 const GRASS := preload("res://assets/grass-ground.png")
-const MODEL_SCENES := {
-	"tree": preload("res://assets/megakit/CommonTree_1.gltf"),
-	"stone": preload("res://assets/megakit/Rock_Medium_1.gltf"),
-	"plant": preload("res://assets/megakit/Fern_1.gltf"),
-	"grass": preload("res://assets/megakit/Grass_Common_Short.gltf"),
-}
-const MODEL_HEIGHTS := {"tree": 5.6, "stone": 0.5, "plant": 0.8, "grass": 0.32}
+const Kit = preload("res://kit_catalog.gd")
+const DEFAULT_MODELS := {"tree": "CommonTree_1", "stone": "Rock_Medium_1", "plant": "Fern_1", "grass": "Grass_Common_Short"}
+const MODEL_HEIGHTS := {"Деревья": 5.6, "Камни": 0.5, "Каменные тропы": 0.16, "Трава": 0.32, "Растения": 0.8, "Цветы": 0.45, "Грибы": 0.4}
 const CELL := 1.75
 const LIFT := 0.48
 const SUBDIVISIONS := 5
@@ -250,8 +246,9 @@ func _add_object(object: Dictionary) -> void:
 	var at := _point(point, _level(point, elevation) * LIFT)
 	var size := float(object.get("s", 1.0))
 	var kind := str(object.get("kind", ""))
-	if decorative_assets and MODEL_SCENES.has(kind):
-		_add_kit_model(kind, at, size, float(object.get("rot", 0)))
+	var model_id := str(object.get("model", DEFAULT_MODELS.get(kind, "")))
+	if decorative_assets and Kit.MODELS.has(model_id):
+		_add_kit_model(model_id, at, size, float(object.get("rot", 0)))
 		return
 	match kind:
 		"entry":
@@ -287,35 +284,45 @@ func _add_object(object: Dictionary) -> void:
 			var front := _mesh(self, sheet, at + Vector3.UP * 0.6 * size, _material(Color("#71a7bd")))
 			front.rotation_degrees = Vector3(90, float(object.get("rot", 0)), 0)
 
-func _add_kit_model(kind: String, at: Vector3, size: float, angle: float) -> void:
+func _add_kit_model(model_id: String, at: Vector3, size: float, angle: float) -> void:
+	var group: String = Kit.MODELS[model_id]
 	var container: Node3D
-	match kind:
-		"tree":
-			container = _prop_collision(at, 0.42 * size, 4.0 * size)
-		"stone":
-			container = _prop_collision(at, 0.48 * size, 0.5 * size)
-		_:
-			container = Node3D.new()
-			add_child(container)
-			container.position = at
-	var scene: PackedScene = MODEL_SCENES[kind]
+	if group == "Деревья":
+		container = _prop_collision(at, 0.42 * size, 4.0 * size)
+	else:
+		container = StaticBody3D.new() if model_id.begins_with("Rock_Medium") else Node3D.new()
+		add_child(container)
+		container.position = at
+	var scene := load("res://assets/megakit/%s.gltf" % model_id) as PackedScene
+	if scene == null:
+		return
 	var visual := Node3D.new()
 	container.add_child(visual)
 	visual.rotation_degrees.y = angle
 	var model := scene.instantiate() as Node3D
 	visual.add_child(model)
 	var bounds := AABB()
-	var found := false
-	for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+	var meshes := model.find_children("*", "MeshInstance3D", true, false)
+	for mesh: MeshInstance3D in meshes:
 		var relative := model.global_transform.affine_inverse() * mesh.global_transform
 		var box := relative * mesh.get_aabb()
-		bounds = bounds.merge(box) if found else box
-		found = true
-	if not found or bounds.size.y <= 0.0:
+		bounds = bounds.merge(box) if bounds.has_volume() else box
+	if bounds.size.y <= 0.0:
 		return
-	var factor: float = MODEL_HEIGHTS[kind] * size / bounds.size.y
+	var factor: float = MODEL_HEIGHTS[group] * size / bounds.size.y
 	model.scale = Vector3.ONE * factor
 	model.position = -Vector3(bounds.get_center().x, bounds.position.y, bounds.get_center().z) * factor
+	if container is StaticBody3D and group == "Камни":
+		for mesh: MeshInstance3D in meshes:
+			var surface := mesh.mesh.get_faces()
+			var local := container.global_transform.affine_inverse() * mesh.global_transform
+			for i in range(surface.size()):
+				surface[i] = local * surface[i]
+			var shape := ConcavePolygonShape3D.new()
+			shape.set_faces(surface)
+			var collider := CollisionShape3D.new()
+			collider.shape = shape
+			container.add_child(collider)
 
 func _prop_collision(at: Vector3, radius: float, height: float) -> StaticBody3D:
 	var body := StaticBody3D.new()

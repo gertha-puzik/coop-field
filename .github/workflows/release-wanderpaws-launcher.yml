@@ -82,4 +82,4 @@ jobs:
           gh release create "wanderpaws-preview-v$version" "$RUNNER_TEMP"/wanderpaws/*.zip \
             --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Wanderpaws · тестовая сборка v$version" \
-            --notes "Добавлена локальная Мастерская 3D с редактором карты и моделями Stylized Nature MegaKit. Открывается через Esc, сохраняет изменения на компьютере."
+            --notes "Редактор с 68 моделями MegaKit Standard, импортом и экспортом карт. У камней коллизия по геометрии. Добавлены меню администратора, загрузка поз и HUD погоды."

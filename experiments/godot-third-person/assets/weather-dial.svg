@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="-60 -60 120 120">
+<defs>
+<linearGradient id="morning" x2="0" y2="1"><stop stop-color="#ffd3b2"/><stop offset="1" stop-color="#ef8768"/></linearGradient>
+<linearGradient id="day" x2="0" y2="1"><stop stop-color="#abdfff"/><stop offset="1" stop-color="#4f9ee9"/></linearGradient>
+<linearGradient id="evening" x2="0" y2="1"><stop stop-color="#ffba88"/><stop offset="1" stop-color="#d65c44"/></linearGradient>
+<linearGradient id="night" x2="0" y2="1"><stop stop-color="#243a69"/><stop offset="1" stop-color="#101d3e"/></linearGradient>
+</defs>
+<path d="M0 0H-47A47 47 0 0 1 0 -47Z" fill="url(#morning)"/>
+<path d="M0 0V-47A47 47 0 0 1 47 0Z" fill="url(#day)"/>
+<path d="M0 0H47A47 47 0 0 1 0 47Z" fill="url(#evening)"/>
+<path d="M0 0V47A47 47 0 0 1 -47 0Z" fill="url(#night)"/>
+<g fill="#ffe397"><circle cx="-18" cy="-15" r="8"/><circle cx="18" cy="21" r="8"/></g>
+<path d="M-31 -10 Q-20 -14 -7 -10 L0 0 H-32Z" fill="#ed9275"/>
+<path d="M4 26 Q17 21 30 27 L21 40 H8Z" fill="#db6b51"/>
+<g fill="#ffda66" stroke="#ffe585" stroke-linecap="round">
+<circle cx="18" cy="-18" r="6" stroke="none"/>
+<path d="M18 -29v3m0 16v3m-11 -11h3m16 0h3m-19 -8 2 2m12 12 2 2m0 -16 -2 2m-12 12 -2 2"/>
+</g>
+<circle cx="-18" cy="18" r="9" fill="#ffe49c"/><circle cx="-14" cy="15" r="8" fill="#192c54"/>
+<path d="M-30 13l1 2 2 1-2 1-1 2-1-2-2-1 2-1Zm19 15 1 2 2 1-2 1-1 2-1-2-2-1 2-1Z" fill="#ffdc83"/>
+</svg>
