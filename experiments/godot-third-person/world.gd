@@ -132,12 +132,16 @@ func _open_pond() -> void:
 	room._offline(true)
 	pond_test = true
 	var waters := {}
-	for row in range(3, 11):
-		for column in range(5, 16):
-			var ring := mini(mini(row - 3, 10 - row), mini(column - 5, 15 - column))
-			waters["%d,%d" % [column, row]] = mini(4, ring + 1)
+	for depth in range(1, 5):
+		var outline := PackedVector2Array()
+		for index in range(48):
+			var angle := TAU * index / 48.0
+			var radius := 1.0 + 0.07 * sin(angle * 3.0) + 0.04 * cos(angle * 5.0)
+			var scale := 1.0 - 0.18 * (depth - 1)
+			outline.append(Vector2(10.5, 6.8) + Vector2(5.8 * cos(angle), 4.4 * sin(angle)) * scale * radius)
+		Valley.paint_water(waters, outline, depth, Vector2i(21, 14))
 	var map := {
-		"cols": 21, "rows": 14, "water": waters,
+		"cols": 21, "rows": 14, "water_detail": waters,
 		"zones": [{"kind": "green", "c0": 0, "r0": 0, "c1": 20, "r1": 13}],
 		"spawns": [{"c": 3, "r": 6}], "environment": {"water": 1},
 		"objects": [
@@ -186,7 +190,7 @@ func _process(_delta: float) -> void:
 	var depth := player.water_depth
 	var mode := "Плавание" if player.swimming else ("Мелководье" if depth > 0 else "Берег")
 	var speed := roundi(player.movement_speed_factor(depth) * 100.0)
-	var source := "Настройки с сайта · проверка каждые 5 с" if water_rules.connected else "Нет связи с сайтом · действуют последние доступные правила"
+	var source := "Настройки с сайта · проверка каждые 5 с" if water_rules.connected else "Офлайн · последние правила воды"
 	water_status.text = "%s · глубина %d/4 · скорость %d%%\n%s" % [mode, depth, speed, source]
 
 func _open_workshop() -> void:

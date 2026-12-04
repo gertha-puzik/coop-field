@@ -10,7 +10,8 @@ const Valley = preload("res://valley.gd")
 const SAVE_PATH := "user://workshop-map.json"
 const WIDTH := 26
 const HEIGHT := 20
-const TOOLS := ["Дерево", "Камень", "Растение", "Переместить", "Удалить", "Поднять землю", "Опустить землю", "Вода", "Убрать воду", "Точка появления", "Пучок травы", "Нарисовать тропу", "Вернуть траву", "Изменить размер и поворот"]
+const WATER_LASSO := 14
+const TOOLS := ["Дерево", "Камень", "Растение", "Переместить", "Удалить", "Поднять землю", "Опустить землю", "Вода", "Убрать воду", "Точка появления", "Пучок травы", "Нарисовать тропу", "Вернуть траву", "Изменить размер и поворот", "Вода · лассо"]
 
 var layout: Dictionary
 var undo: Array[Dictionary] = []
@@ -28,6 +29,12 @@ var mode := OptionButton.new()
 var angle := SpinBox.new()
 var scale_box := SpinBox.new()
 var note := Label.new()
+var water_depth := SpinBox.new()
+var water_controls := VBoxContainer.new()
+var lasso_overlay := Control.new()
+var lasso_points := PackedVector2Array()
+var lasso_screen := PackedVector2Array()
+var lasso_active := false
 var camera := Camera3D.new()
 var active := false
 var selected_index := -1
@@ -49,6 +56,9 @@ func _ready() -> void:
 	camera.size = HEIGHT * Valley.CELL + 3.0
 	_orbit()
 	add_child(camera)
+	add_child(lasso_overlay)
+	lasso_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lasso_overlay.draw.connect(_draw_lasso)
 	add_child(panel)
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -79,7 +89,7 @@ func _ready() -> void:
 	list.add_child(brushes)
 	list.add_child(environment_panel)
 	environment_panel.hide()
-	var sections := {"Объекты": [3, 0, 4], "Поверхность": [7, 8, 11, 12], "Высоты": [5, 6], "Мир": [9]}
+	var sections := {"Объекты": [3, 0, 4], "Поверхность": [WATER_LASSO, 7, 8, 11, 12], "Высоты": [5, 6], "Мир": [9]}
 	for caption in sections:
 		var indexes: Array = sections[caption]
 		var show_palette: bool = caption == "Объекты"
@@ -93,6 +103,7 @@ func _ready() -> void:
 			_select_mode())
 	_button(tabs, "Окружение", func() -> void:
 		_clear_selection()
+		_cancel_lasso()
 		objects.hide()
 		brushes.hide()
 		environment_panel.show())
@@ -103,6 +114,9 @@ func _ready() -> void:
 	mode.set_item_text(1, "Разместить модель")
 	mode.item_selected.connect(func(_index: int) -> void: _select_mode())
 	brushes.add_child(mode)
+	brushes.add_child(water_controls)
+	_number(water_controls, "Глубина воды · 0 — суша", water_depth, 0.0, 4.0, 1.0, 1.0)
+	water_controls.hide()
 	var groups: Array = []
 	for group in Kit.MODELS.values():
 		if not groups.has(group):
@@ -164,6 +178,10 @@ func _bar(preset: Control.LayoutPreset, box: Rect2) -> PanelContainer:
 	return bar
 
 func _select_mode() -> void:
+	_cancel_lasso()
+	water_controls.visible = _tool() == WATER_LASSO
+	if water_controls.visible:
+		note.text = "Выберите глубину и обведите участок удерживая ЛКМ. Глубина 0 убирает воду."
 	_clear_selection()
 
 func _tool() -> int:
@@ -318,6 +336,23 @@ func _read_layout(path: String) -> Dictionary:
 			var value: Variant = cells[key]
 			if field != "paths" and (not (value is float or value is int) or not is_finite(float(value)) or float(value) < 0 or float(value) > 6):
 				return {}
+	var detail: Variant = data.get("water_detail", {})
+	if not detail is Dictionary or detail.size() > WIDTH * HEIGHT * Valley.SUBDIVISIONS ** 2:
+		return {}
+	for key: String in detail:
+		var parts := key.split(",")
+		var depth: Variant = detail[key]
+		if parts.size() != 2 or not parts[0].is_valid_int() or not parts[1].is_valid_int():
+			return {}
+		var tile := Vector2i(int(parts[0]), int(parts[1]))
+		if not Rect2i(Vector2i.ZERO, Vector2i(WIDTH, HEIGHT) * Valley.SUBDIVISIONS).has_point(tile):
+			return {}
+		if not (depth is int or depth is float) or not is_finite(float(depth)) or depth < 0 or depth > 4 or float(depth) != int(depth):
+			return {}
+		if key != "%d,%d" % [tile.x, tile.y]:
+			return {}
+		detail[key] = int(depth)
+	data.water_detail = detail
 	var style := {}
 	var raw_style: Variant = data.get("environment", {})
 	if raw_style is Dictionary:
@@ -358,6 +393,7 @@ func _button(list: Container, caption: String, action: Callable) -> void:
 
 func set_editing(enabled: bool) -> void:
 	active = enabled
+	_cancel_lasso()
 	_clear_selection()
 	panel.visible = enabled
 	if enabled:
@@ -369,12 +405,61 @@ func _orbit() -> void:
 	camera.rotation = Vector3(orbit_pitch, orbit_yaw, 0.0)
 	camera.position = orbit_center + camera.basis.z * 65.0
 
+func _input(event: InputEvent) -> void:
+	if not lasso_active:
+		return
+	if event is InputEventMouseMotion:
+		_extend_lasso(event.position)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+		_extend_lasso(event.position)
+		_finish_lasso()
+		get_viewport().set_input_as_handled()
+
+func _extend_lasso(screen: Vector2) -> void:
+	if lasso_screen.size() >= 512 or (not lasso_screen.is_empty() and screen.distance_squared_to(lasso_screen[-1]) < 9):
+		return
+	var point := _map_point(screen)
+	if _valid_point(point.x, point.y):
+		lasso_points.append(point)
+		lasso_screen.append(screen)
+		lasso_overlay.queue_redraw()
+
+func _draw_lasso() -> void:
+	if lasso_screen.size() < 2:
+		return
+	var outline := lasso_screen.duplicate()
+	outline.append(outline[0])
+	lasso_overlay.draw_polyline(outline, Color("#72e0fb"), 2.0, true)
+
+func _finish_lasso() -> void:
+	var detail: Dictionary = layout.water_detail.duplicate()
+	if Valley.paint_water(detail, lasso_points, int(water_depth.value), Vector2i(WIDTH, HEIGHT)):
+		_remember()
+		layout.water_detail = detail
+		layout_changed.emit(layout)
+		note.text = "Область обновлена · глубина %d/4." % int(water_depth.value)
+	else:
+		note.text = "Обведите область удерживая ЛКМ, затем отпустите кнопку."
+	_cancel_lasso()
+
+func _cancel_lasso() -> void:
+	lasso_active = false
+	lasso_points.clear()
+	lasso_screen.clear()
+	lasso_overlay.queue_redraw()
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not active:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
-			KEY_ESCAPE, KEY_F8: set_editing(false)
+			KEY_ESCAPE:
+				if lasso_active:
+					_cancel_lasso()
+				else:
+					set_editing(false)
+			KEY_F8: set_editing(false)
 			KEY_DELETE: _delete_selected()
 			KEY_Z:
 				if event.ctrl_pressed:
@@ -424,6 +509,11 @@ func _click_map(screen: Vector2) -> void:
 		return
 	var point := _map_point(screen)
 	var tool := _tool()
+	if tool == WATER_LASSO:
+		lasso_active = _valid_point(point.x, point.y)
+		if lasso_active:
+			_extend_lasso(screen)
+		return
 	var hit := _ray(screen, 8) if tool in [0, 3, 4] else {}
 	var index := int(hit.collider.get_meta("workshop_index", -1)) if not hit.is_empty() else -1
 	if tool in [3, 4] or (tool == 0 and index >= 0):
@@ -516,8 +606,15 @@ func _edit_cell(cell: Vector2i, point := Vector2(-1, -1)) -> void:
 		5, 6:
 			var step := 1 if tool == 5 else -1
 			layout.elev[key] = clampi(int(layout.elev.get(key, 0)) + step, 0, 6)
-		7: layout.water[key] = 1
-		8: layout.water.erase(key)
+		7, 8:
+			if tool == 7:
+				layout.water[key] = 1
+			else:
+				layout.water.erase(key)
+			var start := cell * Valley.SUBDIVISIONS
+			for y in range(start.y, start.y + Valley.SUBDIVISIONS):
+				for x in range(start.x, start.x + Valley.SUBDIVISIONS):
+					layout.water_detail.erase("%d,%d" % [x, y])
 		11: layout.paths[key] = true
 		12: layout.paths.erase(key)
 		9: layout.spawns = [{"c": cell.x, "r": cell.y}]
@@ -559,7 +656,7 @@ func _load_layout() -> Dictionary:
 		"zones": _ground_zones(),
 		"spawns": [{"c": 13, "r": 13}],
 		"elev": {"12,8": 1, "13,8": 1, "14,8": 2},
-		"water": {}, "paths": {}, "environment": {},
+		"water": {}, "water_detail": {}, "paths": {}, "environment": {},
 		"objects": [{"kind": "tree", "c": 10, "r": 9}, {"kind": "tree", "c": 16, "r": 8},
 			{"kind": "stone", "c": 15, "r": 11}, {"kind": "plant", "c": 11, "r": 11}],
 	}

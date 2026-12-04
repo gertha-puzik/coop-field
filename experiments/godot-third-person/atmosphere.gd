@@ -24,7 +24,9 @@ var _clock_received := 0
 var _clock_elapsed := 0.0
 var _weather_elapsed_at_anchor := 0.0
 var environment := Environment.new()
-var sky := ProceduralSkyMaterial.new()
+var sky := ShaderMaterial.new()
+var _sky_top := TOPS[1]
+var _sky_horizon := HORIZONS[1]
 var custom_sky: ShaderMaterial
 var source_sky := false
 var rain_panel: BoxMesh
@@ -44,6 +46,8 @@ var _previous_remaining := -1
 func _ready() -> void:
 	var holder := WorldEnvironment.new()
 	var dome := Sky.new()
+	sky.shader = WORKSHOP_SKY
+	sky.set_shader_parameter("cloud_visibility", 0.0)
 	dome.sky_material = sky
 	environment.sky = dome
 	environment.background_mode = Environment.BG_SKY
@@ -140,10 +144,8 @@ func _render(phase: int, weight: float) -> void:
 	var shade: float = [0.0, 0.32, 0.54][weather]
 	var top: Color = TOPS[phase].lerp(TOPS[next], mix).lerp(Color("#495568"), shade)
 	var horizon: Color = HORIZONS[phase].lerp(HORIZONS[next], mix).lerp(Color("#8797a6"), shade)
-	sky.sky_top_color = sky.sky_top_color.lerp(top, weight)
-	sky.sky_horizon_color = sky.sky_horizon_color.lerp(horizon, weight)
-	sky.ground_horizon_color = sky.ground_horizon_color.lerp(horizon, weight)
-	sky.ground_bottom_color = sky.ground_bottom_color.lerp(top.darkened(0.4), weight)
+	_sky_top = _sky_top.lerp(top, weight)
+	_sky_horizon = _sky_horizon.lerp(horizon, weight)
 	sun.light_color = sun.light_color.lerp(SUN_COLORS[phase].lerp(SUN_COLORS[next], mix), weight)
 	sun.light_energy = lerpf(sun.light_energy, lerpf(LIGHT[phase], LIGHT[next], mix) * (1.0 - shade), weight)
 	var tilt := lerpf(SUN_TILT[phase], SUN_TILT[next], mix)
@@ -153,20 +155,22 @@ func _render(phase: int, weight: float) -> void:
 	environment.ambient_light_energy = lerpf(environment.ambient_light_energy, lerpf(AMBIENT[phase], AMBIENT[next], mix), weight)
 	environment.fog_light_color = environment.fog_light_color.lerp(horizon, weight)
 	environment.fog_density = lerpf(environment.fog_density, 0.003 + shade * 0.019, weight)
-	if custom_sky:
-		var cycle := (clock / phase_duration - 1.5) * PI / 2.0
-		var daylight := cos(cycle)
+	var cycle := (clock / phase_duration - 1.5) * PI / 2.0
+	var daylight := cos(cycle)
+	var night := smoothstep(0.1, 0.85, -daylight)
+	if source_sky:
 		var disc := Vector3(sin(cycle), maxf(0.11, absf(daylight) * 0.75), -0.95).normalized()
-		if source_sky:
-			custom_sky.set_shader_parameter("day_night_mix", daylight)
-			custom_sky.set_shader_parameter("disc_direction", disc)
-			custom_sky.set_shader_parameter("cloud_density", 0.28 + shade * 2.3)
-		else:
-			custom_sky.set_shader_parameter("zenith", top)
-			custom_sky.set_shader_parameter("horizon_color", horizon)
-			custom_sky.set_shader_parameter("disc_direction", disc)
-			custom_sky.set_shader_parameter("night", clampf(-daylight, 0.0, 1.0))
-			custom_sky.set_shader_parameter("cloud_density", 0.22 + shade * 1.4)
+		custom_sky.set_shader_parameter("day_night_mix", daylight)
+		custom_sky.set_shader_parameter("disc_direction", disc)
+		custom_sky.set_shader_parameter("cloud_density", 0.28 + shade * 2.3)
+	else:
+		var material := custom_sky if custom_sky else sky
+		material.set_shader_parameter("zenith", _sky_top)
+		material.set_shader_parameter("horizon_color", _sky_horizon)
+		material.set_shader_parameter("disc_direction", sun.transform.basis.z.normalized())
+		material.set_shader_parameter("sun_color", sun.light_color)
+		material.set_shader_parameter("night", night)
+		material.set_shader_parameter("cloud_density", 0.22 + shade * 1.4)
 	rain.emitting = weather == 2
 	for i in range(clouds.get_child_count()):
 		clouds.get_child(i).visible = custom_sky == null and (weather == 2 or (weather == 1 and i < 10))

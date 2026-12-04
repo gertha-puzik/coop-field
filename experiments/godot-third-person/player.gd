@@ -158,7 +158,7 @@ func _walk(input: Vector2, delta: float, run_requested := false) -> void:
 	var direction := Vector3(input.x, 0, input.y).rotated(Vector3.UP, yaw.rotation.y)
 	var point := Vector2(position.x, position.z) / Valley.CELL
 	var current_depth := water_map.depth_at(point) if is_instance_valid(water_map) else 0
-	var submerged := current_depth > 0 and position.y <= water_map.water_height(point) + 0.15
+	var submerged := current_depth > 0 and water_map.ground_height(point) < water_map.water_height(point) and position.y <= water_map.water_height(point) + 0.08
 	var was_swimming := swimming
 	water_depth = current_depth if submerged else 0
 	swimming = water_rules != null and water_rules.can_swim(water_depth)
@@ -216,11 +216,11 @@ func _step_up(motion: Vector3) -> bool:
 	return true
 
 func _align_to_surface(delta: float) -> void:
-	var normal := get_floor_normal() if is_on_floor() else Vector3.UP
-	support_normal = support_normal.lerp(normal, 1.0 - exp(-20.0 * delta)).normalized()
-	collider.quaternion = Quaternion(Vector3.UP, support_normal)
-	# Keep the bottom of the capsule at the character origin as it tilts.
-	collider.position = support_normal * COLLIDER_CENTER
+	var normal := get_floor_normal() if is_on_floor() and not swimming else Vector3.UP
+	var angle := Vector3.UP.angle_to(normal)
+	if angle > deg_to_rad(12.0):
+		normal = Vector3.UP.slerp(normal, deg_to_rad(12.0) / angle)
+	support_normal = support_normal.slerp(normal, 1.0 - exp(-8.0 * delta)).normalized()
 
 func _respawn() -> void:
 	if stats:
@@ -234,6 +234,4 @@ func _respawn() -> void:
 	jump_requested = false
 	facing = spawn_yaw
 	support_normal = Vector3.UP
-	collider.quaternion = Quaternion.IDENTITY
-	collider.position = Vector3.UP * COLLIDER_CENTER
 	visual.rotation = Vector3(0, facing, 0)
