@@ -61,6 +61,10 @@ func _ready() -> void:
 	add_child(pause_menu)
 	room._show_login(true)
 
+func _exit_tree() -> void:
+	Input.set_custom_mouse_cursor(null, Input.CURSOR_ARROW)
+	Input.set_custom_mouse_cursor(null, Input.CURSOR_POINTING_HAND)
+
 func _replace_map(next: Node3D) -> void:
 	if terrain:
 		remove_child(terrain)
@@ -69,6 +73,7 @@ func _replace_map(next: Node3D) -> void:
 	add_child(terrain)
 
 func _offline(course: bool) -> void:
+	atmosphere.set_workshop_style({})
 	in_workshop = false
 	if course:
 		var practice := JumpCourse.new()
@@ -91,6 +96,7 @@ func _offline(course: bool) -> void:
 		weather_hud.set_place("Долина")
 
 func _online(map: Dictionary, caption: String) -> void:
+	atmosphere.set_workshop_style({})
 	in_workshop = false
 	var valley := Valley.new()
 	_replace_map(valley)
@@ -111,6 +117,8 @@ func _rebuild_workshop(layout: Dictionary) -> void:
 	_replace_map(valley)
 	valley.decorative_assets = true
 	workshop_spawn = valley.build(layout)
+	workshop.terrain = valley
+	atmosphere.set_workshop_style(layout.get("environment", {}))
 	player.terrain_step = Valley.LIFT
 	location.text = "Мастерская 3D · локальная карта"
 	weather_hud.set_place("Мастерская 3D")

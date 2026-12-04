@@ -43,7 +43,7 @@ jobs:
           "$GODOT_BIN" --headless --path "$launcher" --export-release 'Windows x86_64' "$output/WanderpawsLauncher.exe"
           test -s "$output/Elysia3D.exe"
           test -s "$output/WanderpawsLauncher.exe"
-          zip -jq "$output/Elysia-3D-Windows-x64.zip" "$output/Elysia3D.exe" "$game/GODOT-LICENSES.txt"
+          zip -jq "$output/Elysia-3D-Windows-x64.zip" "$output/Elysia3D.exe" "$game/GODOT-LICENSES.txt" "$game/assets/renka/LICENSE.txt"
           zip -jq "$output/Wanderpaws-Launcher-Windows-x64.zip" "$output/WanderpawsLauncher.exe" "$game/GODOT-LICENSES.txt" "$launcher/README.md"
       - name: Build incremental update
         env:
@@ -82,4 +82,4 @@ jobs:
           gh release create "wanderpaws-preview-v$version" "$RUNNER_TEMP"/wanderpaws/*.zip \
             --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Wanderpaws · тестовая сборка v$version" \
-            --notes "Редактор с 68 моделями MegaKit Standard, импортом и экспортом карт. У камней коллизия по геометрии. Добавлены меню администратора, загрузка поз и HUD погоды."
+            --notes "Свободная расстановка, выделение и перетаскивание, предпросмотр моделей, вращение камеры и коллизии всех камней. Новые категории окружения и импорт ZIP-архивов."

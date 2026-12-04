@@ -4,6 +4,9 @@ const MAP_PATH := "res://assets/valley.json"
 const TERRAIN_SHADER := preload("res://valley.gdshader")
 const TREE := preload("res://assets/tree.obj")
 const GRASS := preload("res://assets/grass-ground.png")
+const Packs = preload("res://workshop_packs.gd")
+const RIVERBED := preload("res://assets/renka/forest_riverbed.gdshader")
+const RENKA := preload("res://assets/renka/toon_realist_water.gdshader")
 const Kit = preload("res://kit_catalog.gd")
 const DEFAULT_MODELS := {"tree": "CommonTree_1", "stone": "Rock_Medium_1", "plant": "Fern_1", "grass": "Grass_Common_Short"}
 const MODEL_HEIGHTS := {"Деревья": 5.6, "Камни": 0.5, "Каменные тропы": 0.16, "Трава": 0.32, "Растения": 0.8, "Цветы": 0.45, "Грибы": 0.4}
@@ -12,6 +15,8 @@ const LIFT := 0.48
 const SUBDIVISIONS := 5
 
 var decorative_assets := false
+var workshop_nodes: Dictionary = {}
+var _object_index := -1
 var map: Dictionary
 var paint: Image
 var cols: int
@@ -43,8 +48,10 @@ func build(source: Dictionary = {}) -> Vector3:
 	_water_rects = _index_rects(water)
 	_build_terrain()
 	_scatter()
-	for object in map.get("objects", []):
-		_add_object(object)
+	var objects: Array = map.get("objects", [])
+	for index in range(objects.size()):
+		_object_index = index
+		_add_object(objects[index])
 	var spawns: Array = map.get("spawns", []).duplicate()
 	spawns.reverse() # Begin at the archived spawn nearest the raised terrain.
 	for spawn in spawns:
@@ -109,6 +116,9 @@ func _build_terrain() -> void:
 	terrain.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var pond := SurfaceTool.new()
 	pond.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bed := SurfaceTool.new()
+	bed.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var stylized_water := decorative_assets and int(map.get("environment", {}).get("water", 0)) == 1
 	var width := cols * SUBDIVISIONS
 	var height := rows * SUBDIVISIONS
 	var heights := PackedFloat32Array()
@@ -137,6 +147,8 @@ func _build_terrain() -> void:
 			_quad(terrain, corners, [h, h, h, h], Vector3.UP, tint, 0.0, grassy)
 			if _level(center, water) > 0:
 				_quad(pond, corners, [h + 0.03, h + 0.03, h + 0.03, h + 0.03], Vector3.UP, Color("#497690"), 1.0)
+				if stylized_water:
+					_quad(bed, corners, [h + 0.002, h + 0.002, h + 0.002, h + 0.002], Vector3.UP, Color.WHITE, 1.0)
 				water_count += 1
 			for edge in range(4):
 				var offset: Vector2i = [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT][edge]
@@ -167,12 +179,39 @@ func _build_terrain() -> void:
 	surface.material_override = material
 	add_child(surface)
 	surface.create_trimesh_collision()
+	if decorative_assets:
+		var ground_body := surface.get_child(0) as StaticBody3D
+		ground_body.collision_layer |= 16
 	if water_count > 0:
-		var water_material := StandardMaterial3D.new()
-		water_material.albedo_color = Color("#497690")
-		water_material.roughness = 0.22
-		water_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-		_mesh(self, pond.commit(), Vector3.ZERO, water_material)
+		if stylized_water:
+			var bottom := ShaderMaterial.new()
+			bottom.shader = RIVERBED
+			bottom.set_shader_parameter("noise_tex", _water_noise(false))
+			bottom.set_shader_parameter("normal_tex", _water_noise(true))
+			_mesh(self, bed.commit(), Vector3.ZERO, bottom)
+		_mesh(self, pond.commit(), Vector3.ZERO, _water_material())
+
+func _water_material() -> Material:
+	if decorative_assets and int(map.get("environment", {}).get("water", 0)) == 1:
+		var material := ShaderMaterial.new()
+		material.shader = RENKA
+		material.set_shader_parameter("foam_noise_texture", _water_noise(false))
+		material.set_shader_parameter("wave_noise_texture", _water_noise(true))
+		return material
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color("#497690")
+	material.roughness = 0.22
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return material
+
+func _water_noise(normal: bool) -> NoiseTexture2D:
+	var texture := NoiseTexture2D.new()
+	texture.width = 128
+	texture.height = 128
+	texture.seamless = true
+	texture.as_normal_map = normal
+	texture.noise = FastNoiseLite.new()
+	return texture
 
 func _quad(builder: SurfaceTool, corners: Array, heights: Array, normal: Vector3, color: Color, tint_weight: float, grassy := false) -> void:
 	for index in [0, 1, 2, 0, 2, 3]:
@@ -186,11 +225,7 @@ func _quad(builder: SurfaceTool, corners: Array, heights: Array, normal: Vector3
 func _scatter() -> void:
 	var random := RandomNumberGenerator.new()
 	random.seed = 4162
-	var grass := PrismMesh.new()
-	grass.size = Vector3(0.14, 0.20, 0.14)
-	var green := _material(Color.WHITE)
-	green.vertex_color_use_as_albedo = true
-	grass.material = green
+	var grass := _grass_mesh()
 	var rock := SphereMesh.new()
 	rock.radial_segments = 6
 	rock.rings = 3
@@ -212,6 +247,34 @@ func _scatter() -> void:
 			plants.append(Transform3D(turn.scaled(Vector3(1, height, 1)), at))
 	_add_scatter(grass, plants, true, random)
 	_add_scatter(rock, stones, false, random)
+
+func _grass_mesh() -> Mesh:
+	if decorative_assets and int(map.get("environment", {}).get("grass", 0)) == 1:
+		var material := Packs.material("grass.gdshader", "card_height")
+		if material:
+			var image := Image.load_from_file(Packs.DIRECTORY.path_join("grass_round.png"))
+			if image and not image.is_empty():
+				material.set_shader_parameter("card_texture", ImageTexture.create_from_image(image))
+				material.set_shader_parameter("card_3d", false)
+				material.set_shader_parameter("card_height", 0.21)
+				material.set_shader_parameter("card_width", 0.22)
+				material.set_shader_parameter("base_color", Color("#889955"))
+				material.set_shader_parameter("shade_color", Color("#596b39"))
+				material.set_shader_parameter("highlight_color", Color("#a7b66e"))
+				var card := SurfaceTool.new()
+				card.begin(Mesh.PRIMITIVE_TRIANGLES)
+				for uv in [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]:
+					card.set_uv(uv)
+					card.set_normal(Vector3.UP)
+					card.add_vertex(Vector3(uv.x - 0.5, uv.y, 0))
+				card.set_material(material)
+				return card.commit()
+	var grass := PrismMesh.new()
+	grass.size = Vector3(0.14, 0.20, 0.14)
+	var green := _material(Color.WHITE)
+	green.vertex_color_use_as_albedo = true
+	grass.material = green
+	return grass
 
 func _add_scatter(mesh: Mesh, transforms: Array[Transform3D], colored: bool, random: RandomNumberGenerator) -> void:
 	var batch := MultiMesh.new()
@@ -247,6 +310,9 @@ func _add_object(object: Dictionary) -> void:
 	var size := float(object.get("s", 1.0))
 	var kind := str(object.get("kind", ""))
 	var model_id := str(object.get("model", DEFAULT_MODELS.get(kind, "")))
+	if decorative_assets and Packs.EFFECTS.has(model_id):
+		_add_kit_effect(model_id, at, size, float(object.get("rot", 0)))
+		return
 	if decorative_assets and Kit.MODELS.has(model_id):
 		_add_kit_model(model_id, at, size, float(object.get("rot", 0)))
 		return
@@ -290,7 +356,7 @@ func _add_kit_model(model_id: String, at: Vector3, size: float, angle: float) ->
 	if group == "Деревья":
 		container = _prop_collision(at, 0.42 * size, 4.0 * size)
 	else:
-		container = StaticBody3D.new() if model_id.begins_with("Rock_Medium") else Node3D.new()
+		container = StaticBody3D.new() if group in ["Камни", "Каменные тропы"] else Node3D.new()
 		add_child(container)
 		container.position = at
 	var scene := load("res://assets/megakit/%s.gltf" % model_id) as PackedScene
@@ -312,7 +378,11 @@ func _add_kit_model(model_id: String, at: Vector3, size: float, angle: float) ->
 	var factor: float = MODEL_HEIGHTS[group] * size / bounds.size.y
 	model.scale = Vector3.ONE * factor
 	model.position = -Vector3(bounds.get_center().x, bounds.position.y, bounds.get_center().z) * factor
-	if container is StaticBody3D and group == "Камни":
+	workshop_nodes[_object_index] = container
+	if container is StaticBody3D:
+		container.set_meta("workshop_index", _object_index)
+		container.collision_layer |= 8
+	if group in ["Камни", "Каменные тропы"]:
 		for mesh: MeshInstance3D in meshes:
 			var surface := mesh.mesh.get_faces()
 			var local := container.global_transform.affine_inverse() * mesh.global_transform
@@ -320,9 +390,51 @@ func _add_kit_model(model_id: String, at: Vector3, size: float, angle: float) ->
 				surface[i] = local * surface[i]
 			var shape := ConcavePolygonShape3D.new()
 			shape.set_faces(surface)
+			shape.backface_collision = true
 			var collider := CollisionShape3D.new()
 			collider.shape = shape
 			container.add_child(collider)
+
+	else:
+		var pick := StaticBody3D.new()
+		pick.collision_layer = 8
+		pick.collision_mask = 0
+		pick.set_meta("workshop_index", _object_index)
+		visual.add_child(pick)
+		var box := BoxShape3D.new()
+		box.size = (bounds.size * factor).max(Vector3.ONE * 0.13)
+		var collider := CollisionShape3D.new()
+		collider.shape = box
+		pick.add_child(collider)
+		collider.position.y = box.size.y * 0.5
+
+func _add_kit_effect(id: String, at: Vector3, size: float, angle: float) -> void:
+	var host := Node3D.new()
+	add_child(host)
+	host.position = at
+	workshop_nodes[_object_index] = host
+	var selector := StaticBody3D.new()
+	selector.collision_layer = 8
+	selector.collision_mask = 0
+	selector.set_meta("workshop_index", _object_index)
+	host.add_child(selector)
+	var collider := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(0.6, 1.0, 0.6)
+	collider.position.y = 0.45
+	collider.shape = shape
+	selector.add_child(collider)
+	var scene := Packs.effect(id)
+	if scene == null:
+		_mesh(host, SphereMesh.new(), Vector3.UP * 0.25, _material(Color("#a87bc8"))).scale = Vector3.ONE * 0.36
+		return
+	var effect := scene.instantiate() as Node3D
+	effect.rotation_degrees.y = angle
+	host.add_child(effect)
+	for particle: GPUParticles3D in effect.find_children("*", "GPUParticles3D", true, false):
+		particle.one_shot = false
+		particle.amount_ratio = clampf(size * 0.7, 0.1, 1.0)
+		particle.emitting = true
 
 func _prop_collision(at: Vector3, radius: float, height: float) -> StaticBody3D:
 	var body := StaticBody3D.new()

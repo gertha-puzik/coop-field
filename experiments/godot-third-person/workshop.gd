@@ -3,6 +3,8 @@ extends CanvasLayer
 signal layout_changed(layout: Dictionary)
 signal editing_changed(enabled: bool)
 
+const Packs = preload("res://workshop_packs.gd")
+const Preview = preload("res://kit_preview.gd")
 const Kit = preload("res://kit_catalog.gd")
 const Valley = preload("res://valley.gd")
 const SAVE_PATH := "user://workshop-map.json"
@@ -19,21 +21,33 @@ var search := LineEdit.new()
 var selected_model := "CommonTree_1"
 var dialog := FileDialog.new()
 var importing := false
+var importing_pack := false
+var environment_panel := VBoxContainer.new()
+var environment_inputs: Dictionary = {}
 var mode := OptionButton.new()
 var angle := SpinBox.new()
 var scale_box := SpinBox.new()
 var note := Label.new()
 var camera := Camera3D.new()
 var active := false
-var moving_index := -1
+var selected_index := -1
+var dragging := false
+var drag_start := Vector2.ZERO
+var drag_offset := Vector2.ZERO
+var selected_node: Node3D
+var terrain: Node3D
+var orbit_center := Vector3(WIDTH * Valley.CELL * 0.27, 0, HEIGHT * Valley.CELL * 0.5)
+var orbit_yaw := 0.0
+var orbit_pitch := -PI / 2.0
+var syncing_properties := false
+var preview_queue: Array = []
 
 func _ready() -> void:
 	layer = 8
 	layout = _load_layout()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.size = HEIGHT * Valley.CELL + 3.0
-	camera.position = Vector3(WIDTH * Valley.CELL * 0.27, 70, HEIGHT * Valley.CELL * 0.5)
-	camera.rotation.x = -PI / 2.0
+	_orbit()
 	add_child(camera)
 	add_child(panel)
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -63,25 +77,37 @@ func _ready() -> void:
 	var brushes := VBoxContainer.new()
 	list.add_child(objects)
 	list.add_child(brushes)
-	var sections := {"Объекты": [0, 3, 4, 13], "Поверхность": [7, 8, 11, 12], "Высоты": [5, 6], "Мир": [9]}
+	list.add_child(environment_panel)
+	environment_panel.hide()
+	var sections := {"Объекты": [3, 0, 4], "Поверхность": [7, 8, 11, 12], "Высоты": [5, 6], "Мир": [9]}
 	for caption in sections:
 		var indexes: Array = sections[caption]
 		var show_palette: bool = caption == "Объекты"
 		_button(tabs, caption, func() -> void:
 			objects.visible = show_palette
+			brushes.show()
+			environment_panel.hide()
 			mode.clear()
 			for index in indexes:
-				mode.add_item(TOOLS[index], index)
+				mode.add_item("Выбрать и переместить" if index == 3 else ("Разместить модель" if index == 0 else TOOLS[index]), index)
 			_select_mode())
+	_button(tabs, "Окружение", func() -> void:
+		_clear_selection()
+		objects.hide()
+		brushes.hide()
+		environment_panel.show())
+	_environment_choices()
 	for index in sections["Объекты"]:
 		mode.add_item(TOOLS[index], index)
-	mode.set_item_text(0, "Разместить модель")
+	mode.set_item_text(0, "Выбрать и переместить")
+	mode.set_item_text(1, "Разместить модель")
 	mode.item_selected.connect(func(_index: int) -> void: _select_mode())
 	brushes.add_child(mode)
 	var groups: Array = []
 	for group in Kit.MODELS.values():
 		if not groups.has(group):
 			groups.append(group)
+	groups.append("Эффекты")
 	groups.sort()
 	category.add_item("Все модели")
 	for group in groups:
@@ -99,9 +125,13 @@ func _ready() -> void:
 	objects.add_child(scroll)
 	palette.columns = 2
 	scroll.add_child(palette)
+	category.select(1)
 	_refresh_palette()
 	_number(brushes, "Поворот", angle, -180.0, 180.0, 15.0, 0.0)
-	_number(brushes, "Размер", scale_box, 0.5, 2.0, 0.1, 1.0)
+	_number(brushes, "Размер", scale_box, 0.25, 4.0, 0.05, 1.0)
+	angle.value_changed.connect(func(_value: float) -> void: _apply_properties())
+	scale_box.value_changed.connect(func(_value: float) -> void: _apply_properties())
+	_button(brushes, "Удалить выбранное", _delete_selected)
 
 	var footer := _bar(Control.PRESET_BOTTOM_WIDE, Rect2(0, -55, 0, 55))
 	var foot := HBoxContainer.new()
@@ -134,36 +164,51 @@ func _bar(preset: Control.LayoutPreset, box: Rect2) -> PanelContainer:
 	return bar
 
 func _select_mode() -> void:
-	moving_index = -1
+	_clear_selection()
 
 func _tool() -> int:
 	return mode.get_selected_id()
 
 func _refresh_palette() -> void:
+	preview_queue.clear()
 	for child in palette.get_children():
 		palette.remove_child(child)
 		child.queue_free()
 	var group := category.get_item_text(category.selected)
 	var query := search.text.strip_edges().to_lower()
-	for model_id: String in Kit.MODELS:
-		if category.selected > 0 and Kit.MODELS[model_id] != group:
+	var models := Kit.MODELS.duplicate()
+	for key in Packs.EFFECTS:
+		models[key] = "Эффекты"
+	for model_id: String in models:
+		if category.selected > 0 and models[model_id] != group:
 			continue
-		var caption := model_id.replace("_", " ")
+		var caption: String = Packs.EFFECTS[model_id][0] if Packs.EFFECTS.has(model_id) else model_id.replace("_", " ")
 		if not query.is_empty() and not caption.to_lower().contains(query):
 			continue
 		var tile := Button.new()
 		tile.text = caption
-		tile.custom_minimum_size = Vector2(103, 40)
+		tile.custom_minimum_size = Vector2(103, 49)
+		tile.add_theme_constant_override("icon_max_width", 38)
 		tile.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		tile.tooltip_text = caption
 		tile.pressed.connect(func() -> void:
 			selected_model = model_id
-			mode.select(0)
+			mode.select(mode.get_item_index(0))
 			_select_mode()
 			note.text = "Выбрано: " + caption)
 		palette.add_child(tile)
+		if Kit.MODELS.has(model_id):
+			preview_queue.append([tile, model_id])
+
+func _process(_delta: float) -> void:
+	if not active or preview_queue.is_empty() or DisplayServer.get_name() == "headless":
+		return
+	var entry: Array = preview_queue.pop_front()
+	Preview.add_to(entry[0], entry[1])
 
 func _pick_file(reading: bool) -> void:
+	importing_pack = false
+	dialog.filters = PackedStringArray(["*.json ; Карта Wanderpaws"])
 	importing = reading
 	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE if reading else FileDialog.FILE_MODE_SAVE_FILE
 	if not reading:
@@ -171,20 +216,59 @@ func _pick_file(reading: bool) -> void:
 	dialog.popup_centered_ratio(0.68)
 
 func _transfer_map(path: String) -> void:
+	if importing_pack:
+		var count := Packs.import_archive(path)
+		note.text = "Подключено файлов окружения: %d" % count if count > 0 else "Подходящих файлов в архиве нет."
+		if count > 0:
+			layout_changed.emit(layout)
+		return
 	if importing:
 		var imported := _read_layout(path)
 		if imported.is_empty():
 			note.text = "Файл не является картой Мастерской 26 × 20."
 			return
 		undo.append(layout.duplicate(true))
+		_clear_selection()
 		layout = imported
-		moving_index = -1
+		_sync_environment()
 		layout_changed.emit(layout)
 		note.text = "Карта импортирована. Сохраните её, чтобы открыть при следующем запуске."
 		return
 	if not path.to_lower().ends_with(".json"):
 		path += ".json"
 	note.text = "Карта экспортирована." if _write_layout(path) == OK else "Не удалось экспортировать карту."
+
+func _environment_choices() -> void:
+	_style_picker("grass", "Трава", ["Простая", "Grass Shader"])
+	_style_picker("water", "Вода", ["Простая", "Renka · лесная вода"])
+	_style_picker("rain", "Погода", ["Обычный дождь", "Emberset · дождь"])
+	_style_picker("sky", "Время суток и небо", ["Обычное небо", "SourceCode · небо"])
+	_style_picker("cloud", "Рисунок облаков", ["1", "2", "3", "4", "5", "6", "7"])
+	_button(environment_panel, "Подключить архив окружения", func() -> void:
+		importing_pack = true
+		dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+		dialog.filters = PackedStringArray(["*.zip ; Архив окружения"])
+		dialog.popup_centered_ratio(0.68))
+	_sync_environment()
+
+func _style_picker(key: String, caption: String, names: Array) -> void:
+	var label := Label.new()
+	label.text = caption
+	environment_panel.add_child(label)
+	var choice := OptionButton.new()
+	for value in names:
+		choice.add_item(value)
+	environment_panel.add_child(choice)
+	environment_inputs[key] = choice
+	choice.item_selected.connect(func(index: int) -> void:
+		_remember()
+		layout.environment[key] = index
+		layout_changed.emit(layout)
+		note.text = "Оформление применено. Если эффекта нет, подключите исходный ZIP.")
+
+func _sync_environment() -> void:
+	for key in environment_inputs:
+		environment_inputs[key].select(int(layout.environment.get(key, 0)))
 
 func _read_layout(path: String) -> Dictionary:
 	var file := FileAccess.open(path, FileAccess.READ)
@@ -202,15 +286,16 @@ func _read_layout(path: String) -> Dictionary:
 				return {}
 			if field == "objects":
 				var model := str(entry.get("model", ""))
-				if not Kit.MODELS.has(model) and (not model.is_empty() or entry.get("kind") not in ["tree", "stone", "plant", "grass"]):
+				if not Kit.MODELS.has(model) and not Packs.EFFECTS.has(model) and (not model.is_empty() or entry.get("kind") not in ["tree", "stone", "plant", "grass"]):
 					return {}
 				for property in ["s", "rot"]:
 					var value: Variant = entry.get(property, 1)
 					if not (value is float or value is int) or not is_finite(float(value)):
 						return {}
-				entry.s = clampf(float(entry.get("s", 1)), 0.5, 2.0)
-				entry.erase("x")
-				entry.erase("y")
+				entry.s = clampf(float(entry.get("s", 1)), 0.25, 4.0)
+				if entry.has("x") or entry.has("y"):
+					if not _valid_point(entry.get("x"), entry.get("y")):
+						return {}
 	data.paths = data.get("paths", {})
 	for field in ["paths", "elev", "water"]:
 		var cells: Variant = data.get(field)
@@ -223,6 +308,14 @@ func _read_layout(path: String) -> Dictionary:
 			var value: Variant = cells[key]
 			if field != "paths" and (not (value is float or value is int) or not is_finite(float(value)) or float(value) < 0 or float(value) > 6):
 				return {}
+	var style := {}
+	var raw_style: Variant = data.get("environment", {})
+	if raw_style is Dictionary:
+		for key in ["grass", "water", "rain", "sky", "cloud"]:
+			var value: Variant = raw_style.get(key, 0)
+			if value is int or value is float:
+				style[key] = clampi(int(value), 0, 6 if key == "cloud" else 1)
+	data.environment = style
 	data.zones = _ground_zones()
 	data.erase("paint")
 	return data
@@ -251,95 +344,183 @@ func _button(list: Container, caption: String, action: Callable) -> void:
 
 func set_editing(enabled: bool) -> void:
 	active = enabled
-	moving_index = -1
+	_clear_selection()
 	panel.visible = enabled
 	if enabled:
-		note.text = "ЛКМ — правка. Колесо — масштаб. Средняя кнопка — панорама. F8 — в игру."
+		note.text = "ЛКМ — выбрать и переместить · ПКМ — вращать · Пробел + ЛКМ — панорама · Колесо — масштаб."
 		camera.make_current()
 	editing_changed.emit(enabled)
+
+func _orbit() -> void:
+	camera.rotation = Vector3(orbit_pitch, orbit_yaw, 0.0)
+	camera.position = orbit_center + camera.basis.z * 65.0
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not active:
 		return
-	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode in [KEY_ESCAPE, KEY_F8]:
-		set_editing(false)
-		get_viewport().set_input_as_handled()
-	elif event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_MIDDLE:
-		var units_per_pixel := camera.size / get_viewport().get_visible_rect().size.y
-		camera.position -= Vector3(event.relative.x, 0, event.relative.y) * units_per_pixel
-		get_viewport().set_input_as_handled()
-	elif event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-		camera.size = clampf(camera.size * (0.9 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.1), 10.0, 65.0)
-		get_viewport().set_input_as_handled()
-	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		var point := camera.project_ray_origin(event.position) / Valley.CELL
-		var cell := Vector2i(floori(point.x), floori(point.z))
-		if Rect2i(0, 0, WIDTH, HEIGHT).has_point(cell):
-			_edit_cell(cell)
-		get_viewport().set_input_as_handled()
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.physical_keycode:
+			KEY_ESCAPE, KEY_F8: set_editing(false)
+			KEY_DELETE: _delete_selected()
+			KEY_Z:
+				if event.ctrl_pressed:
+					_undo()
+		return
+	if event is InputEventMouseMotion:
+		if event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
+			orbit_yaw -= event.relative.x * 0.006
+			orbit_pitch = clampf(orbit_pitch - event.relative.y * 0.006, -PI / 2.0, -0.18)
+			_orbit()
+		elif event.button_mask & MOUSE_BUTTON_MASK_MIDDLE or (event.button_mask & MOUSE_BUTTON_MASK_LEFT and Input.is_physical_key_pressed(KEY_SPACE)):
+			var unit := camera.size / get_viewport().get_visible_rect().size.y
+			orbit_center -= (camera.basis.x * event.relative.x - Vector3.FORWARD.rotated(Vector3.UP, orbit_yaw) * event.relative.y) * unit
+			_orbit()
+		elif dragging and is_instance_valid(selected_node):
+			var point := _map_point(event.position) + drag_offset
+			if _valid_point(point.x, point.y):
+				selected_node.position = terrain.position_at(point) - Vector3.UP * 0.04
+		return
+	if not event is InputEventMouseButton:
+		return
+	if event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		camera.size = clampf(camera.size * (0.9 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.1), 8.0, 80.0)
+	elif event.button_index == MOUSE_BUTTON_LEFT:
+		if not event.pressed:
+			_end_drag()
+		elif not Input.is_physical_key_pressed(KEY_SPACE):
+			_click_map(event.position)
 
-func _edit_cell(cell: Vector2i) -> void:
-	var objects: Array = layout.objects
-	var index := _object_at(cell)
+func _ray(screen: Vector2, mask: int) -> Dictionary:
+	var start := camera.project_ray_origin(screen)
+	var end := start + camera.project_ray_normal(screen) * 180.0
+	return camera.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(start, end, mask))
+
+func _map_point(screen: Vector2) -> Vector2:
+	var hit := _ray(screen, 16)
+	if not hit.is_empty():
+		return Vector2(hit.position.x, hit.position.z) / Valley.CELL
+	var step: Variant = Plane(Vector3.UP, 0.0).intersects_ray(camera.project_ray_origin(screen), camera.project_ray_normal(screen))
+	return Vector2(step.x, step.z) / Valley.CELL if step != null else Vector2(-100, -100)
+
+func _valid_point(x: Variant, y: Variant) -> bool:
+	return (x is float or x is int) and (y is float or y is int) and float(x) >= 0.0 and float(y) >= 0.0 and float(x) < WIDTH and float(y) < HEIGHT
+
+func _click_map(screen: Vector2) -> void:
+	if environment_panel.visible:
+		return
+	var point := _map_point(screen)
 	var tool := _tool()
-	if tool == 0 and index >= 0:
-		note.text = "В этой клетке уже есть объект."
+	var hit := _ray(screen, 8) if tool in [0, 3, 4] else {}
+	var index := int(hit.collider.get_meta("workshop_index", -1)) if not hit.is_empty() else -1
+	if tool in [3, 4] or (tool == 0 and index >= 0):
+		if tool == 0:
+			mode.select(mode.get_item_index(3))
+		_select_object(index)
+		if index < 0:
+			return
+		if tool == 4:
+			_delete_selected()
+		else:
+			dragging = true
+			drag_start = _object_point(layout.objects[index])
+			drag_offset = drag_start - point
+	elif _valid_point(point.x, point.y):
+		_edit_cell(Vector2i(point.floor()), point)
+
+func _object_point(object: Dictionary) -> Vector2:
+	return Vector2(float(object.get("x", float(object.c) + 0.5)), float(object.get("y", float(object.r) + 0.5)))
+
+func _clear_selection() -> void:
+	_end_drag()
+	selected_index = -1
+	selected_node = null
+
+func _select_object(index: int) -> void:
+	selected_index = index
+	selected_node = terrain.workshop_nodes.get(index)
+	if index < 0 or index >= layout.objects.size():
 		return
-	if tool == 3 and moving_index < 0:
-		moving_index = index
-		note.text = "Выберите новое место." if index >= 0 else "Сначала выберите объект."
+	var object: Dictionary = layout.objects[index]
+	syncing_properties = true
+	angle.set_value_no_signal(float(object.get("rot", 0)))
+	scale_box.set_value_no_signal(float(object.get("s", 1)))
+	syncing_properties = false
+	note.text = "Выбрано: %s · перетащите или измените параметры" % object.get("model", object.kind)
+
+func _end_drag() -> void:
+	if not dragging:
 		return
-	if tool == 3 and index >= 0:
-		note.text = "Выберите свободную клетку."
+	dragging = false
+	if not is_instance_valid(selected_node):
 		return
-	if tool in [4, 13] and index < 0:
+	var point := Vector2(selected_node.position.x, selected_node.position.z) / Valley.CELL
+	if point.distance_squared_to(drag_start) < 0.000001:
 		return
+	_remember()
+	var object: Dictionary = layout.objects[selected_index]
+	object.x = point.x
+	object.y = point.y
+	object.c = floori(point.x)
+	object.r = floori(point.y)
+	layout_changed.emit(layout)
+	_select_object(selected_index)
+
+func _remember() -> void:
 	undo.append(layout.duplicate(true))
 	if undo.size() > 32:
 		undo.pop_front()
+
+func _delete_selected() -> void:
+	if selected_index < 0:
+		return
+	_end_drag()
+	_remember()
+	layout.objects.remove_at(selected_index)
+	_clear_selection()
+	layout_changed.emit(layout)
+	note.text = "Объект удалён."
+
+func _apply_properties() -> void:
+	if syncing_properties or selected_index < 0:
+		return
+	_remember()
+	layout.objects[selected_index].s = scale_box.value
+	layout.objects[selected_index].rot = angle.value
+	layout_changed.emit(layout)
+	_select_object(selected_index)
+
+func _edit_cell(cell: Vector2i, point := Vector2(-1, -1)) -> void:
+	var tool := _tool()
+	_remember()
 	var key := "%d,%d" % [cell.x, cell.y]
 	match tool:
 		0:
-			objects.append({"kind": "kit", "model": selected_model, "c": cell.x, "r": cell.y,
-				"s": scale_box.value, "rot": angle.value})
-		3:
-			objects[moving_index].c = cell.x
-			objects[moving_index].r = cell.y
-			moving_index = -1
-		4:
-			objects.remove_at(index)
+			if point.x < 0:
+				point = Vector2(cell) + Vector2(0.5, 0.5)
+			layout.objects.append({"kind": "kit", "model": selected_model,
+				"c": cell.x, "r": cell.y, "x": point.x, "y": point.y, "s": scale_box.value, "rot": angle.value})
 		5, 6:
 			var step := 1 if tool == 5 else -1
 			layout.elev[key] = clampi(int(layout.elev.get(key, 0)) + step, 0, 6)
-		7:
-			layout.water[key] = 1
-		8:
-			layout.water.erase(key)
-		11:
-			layout.paths[key] = true
-		12:
-			layout.paths.erase(key)
-		13:
-			objects[index].s = scale_box.value
-			objects[index].rot = angle.value
-		9:
-			layout.spawns = [{"c": cell.x, "r": cell.y}]
+		7: layout.water[key] = 1
+		8: layout.water.erase(key)
+		11: layout.paths[key] = true
+		12: layout.paths.erase(key)
+		9: layout.spawns = [{"c": cell.x, "r": cell.y}]
 	layout_changed.emit(layout)
-	note.text = "Клетка %d, %d. Сохраните карту перед выходом." % [cell.x + 1, cell.y + 1]
-
-func _object_at(cell: Vector2i) -> int:
-	for i in range(layout.objects.size() - 1, -1, -1):
-		var object: Dictionary = layout.objects[i]
-		if Vector2i(int(object.c), int(object.r)) == cell:
-			return i
-	return -1
+	if tool == 0:
+		_select_object(layout.objects.size() - 1)
+	else:
+		note.text = "Клетка %d, %d. Сохраните карту перед выходом." % [cell.x + 1, cell.y + 1]
 
 func _undo() -> void:
+	_end_drag()
 	if undo.is_empty():
 		note.text = "Отменять пока нечего."
 		return
 	layout = undo.pop_back()
-	moving_index = -1
+	_sync_environment()
+	_clear_selection()
 	layout_changed.emit(layout)
 	note.text = "Последнее действие отменено."
 
@@ -364,7 +545,7 @@ func _load_layout() -> Dictionary:
 		"zones": _ground_zones(),
 		"spawns": [{"c": 13, "r": 13}],
 		"elev": {"12,8": 1, "13,8": 1, "14,8": 2},
-		"water": {}, "paths": {},
+		"water": {}, "paths": {}, "environment": {},
 		"objects": [{"kind": "tree", "c": 10, "r": 9}, {"kind": "tree", "c": 16, "r": 8},
 			{"kind": "stone", "c": 15, "r": 11}, {"kind": "plant", "c": 11, "r": 11}],
 	}

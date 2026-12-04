@@ -1,5 +1,6 @@
 extends Node3D
 
+const Packs = preload("res://workshop_packs.gd")
 const PHASE_SECONDS := 7.0 * 60.0
 const WEATHER_SECONDS := 12.0 * 60.0
 const PHASES := ["Утро", "День", "Вечер", "Ночь"]
@@ -23,6 +24,11 @@ var _clock_elapsed := 0.0
 var _weather_elapsed_at_anchor := 0.0
 var environment := Environment.new()
 var sky := ProceduralSkyMaterial.new()
+var custom_sky: ShaderMaterial
+var rain_panel: QuadMesh
+var rain_base: Mesh
+var _style_generation := -1
+var _workshop_style: Dictionary = {}
 var sun := DirectionalLight3D.new()
 var rain := CPUParticles3D.new()
 var label := Label.new()
@@ -144,10 +150,36 @@ func _render(phase: int, weight: float) -> void:
 	environment.ambient_light_energy = lerpf(environment.ambient_light_energy, lerpf(AMBIENT[phase], AMBIENT[next], mix), weight)
 	environment.fog_light_color = environment.fog_light_color.lerp(horizon, weight)
 	environment.fog_density = lerpf(environment.fog_density, 0.003 + shade * 0.019, weight)
+	if custom_sky:
+		var daylight := cos((clock / phase_duration - 1.5) * PI / 2.0)
+		custom_sky.set_shader_parameter("day_night_mix", daylight)
+		custom_sky.set_shader_parameter("cloud_density", maxf(0.03, shade * 2.2))
 	rain.emitting = weather == 2
 	for i in range(clouds.get_child_count()):
 		clouds.get_child(i).visible = weather == 2 or (weather == 1 and i < 10)
 	cloud_material.albedo_color = horizon.lerp(Color("#626d83"), 0.58 if weather == 2 else 0.25)
+
+func set_workshop_style(style: Dictionary) -> void:
+	if style == _workshop_style and _style_generation == Packs.generation:
+		return
+	_workshop_style = style.duplicate()
+	_style_generation = Packs.generation
+	custom_sky = Packs.material("sky.gdshader", "shader_type sky") if int(style.get("sky", 0)) == 1 else null
+	if custom_sky:
+		var index := int(style.get("cloud", 0)) + 1
+		custom_sky.set_shader_parameter("use_directional_light", false)
+		custom_sky.set_shader_parameter("cloud_tex_01", Packs.cloud_texture(index))
+		custom_sky.set_shader_parameter("cloud_tex_02", Packs.cloud_texture(index % 7 + 1))
+		custom_sky.set_shader_parameter("night_noise_01", Packs.cloud_texture(3))
+		custom_sky.set_shader_parameter("night_noise_02", Packs.cloud_texture(7))
+	environment.sky.sky_material = custom_sky if custom_sky else sky
+	var effect := Packs.material("rain.gdshader", "near_fade") if int(style.get("rain", 0)) == 1 else null
+	if effect:
+		rain_panel.material = effect
+		rain.mesh = rain_panel
+	else:
+		rain.mesh = rain_base
+	_render(floori(clock / phase_duration), 1.0)
 
 func _build_rain() -> void:
 	rain.amount = 560
@@ -166,7 +198,11 @@ func _build_rain() -> void:
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	material.albedo_color = Color(0.68, 0.81, 0.94, 0.43)
 	drop.material = material
-	rain.mesh = drop
+	rain_base = drop
+	rain_panel = QuadMesh.new()
+	rain_panel.size = Vector2(0.027, 0.36)
+	rain.color = Color(0.68, 0.81, 0.94, 0.63)
+	rain.mesh = rain_base
 	rain.emitting = false
 	add_child(rain)
 
