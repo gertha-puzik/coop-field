@@ -82,4 +82,4 @@ jobs:
           gh release create "wanderpaws-preview-v$version" "$RUNNER_TEMP"/wanderpaws/*.zip \
             --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Wanderpaws · тестовая сборка v$version" \
-            --notes "В меню паузы можно изменить общую скорость персонажа. Настройка сохраняется на устройстве и применяется на суше и в воде."
+            --notes "Ходьба персонажа — 40% прежней базовой скорости, бег с зажатым Shift — 75%."

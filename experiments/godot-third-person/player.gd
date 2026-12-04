@@ -3,11 +3,9 @@ extends CharacterBody3D
 const WaterRules = preload("res://water_rules.gd")
 const Valley = preload("res://valley.gd")
 const Cat = preload("res://cat.tscn")
-const WALK_SPEED := 4.4
-const MIN_SPEED_PERCENT := 25
-const MAX_SPEED_PERCENT := 100
-
-var movement_speed_percent := MAX_SPEED_PERCENT
+const BASE_SPEED := 4.4
+const WALK_FACTOR := 0.40
+const RUN_FACTOR := 0.75
 const ACCELERATION := 17.0
 const BRAKING := 22.0
 const SENSITIVITY := 0.0026
@@ -41,6 +39,7 @@ var water_map: Valley
 var water_rules: WaterRules
 var water_depth := 0
 var swimming := false
+var running := false
 
 func _ready() -> void:
 	home = position
@@ -125,16 +124,17 @@ func _physics_process(delta: float) -> void:
 	arm.spring_length = lerpf(arm.spring_length, target_zoom, 1.0 - exp(-13.0 * delta))
 	var input := _controls() if not input_blocked and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Vector2.ZERO
 	var free_look := Input.is_physical_key_pressed(KEY_ALT)
-	_walk(input, delta, free_look)
+	_walk(input, delta, free_look, Input.is_physical_key_pressed(KEY_SHIFT))
 	if position.y < -10 and local_respawn:
 		_respawn()
 
 func movement_speed_factor(depth: int) -> float:
 	var water_factor := water_rules.speed_factor(depth) if water_rules else 1.0
-	return movement_speed_percent / 100.0 * water_factor
+	return (RUN_FACTOR if running else WALK_FACTOR) * water_factor
 
-func _walk(input: Vector2, delta: float, free_look: bool) -> void:
+func _walk(input: Vector2, delta: float, free_look: bool, run_requested := false) -> void:
 	var wants_motion := input != Vector2.ZERO
+	running = wants_motion and run_requested
 	var direction := Vector3.ZERO
 	if wants_motion:
 		if not free_look or last_direction == Vector3.ZERO:
@@ -148,7 +148,7 @@ func _walk(input: Vector2, delta: float, free_look: bool) -> void:
 	swimming = water_rules != null and water_rules.can_swim(water_depth)
 	var factor := movement_speed_factor(water_depth)
 	var planar := Vector2(velocity.x, velocity.z)
-	planar = planar.move_toward(Vector2(direction.x, direction.z) * WALK_SPEED * factor,
+	planar = planar.move_toward(Vector2(direction.x, direction.z) * BASE_SPEED * factor,
 		(ACCELERATION if wants_motion else BRAKING) * delta)
 	velocity.x = planar.x
 	velocity.z = planar.y
@@ -205,6 +205,7 @@ func _align_to_surface(delta: float) -> void:
 	collider.position = support_normal * COLLIDER_CENTER
 
 func _respawn() -> void:
+	running = false
 	water_depth = 0
 	swimming = false
 	position = home

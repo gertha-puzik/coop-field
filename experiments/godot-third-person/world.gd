@@ -241,7 +241,7 @@ func _hud(weather_label: Label) -> void:
 	panel.add_theme_stylebox_override("panel", background)
 	overlay.add_child(panel)
 	var text := Label.new()
-	text.text = "WASD и Q/E/Z/X · Пробел — прыжок\nМышь — обзор · Alt — сохранить направление · R — к началу\nКолесо — масштаб · Enter — чат · Esc — меню"
+	text.text = "WASD и Q/E/Z/X · Shift — бег · Пробел — прыжок\nМышь — обзор · Alt — сохранить направление · R — к началу\nКолесо — масштаб · Enter — чат · Esc — меню"
 	text.add_theme_font_size_override("font_size", 16)
 	var column := VBoxContainer.new()
 	panel.add_child(column)

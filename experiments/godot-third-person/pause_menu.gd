@@ -26,8 +26,6 @@ var settings := VBoxContainer.new()
 var resolution := OptionButton.new()
 var fullscreen := CheckButton.new()
 var display_status := Label.new()
-var movement_speed := HSlider.new()
-var movement_speed_label := Label.new()
 var resume_button: Button
 var screen_button: Button
 
@@ -85,11 +83,11 @@ func _ready() -> void:
 		page.add_theme_constant_override("separation", 10)
 	_title(main_menu, "Вандерпавс")
 	resume_button = _button(main_menu, "Продолжить", _resume)
-	screen_button = _button(main_menu, "Настройки", _open_settings)
+	screen_button = _button(main_menu, "Настройки экрана", _open_settings)
 	_button(main_menu, "Редактор окраса", _open_coat)
 	_button(main_menu, "Админ-панель", _open_admin)
 	_button(main_menu, "Выйти из игры", func() -> void: get_tree().quit())
-	_title(settings, "Настройки")
+	_title(settings, "Настройки экрана")
 	var title := Label.new()
 	title.text = "Разрешение"
 	settings.add_child(title)
@@ -98,14 +96,6 @@ func _ready() -> void:
 		resolution.add_item("%d × %d" % [size.x, size.y])
 	fullscreen.text = "Полноэкранный режим"
 	settings.add_child(fullscreen)
-	settings.add_child(movement_speed_label)
-	movement_speed.min_value = Player.MIN_SPEED_PERCENT
-	movement_speed.max_value = Player.MAX_SPEED_PERCENT
-	movement_speed.step = 5.0
-	settings.add_child(movement_speed)
-	movement_speed.value_changed.connect(func(_value: float) -> void:
-		_apply_movement_speed()
-		_save_settings())
 	display_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	settings.add_child(display_status)
 	resolution.item_selected.connect(func(_index: int) -> void: _save_display())
@@ -120,7 +110,7 @@ func _ready() -> void:
 	if saved and not saved.is_empty():
 		_apply_coat(CoatEditor.game_texture(saved))
 	_build_admin()
-	_load_settings()
+	_load_display()
 	_apply_display()
 	overlay.hide()
 
@@ -235,17 +225,11 @@ func _open_pose(for_walk: bool) -> void:
 	walking_pose = for_walk
 	pose_picker.popup_centered_ratio(0.64)
 
-func _apply_movement_speed() -> void:
-	player.movement_speed_percent = roundi(movement_speed.value)
-	movement_speed_label.text = "Общая скорость персонажа · %d%%" % player.movement_speed_percent
-
-func _load_settings() -> void:
+func _load_display() -> void:
 	var config := ConfigFile.new()
 	config.load(SETTINGS_PATH)
 	resolution.select(clampi(int(config.get_value("display", "resolution", 0)), 0, RESOLUTIONS.size() - 1))
 	fullscreen.set_pressed_no_signal(bool(config.get_value("display", "fullscreen", false)))
-	movement_speed.set_value_no_signal(float(config.get_value("movement", "speed_percent", Player.MAX_SPEED_PERCENT)))
-	_apply_movement_speed()
 
 func _apply_display() -> void:
 	var window := get_window()
@@ -260,12 +244,8 @@ func _apply_display() -> void:
 
 func _save_display() -> void:
 	_apply_display()
-	_save_settings()
-
-func _save_settings() -> void:
 	var config := ConfigFile.new()
 	config.set_value("display", "resolution", resolution.selected)
 	config.set_value("display", "fullscreen", fullscreen.button_pressed)
-	config.set_value("movement", "speed_percent", player.movement_speed_percent)
 	var error := config.save(SETTINGS_PATH)
 	display_status.text = "Настройки сохранены" if error == OK else "Не удалось сохранить настройки (%s)" % error_string(error)
