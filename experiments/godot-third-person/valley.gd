@@ -590,7 +590,7 @@ func _add_training_props(origin: Vector2) -> void:
 
 func _add_object(object: Dictionary) -> void:
 	var point := Vector2(float(object.get("x", float(object.get("c", 0)) + 0.5)), float(object.get("y", float(object.get("r", 0)) + 0.5)))
-	var at := _point(point, ground_height(point))
+	var at := _point(point, float(object.get("world_y", ground_height(point))))
 	var size := float(object.get("s", 1.0))
 	var kind := str(object.get("kind", ""))
 	var model_id := str(object.get("model", DEFAULT_MODELS.get(kind, "")))
@@ -651,6 +651,9 @@ func _add_cliff(object: Dictionary, point: Vector2) -> void:
 	object.cliff_base = anchor
 	var top := anchor + float(object.get("height", 1.8)) * float(object.get("s", 1.0))
 	bottom = minf(anchor, bottom) - 0.25
+	var placement := float(object.get("world_y", anchor))
+	top += placement - anchor
+	bottom += placement - anchor
 	var builder := SurfaceTool.new()
 	builder.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for index in range(outline.size()):
@@ -665,7 +668,7 @@ func _add_cliff(object: Dictionary, point: Vector2) -> void:
 	host.collision_layer = 1 | 8
 	host.set_meta("workshop_index", _object_index)
 	add_child(host)
-	host.position = _point(point, anchor)
+	host.position = _point(point, placement)
 	var surface := _mesh(host, mesh, -host.position, _material(Color("#767064")))
 	var shape := mesh.create_trimesh_shape()
 	shape.backface_collision = true

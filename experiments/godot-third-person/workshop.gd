@@ -19,6 +19,7 @@ var layout: Dictionary
 var undo: Array[Dictionary] = []
 var panel := Control.new()
 var palette := GridContainer.new()
+var object_scroll := ScrollContainer.new()
 var category := OptionButton.new()
 var search := LineEdit.new()
 var selected_model := "CommonTree_1"
@@ -57,6 +58,9 @@ var dragging := false
 var drag_start := Vector2.ZERO
 var drag_offset := Vector2.ZERO
 var selected_node: Node3D
+var selection_wires: Array[MeshInstance3D] = []
+var position_fields: Array[SpinBox] = []
+var position_panel := VBoxContainer.new()
 var terrain: Node3D
 var orbit_center := Vector3(WIDTH * Valley.CELL * 0.27, 0, HEIGHT * Valley.CELL * 0.5)
 var orbit_yaw := 0.0
@@ -157,14 +161,13 @@ func _ready() -> void:
 	search.placeholder_text = "Найти модель"
 	search.text_changed.connect(func(_value: String) -> void: _refresh_palette())
 	objects.add_child(search)
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size.y = 210
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	object_scroll.custom_minimum_size.y = 210
+	object_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	object_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	objects.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	objects.add_child(scroll)
+	objects.add_child(object_scroll)
 	palette.columns = 2
-	scroll.add_child(palette)
+	object_scroll.add_child(palette)
 	category.select(1)
 	_refresh_palette()
 	_number(brushes, "Поворот", angle, -180.0, 180.0, 15.0, 0.0)
@@ -172,6 +175,25 @@ func _ready() -> void:
 	angle.value_changed.connect(func(_value: float) -> void: _apply_properties())
 	scale_box.value_changed.connect(func(_value: float) -> void: _apply_properties())
 	_button(brushes, "Удалить выбранное", _delete_selected)
+	brushes.add_child(position_panel)
+	var position_title := Label.new()
+	position_title.text = "Положение, м"
+	position_panel.add_child(position_title)
+	for axis in range(3):
+		var row := HBoxContainer.new()
+		position_panel.add_child(row)
+		var label := Label.new()
+		label.text = ["X", "Y", "Z"][axis]
+		row.add_child(label)
+		var field := SpinBox.new()
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		field.min_value = -64.0 if axis == 1 else 0.0
+		field.max_value = [WIDTH * Valley.CELL - 0.01, 64.0, HEIGHT * Valley.CELL - 0.01][axis]
+		field.step = 0.01
+		row.add_child(field)
+		position_fields.append(field)
+		field.value_changed.connect(func(value: float) -> void: _move_axis(axis, value))
+	position_panel.hide()
 
 	var footer := _bar(Control.PRESET_BOTTOM_WIDE, Rect2(0, -55, 0, 55))
 	var foot := HBoxContainer.new()
@@ -371,6 +393,10 @@ func _read_layout(path: String) -> Dictionary:
 						var minimum := 2.0 if field_name == "width" else 0.5
 						if not (dimension is float or dimension is int) or not is_finite(float(dimension)) or dimension < minimum or dimension > maximum:
 							return {}
+				if entry.has("world_y"):
+					var placement: Variant = entry.world_y
+					if not (placement is int or placement is float) or not is_finite(float(placement)) or absf(float(placement)) > 64.0:
+						return {}
 				entry.s = clampf(float(entry.get("s", 1)), 0.25, 4.0)
 				if entry.has("x") or entry.has("y"):
 					if not _valid_point(entry.get("x"), entry.get("y")):
@@ -619,7 +645,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif dragging and is_instance_valid(selected_node):
 			var point := _map_point(event.position) + drag_offset
 			if _valid_point(point.x, point.y):
-				selected_node.position = terrain.position_at(point) - Vector3.UP * 0.04
+				var next: Vector3 = terrain.position_at(point) - Vector3.UP * 0.04
+				if layout.objects[selected_index].has("world_y"):
+					next.y = selected_node.position.y
+				selected_node.position = next
+				_sync_position()
 		return
 	if not event is InputEventMouseButton:
 		return
@@ -687,18 +717,73 @@ func _clear_selection() -> void:
 	_end_drag()
 	selected_index = -1
 	selected_node = null
+	_clear_wire()
+	position_panel.hide()
+	object_scroll.custom_minimum_size.y = 210
 
 func _select_object(index: int) -> void:
+	_clear_wire()
 	selected_index = index
 	selected_node = terrain.workshop_nodes.get(index)
-	if index < 0 or index >= layout.objects.size():
+	position_panel.visible = is_instance_valid(selected_node)
+	object_scroll.custom_minimum_size.y = 100 if position_panel.visible else 210
+	if not position_panel.visible or index < 0 or index >= layout.objects.size():
 		return
 	var object: Dictionary = layout.objects[index]
 	syncing_properties = true
 	angle.set_value_no_signal(float(object.get("rot", 0)))
 	scale_box.set_value_no_signal(float(object.get("s", 1)))
 	syncing_properties = false
+	_sync_position()
+	_draw_selection_wire()
 	note.text = "Выбрано: %s · перетащите или измените параметры" % object.get("model", object.kind)
+
+func _clear_wire() -> void:
+	for wire in selection_wires:
+		if is_instance_valid(wire):
+			wire.hide()
+			wire.queue_free()
+	selection_wires.clear()
+
+func _draw_selection_wire() -> void:
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.no_depth_test = true
+	material.albedo_color = Color("#ffd477")
+	for collider: CollisionShape3D in selected_node.find_children("*", "CollisionShape3D", true, false):
+		if not collider.shape or collider.disabled:
+			continue
+		var wire := MeshInstance3D.new()
+		wire.mesh = collider.shape.get_debug_mesh()
+		wire.material_override = material
+		wire.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		collider.add_child(wire)
+		selection_wires.append(wire)
+
+func _sync_position() -> void:
+	for axis in range(3):
+		position_fields[axis].set_value_no_signal(selected_node.position[axis])
+
+func _move_axis(axis: int, value: float) -> void:
+	if not is_instance_valid(selected_node) or selected_index < 0:
+		return
+	var object: Dictionary = layout.objects[selected_index]
+	_remember()
+	if axis == 1:
+		object.world_y = value
+	else:
+		var point := _object_point(object)
+		point[0 if axis == 0 else 1] = value / Valley.CELL
+		_set_object_point(object, point)
+	layout_changed.emit(layout)
+	_select_object(selected_index)
+
+func _set_object_point(object: Dictionary, point: Vector2) -> void:
+	object.x = point.x
+	object.y = point.y
+	object.c = floori(point.x)
+	object.r = floori(point.y)
+	object.erase("cliff_base")
 
 func _end_drag() -> void:
 	if not dragging:
@@ -711,11 +796,7 @@ func _end_drag() -> void:
 		return
 	_remember()
 	var object: Dictionary = layout.objects[selected_index]
-	object.x = point.x
-	object.y = point.y
-	object.c = floori(point.x)
-	object.r = floori(point.y)
-	object.erase("cliff_base")
+	_set_object_point(object, point)
 	layout_changed.emit(layout)
 	_select_object(selected_index)
 

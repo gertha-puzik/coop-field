@@ -82,4 +82,4 @@ jobs:
           gh release create "wanderpaws-preview-v$version" "$RUNNER_TEMP"/wanderpaws/*.zip \
             --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Wanderpaws · тестовая сборка v$version" \
-            --notes "Сглажены берега. Кнопка очистки даёт пустую ровную карту, а каменный уступ сохраняет высоту при правке грунта."
+            --notes "При выделении объекта виден его хитбокс. Положение можно менять по осям X, Y и Z."
