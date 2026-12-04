@@ -60,6 +60,7 @@ func _ready() -> void:
 	pause_menu.main_visibility_changed.connect(func(open: bool) -> void: hud.visible = open)
 	add_child(pause_menu)
 	room._show_login(true)
+	room._login()
 
 func _exit_tree() -> void:
 	Input.set_custom_mouse_cursor(null, Input.CURSOR_ARROW)

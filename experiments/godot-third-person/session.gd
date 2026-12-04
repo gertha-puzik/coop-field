@@ -3,7 +3,9 @@ extends Node
 signal received(event: String, payload: Variant)
 signal status_changed(message: String)
 
-var _http := HTTPRequest.new()
+const SERVER := "https://phainonsmilk.ru"
+const ACCOUNT_PATH := "Wanderpaws/account-session.cfg"
+var server_origin := SERVER
 var _socket: WebSocketPeer
 var _origin := ""
 var _cookie := ""
@@ -13,69 +15,21 @@ var _socket_deadline := 0
 var _received_field := false
 var _joined := false
 
-func _ready() -> void:
-	add_child(_http)
-	_http.max_redirects = 0
-	_http.use_threads = true
-	_http.body_size_limit = 64 * 1024
-	_http.timeout = 20
-	_http.request_completed.connect(_on_login)
-
-func login(origin: String, login_name: String, password: String) -> void:
-	if _http.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
-		return
-	origin = origin.strip_edges().trim_suffix("/")
-	var local := RegEx.create_from_string("^http://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?$")
-	var secure := RegEx.create_from_string("^https://[a-zA-Z0-9.-]+(:[0-9]+)?$")
-	if local.search(origin) == null and secure.search(origin) == null:
-		status_changed.emit("Укажите адрес HTTPS или локальный HTTP.")
-		return
-	if _socket:
-		_socket.close()
-	_socket = null
-	_cookie = ""
-	_retry_at = 0
-	_joined = false
+func connect_saved() -> bool:
+	var config := ConfigFile.new()
+	if config.load(OS.get_data_dir().path_join(ACCOUNT_PATH)) != OK:
+		return false
+	var cookie := str(config.get_value("session", "cookie", ""))
+	if RegEx.create_from_string("^coop_session=[a-f0-9]{32,128}$").search(cookie) == null:
+		return false
+	disconnect_room()
+	_cookie = cookie
+	_origin = server_origin
 	_delay = 1000
-	_origin = origin
-	var body := JSON.stringify({"login": login_name, "pass": password})
-	var error := _http.request(origin + "/auth/login", ["Content-Type: application/json", "Origin: " + origin], HTTPClient.METHOD_POST, body)
-	status_changed.emit("Вход…" if error == OK else "Не удалось начать вход.")
-
-func _on_login(result: int, code: int, headers: PackedStringArray, _body: PackedByteArray) -> void:
-	if result != HTTPRequest.RESULT_SUCCESS:
-		var detail: String = {
-			HTTPRequest.RESULT_CANT_RESOLVE: "не удалось найти сервер по DNS",
-			HTTPRequest.RESULT_CANT_CONNECT: "не удалось подключиться к серверу",
-			HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR: "не удалось установить защищённое соединение TLS",
-			HTTPRequest.RESULT_TIMEOUT: "сервер не ответил вовремя",
-			HTTPRequest.RESULT_NO_RESPONSE: "сервер закрыл соединение без ответа",
-			HTTPRequest.RESULT_CONNECTION_ERROR: "соединение прервалось",
-		}.get(result, "сбой запроса")
-		status_changed.emit("Вход через HTTPS — %s (код %d)." % [detail, result])
-		return
-	if code != 200:
-		match code:
-			401:
-				status_changed.emit("Логин или пароль не подошли. Введите логин, с которым входите на сайт.")
-			429:
-				status_changed.emit("Слишком много попыток входа. Подождите и попробуйте снова.")
-			_:
-				status_changed.emit("Сервер отклонил вход (HTTP %d)." % code)
-		return
-	for header in headers:
-		if header.to_lower().begins_with("set-cookie:"):
-			var pair := header.substr(11).strip_edges().get_slice(";", 0)
-			if RegEx.create_from_string("^coop_session=[0-9a-f]+$").search(pair):
-				_cookie = pair
-				break
-	if _cookie.is_empty():
-		status_changed.emit("Сервер не выдал игровую сессию.")
-		return
 	_open()
+	return true
 
 func disconnect_room() -> void:
-	_http.cancel_request()
 	if _socket:
 		_socket.close()
 	_socket = null
@@ -141,6 +95,6 @@ func _process(_delta: float) -> void:
 					_cookie = ""
 					_socket.close()
 					_socket = null
-					status_changed.emit("Сессия истекла. Войдите снова.")
+					status_changed.emit("Сессия истекла. Войдите снова в лаунчере.")
 					return
 				received.emit(frame[0], frame[1])

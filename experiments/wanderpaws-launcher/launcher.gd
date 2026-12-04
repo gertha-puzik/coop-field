@@ -1,10 +1,14 @@
 extends Control
 
+const Account = preload("res://account.gd")
 const Updates = preload("res://updates.gd")
 const GOLD := Color("#dbc48d")
 const INK := Color("#302718")
 const REPO_URL := "https://github.com/gertha-puzik/coop-field"
 
+var account := Account.new()
+var account_page := VBoxContainer.new()
+var account_badge := Label.new()
 var updater := Updates.new()
 var rows: Array = []
 var select := OptionButton.new()
@@ -31,6 +35,8 @@ func _ready() -> void:
 	heading_font.font_names = PackedStringArray(["Georgia", "DejaVu Serif", "Noto Serif"])
 	_build()
 	add_child(updater)
+	add_child(account)
+	account.restore()
 	updater.catalogue_loaded.connect(_catalogue_ready)
 	updater.activity.connect(_activity)
 	updater.installation_finished.connect(_installation_done)
@@ -77,7 +83,7 @@ func _build() -> void:
 	rail.add_child(space)
 	rail.add_child(nav)
 	nav.add_theme_constant_override("separation", 8)
-	for title in ["Игра", "Версии", "О проекте"]:
+	for title in ["Игра", "Версии", "Аккаунт", "О проекте"]:
 		var item := _button(title, Color("#303521"), GOLD)
 		item.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		item.pressed.connect(_show_page.bind(title))
@@ -85,6 +91,9 @@ func _build() -> void:
 	var grow := Control.new()
 	grow.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	rail.add_child(grow)
+	rail.add_child(account_badge)
+	account_badge.text = "Без аккаунта"
+	account_badge.add_theme_color_override("font_color", GOLD)
 	var project_link := _button("Сайт Элизии ↗", Color("#303521"), GOLD)
 	project_link.pressed.connect(func() -> void: OS.shell_open("https://phainonsmilk.ru/"))
 	rail.add_child(project_link)
@@ -92,13 +101,14 @@ func _build() -> void:
 	layout.add_child(content)
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.add_theme_constant_override("separation", 12)
-	for view in [play_page, version_page, about_page]:
+	for view in [play_page, version_page, about_page, account_page]:
 		content.add_child(view)
 		view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		view.add_theme_constant_override("separation", 12)
 	_build_play()
 	_build_versions()
 	_build_about()
+	_build_account()
 	_build_status()
 
 func _animate_menu_art(art: AtlasTexture, clock: Timer) -> void:
@@ -186,6 +196,39 @@ func _build_about() -> void:
 	var publish := _button("Опубликовать сборку на GitHub ↗", Color("#dfd1a8"), INK)
 	publish.pressed.connect(func() -> void: OS.shell_open(REPO_URL + "/releases/new"))
 	column.add_child(publish)
+
+func _build_account() -> void:
+	var card := _card(account_page, "Аккаунт Wanderpaws")
+	var login_input := LineEdit.new()
+	login_input.placeholder_text = "Логин от браузерной игры"
+	card.add_child(login_input)
+	var password := LineEdit.new()
+	password.placeholder_text = "Пароль"
+	password.secret = true
+	card.add_child(password)
+	var enter := _button("Войти на этом устройстве", Color("#5e6138"), GOLD)
+	var sign_out := _button("Выйти", Color("#303521"), GOLD)
+	var message := Label.new()
+	message.add_theme_color_override("font_color", INK)
+	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	card.add_child(enter)
+	card.add_child(sign_out)
+	card.add_child(message)
+	sign_out.hide()
+	enter.pressed.connect(func() -> void:
+		if login_input.text.strip_edges().is_empty() or password.text.is_empty():
+			message.text = "Введите логин и пароль."
+			return
+		account.login(login_input.text, password.text)
+		password.clear())
+	password.text_submitted.connect(func(_value: String) -> void: enter.pressed.emit())
+	sign_out.pressed.connect(account.logout)
+	account.changed.connect(func(name_text: String, text: String) -> void:
+		message.text = text
+		account_badge.text = "Без аккаунта" if name_text.is_empty() else name_text
+		sign_out.visible = not name_text.is_empty()
+		if not name_text.is_empty():
+			login_input.text = name_text)
 
 func _build_status() -> void:
 	var bottom := HBoxContainer.new()
@@ -286,6 +329,7 @@ func _show_page(title: String) -> void:
 	play_page.visible = title == "Игра"
 	version_page.visible = title == "Версии"
 	about_page.visible = title == "О проекте"
+	account_page.visible = title == "Аккаунт"
 	for child in nav.get_children():
 		_style_button(child, Color("#5e6138") if child.text == page else Color("#303521"), GOLD)
 

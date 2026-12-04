@@ -59,7 +59,8 @@ func _ready() -> void:
 	_title(maps, "Режим игры")
 	_button(maps, "Тестовая Долина · онлайн", func() -> void:
 		_resume()
-		room._show_login(not room.connected))
+		room._show_login(not room.connected)
+		room._login())
 	_button(maps, "Тренировочная поляна · офлайн", func() -> void:
 		_resume()
 		room._offline(true))

@@ -82,4 +82,4 @@ jobs:
           gh release create "wanderpaws-preview-v$version" "$RUNNER_TEMP"/wanderpaws/*.zip \
             --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Wanderpaws · тестовая сборка v$version" \
-            --notes "Добавлен локальный 3D-редактор окраса с кистью, ластиком, пипеткой, примеркой в ходьбе и экспортом PNG. Открывается через Esc."
+            --notes "Вход перенесён во вкладку Аккаунт нового лаунчера. Редактор окрасов получил UV-режим с импортом и экспортом PNG, симметрию, непрозрачность и кисти из КНС."

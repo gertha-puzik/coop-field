@@ -26,9 +26,6 @@ var jump_sent := false
 var login_overlay := ColorRect.new()
 var login_panel := PanelContainer.new()
 var status := Label.new()
-var login_name := LineEdit.new()
-var password := LineEdit.new()
-var server := LineEdit.new()
 var chat_panel := PanelContainer.new()
 var chat_log := RichTextLabel.new()
 var message := LineEdit.new()
@@ -68,18 +65,11 @@ func _build_ui() -> void:
 	heading.text = "Тестовая Долина · онлайн"
 	heading.add_theme_font_size_override("font_size", 22)
 	rows.add_child(heading)
-	server.text = "https://phainonsmilk.ru"
-	login_name.placeholder_text = "Логин от браузерной игры"
-	password.placeholder_text = "Пароль"
-	password.secret = true
-	for field in [server, login_name, password]:
-		rows.add_child(field)
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rows.add_child(status)
-	_button(rows, "Войти в Долину", _login)
+	_button(rows, "Подключиться к Долине", _login)
 	_button(rows, "Тренировочная поляна офлайн", func() -> void: _offline(true))
 	_button(rows, "Закрыть", func() -> void: _show_login(false))
-	password.text_submitted.connect(func(_value: String) -> void: _login())
 	login_overlay.hide()
 
 	add_child(chat_panel)
@@ -125,23 +115,20 @@ func _update_input() -> void:
 
 func _show_login(open: bool) -> void:
 	login_overlay.visible = open
-	if open:
-		login_name.grab_focus()
-	else:
+	if not open:
 		var focused := get_viewport().gui_get_focus_owner()
 		if focused and login_panel.is_ancestor_of(focused):
 			focused.release_focus()
 	_update_input()
 
 func _login() -> void:
-	if login_name.text.strip_edges().is_empty() or password.text.is_empty():
-		status.text = "Введите логин и пароль."
+	if connected:
+		_show_login(false)
 		return
-	_clear_room()
-	session.login(server.text, login_name.text.strip_edges(), password.text)
+	if not session.connect_saved():
+		status.text = "Войди во вкладке «Аккаунт» обновлённого лаунчера, затем нажми «Подключиться к Долине»."
 
 func _offline(course: bool) -> void:
-	password.clear()
 	session.disconnect_room()
 	_clear_room()
 	atmosphere.use_local_clock()
@@ -236,7 +223,6 @@ func _join(data: Dictionary) -> void:
 		_update_cat(cat)
 	atmosphere.sync_room(data.get("atmo", {}))
 	connected = true
-	password.clear()
 	status.text = "Подключено к общей Долине."
 	chat_panel.show()
 	_show_login(false)
