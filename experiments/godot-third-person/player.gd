@@ -26,13 +26,13 @@ var pitch := Node3D.new()
 var arm := SpringArm3D.new()
 var camera := Camera3D.new()
 var collider := CollisionShape3D.new()
-var last_direction := Vector3.ZERO
 var jump_requested := false
 var facing := 0.0
 var support_normal := Vector3.UP
 var cat_visual: Node3D
 var home := Vector3.ZERO
 var input_blocked := false
+var _cursor_released_by_alt := false
 var local_respawn := true
 var target_zoom := 4.9
 var terrain_step := 0.0
@@ -95,21 +95,22 @@ func _unhandled_input(event: InputEvent) -> void:
 				if local_respawn:
 					_respawn()
 			KEY_SPACE:
-				if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+				if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or _cursor_released_by_alt:
 					jump_requested = true
 	elif event is InputEventMouseButton and event.pressed:
-		if event.button_index == MOUSE_BUTTON_LEFT:
+		if event.button_index == MOUSE_BUTTON_LEFT and not Input.is_physical_key_pressed(KEY_ALT):
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		elif event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			var direction := -1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0
 			target_zoom = clampf(target_zoom * pow(1.15, direction * maxf(1.0, event.factor)), MIN_ZOOM, MAX_ZOOM)
-	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not Input.is_physical_key_pressed(KEY_ALT):
 		yaw.rotate_y(-event.screen_relative.x * SENSITIVITY)
 		pitch.rotation.x = clampf(pitch.rotation.x - event.screen_relative.y * SENSITIVITY,
 			deg_to_rad(-57), deg_to_rad(33))
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_cursor_released_by_alt = false
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		jump_requested = false
 
@@ -124,17 +125,29 @@ func _controls() -> Vector2:
 
 func _physics_process(delta: float) -> void:
 	arm.spring_length = lerpf(arm.spring_length, target_zoom, 1.0 - exp(-13.0 * delta))
-	var input := _controls() if not input_blocked and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Vector2.ZERO
-	var free_look := Input.is_physical_key_pressed(KEY_ALT)
-	_walk(input, delta, free_look, Input.is_physical_key_pressed(KEY_SHIFT))
+	_update_alt_cursor(Input.is_physical_key_pressed(KEY_ALT))
+	var controlling := not input_blocked and (Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or _cursor_released_by_alt)
+	var input := _controls() if controlling else Vector2.ZERO
+	_walk(input, delta, Input.is_physical_key_pressed(KEY_SHIFT))
 	if position.y < -10 and local_respawn:
 		_respawn()
+
+func _update_alt_cursor(held: bool) -> void:
+	if input_blocked or not get_window().has_focus():
+		_cursor_released_by_alt = false
+		return
+	if held and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		_cursor_released_by_alt = true
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	elif not held and _cursor_released_by_alt:
+		_cursor_released_by_alt = false
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func movement_speed_factor(depth: int) -> float:
 	var water_factor := water_rules.speed_factor(depth) if water_rules else 1.0
 	return (RUN_FACTOR if running else WALK_FACTOR) * water_factor
 
-func _walk(input: Vector2, delta: float, free_look: bool, run_requested := false) -> void:
+func _walk(input: Vector2, delta: float, run_requested := false) -> void:
 	var wants_motion := input != Vector2.ZERO
 	var local_stats := stats if local_respawn else null
 	if local_stats and wants_motion:
@@ -142,11 +155,7 @@ func _walk(input: Vector2, delta: float, free_look: bool, run_requested := false
 	if local_stats and not (wants_motion and run_requested):
 		local_stats.sprint_refused = false
 	running = wants_motion and run_requested and (not local_stats or local_stats.can_run(delta))
-	var direction := Vector3.ZERO
-	if wants_motion:
-		if not free_look or last_direction == Vector3.ZERO:
-			last_direction = Vector3(input.x, 0, input.y).rotated(Vector3.UP, yaw.rotation.y)
-		direction = last_direction
+	var direction := Vector3(input.x, 0, input.y).rotated(Vector3.UP, yaw.rotation.y)
 	var point := Vector2(position.x, position.z) / Valley.CELL
 	var current_depth := water_map.depth_at(point) if is_instance_valid(water_map) else 0
 	var submerged := current_depth > 0 and position.y <= water_map.water_height(point) + 0.15
@@ -223,7 +232,6 @@ func _respawn() -> void:
 	reset_physics_interpolation()
 	velocity = Vector3.ZERO
 	jump_requested = false
-	last_direction = Vector3.ZERO
 	facing = spawn_yaw
 	support_normal = Vector3.UP
 	collider.quaternion = Quaternion.IDENTITY
