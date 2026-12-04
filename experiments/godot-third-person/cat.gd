@@ -20,6 +20,16 @@ func _ready() -> void:
 	idle_player.play(CLIP)
 	idle_player.advance(0.0)
 
+func set_coat_texture(texture: Texture2D) -> void:
+	var material := coat.duplicate() as StandardMaterial3D
+	material.albedo_color = Color.WHITE
+	material.albedo_texture = texture
+	for path in ["Rig", "Idle"]:
+		var rig := get_node_or_null(path)
+		if rig and not rig.is_queued_for_deletion():
+			for mesh: MeshInstance3D in rig.find_children("*", "MeshInstance3D", true, false):
+				mesh.material_override = material
+
 func set_walk_speed(speed: float) -> void:
 	var moving := speed > (0.12 if walking else 0.22)
 	if moving:

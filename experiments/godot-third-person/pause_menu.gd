@@ -4,6 +4,7 @@ signal main_visibility_changed(open: bool)
 signal workshop_requested
 signal center_requested
 
+const CoatEditor = preload("res://coat_editor.gd")
 const Player = preload("res://player.gd")
 const RESOLUTIONS := [Vector2i(1280, 720), Vector2i(1600, 900), Vector2i(1920, 1080)]
 const SETTINGS_PATH := "user://display.cfg"
@@ -11,6 +12,7 @@ const SETTINGS_PATH := "user://display.cfg"
 var player: Player
 var room: Node
 var atmosphere: Node
+var coat_editor := CoatEditor.new()
 var admin := VBoxContainer.new()
 var admin_status := Label.new()
 var pose_picker := FileDialog.new()
@@ -77,6 +79,7 @@ func _ready() -> void:
 	_title(main_menu, "Вандерпавс")
 	resume_button = _button(main_menu, "Продолжить", _resume)
 	screen_button = _button(main_menu, "Настройки экрана", _open_settings)
+	_button(main_menu, "Редактор окраса", _open_coat)
 	_button(main_menu, "Админ-панель", _open_admin)
 	_button(main_menu, "Выйти из игры", func() -> void: get_tree().quit())
 	_title(settings, "Настройки экрана")
@@ -93,6 +96,14 @@ func _ready() -> void:
 	resolution.item_selected.connect(func(_index: int) -> void: _save_display())
 	fullscreen.toggled.connect(func(_enabled: bool) -> void: _save_display())
 	_button(settings, "Назад", _show_main)
+	add_child(coat_editor)
+	coat_editor.closed.connect(func() -> void:
+		overlay.show()
+		_show_main())
+	coat_editor.applied.connect(_apply_coat)
+	var saved := CoatEditor.saved_image()
+	if saved and not saved.is_empty():
+		_apply_coat(CoatEditor.game_texture(saved))
 	_build_admin()
 	_load_display()
 	_apply_display()
@@ -113,7 +124,7 @@ func _button(parent: Control, caption: String, action: Callable) -> Button:
 	return button
 
 func _input(event: InputEvent) -> void:
-	if workshop and workshop.active:
+	if coat_editor.active or (workshop and workshop.active):
 		return
 	if not event is InputEventKey or event.physical_keycode != KEY_ESCAPE:
 		return
@@ -150,6 +161,15 @@ func _open_settings() -> void:
 	main_menu.hide()
 	settings.show()
 	resolution.grab_focus()
+
+func _open_coat() -> void:
+	overlay.hide()
+	main_visibility_changed.emit(false)
+	coat_editor.open()
+
+func _apply_coat(texture: Texture2D) -> void:
+	if player.cat_visual.has_method("set_coat_texture"):
+		player.cat_visual.set_coat_texture(texture)
 
 func _build_admin() -> void:
 	_title(admin, "Админ-панель")
