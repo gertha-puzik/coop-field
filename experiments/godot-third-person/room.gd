@@ -177,7 +177,7 @@ func _on_frame(event: String, data: Variant) -> void:
 				var point := Vector2(float(data.x), float(data.y)) + FOOT
 				var peer: Node3D = peers[str(data.id)]
 				peer.set_meta("jumping", bool(data.get("jp", 0)))
-				_set_target(peer, terrain.position_at(point))
+				_set_target(peer, _actor_position(point))
 		"atmo":
 			if connected:
 				atmosphere.sync_room(data)
@@ -216,7 +216,7 @@ func _join(data: Dictionary) -> void:
 	if not terrain.supports(point):
 		point = Vector2(float(own.x) - 0.5, float(own.y) - 0.5)
 	if terrain.supports(point):
-		player.relocate(terrain.position_at(point), false)
+		player.relocate(_actor_position(point), false)
 	last_position = Vector2(player.position.x, player.position.z) / Valley.CELL
 	last_supported = last_position
 	for cat in cats:
@@ -226,6 +226,13 @@ func _join(data: Dictionary) -> void:
 	status.text = "Подключено к общей Долине."
 	chat_panel.show()
 	_show_login(false)
+
+func _actor_position(point: Vector2) -> Vector3:
+	var target := terrain.position_at(point)
+	var depth := terrain.depth_at(point)
+	if player.water_rules and player.water_rules.can_swim(depth):
+		target.y = maxf(target.y, terrain.water_height(point) - player.water_rules.immersion(depth))
+	return target
 
 func _feet(cat: Dictionary) -> Vector2:
 	if int(cat.get("fm", 1)) == 0:
@@ -242,7 +249,7 @@ func _update_cat(cat: Dictionary) -> void:
 			peers[id].queue_free()
 			peers.erase(id)
 		return
-	var target := terrain.position_at(_feet(cat))
+	var target := _actor_position(_feet(cat))
 	if not peers.has(id):
 		var actor := Node3D.new()
 		actors.add_child(actor)
@@ -286,10 +293,10 @@ func _process(delta: float) -> void:
 	move_elapsed = 0.0
 	var point := Vector2(player.position.x, player.position.z) / Valley.CELL
 	var supported := terrain.supports(point)
-	var jumping := player.velocity.y > 0.1 or (jump_sent and not player.is_on_floor() and player.position.y > -2.0)
+	var jumping := player.water_depth <= 1 and not player.swimming and (player.velocity.y > 0.1 or (jump_sent and not player.is_on_floor() and player.position.y > -2.0))
 	var moving := point.distance_squared_to(last_position) > 0.000001
 	if not jumping and not supported:
-		player.relocate(terrain.position_at(last_supported), false)
+		player.relocate(_actor_position(last_supported), false)
 		return
 	if supported and not jumping:
 		last_supported = point

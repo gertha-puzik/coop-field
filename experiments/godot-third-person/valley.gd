@@ -10,6 +10,8 @@ const RENKA := preload("res://assets/renka/toon_realist_water.gdshader")
 const Kit = preload("res://kit_catalog.gd")
 const DEFAULT_MODELS := {"tree": "CommonTree_1", "stone": "Rock_Medium_1", "plant": "Fern_1", "grass": "Grass_Common_Short"}
 const MODEL_HEIGHTS := {"Деревья": 5.6, "Камни": 0.5, "Каменные тропы": 0.16, "Трава": 0.32, "Растения": 0.8, "Цветы": 0.45, "Грибы": 0.4}
+const WATER_DEPTHS := [0.0, 0.12, 0.25, 0.47, 0.96]
+const WATER_LIP := 0.04
 const CELL := 1.75
 const LIFT := 0.48
 const SUBDIVISIONS := 5
@@ -68,7 +70,16 @@ func build(source: Dictionary = {}) -> Vector3:
 	return Vector3(0, 1, 0)
 
 func position_at(point: Vector2) -> Vector3:
-	return _point(point, _level(point, elevation) * LIFT + 0.04)
+	return _point(point, ground_height(point) + 0.04)
+
+func ground_height(point: Vector2) -> float:
+	return _level(point, elevation) * LIFT - WATER_DEPTHS[depth_at(point)]
+
+func water_height(point: Vector2) -> float:
+	return _level(point, elevation) * LIFT + WATER_LIP
+
+func depth_at(point: Vector2) -> int:
+	return clampi(roundi(_level(point, water)), 0, 4)
 
 func supports(point: Vector2) -> bool:
 	var subcell := (point * SUBDIVISIONS).floor() + Vector2(0.5, 0.5)
@@ -123,18 +134,18 @@ func _build_terrain() -> void:
 	var height := rows * SUBDIVISIONS
 	var heights := PackedFloat32Array()
 	heights.resize(width * height)
-	heights.fill(-1.0)
+	heights.fill(-INF)
 	var water_count := 0
 	var step := 1.0 / SUBDIVISIONS
 	for row in range(height):
 		for column in range(width):
 			var center := Vector2(column + 0.5, row + 0.5) * step
 			if _has_ground(center):
-				heights[row * width + column] = _level(center, elevation) * LIFT
+				heights[row * width + column] = ground_height(center)
 	for row in range(height):
 		for column in range(width):
 			var h := heights[row * width + column]
-			if h < 0.0:
+			if is_inf(h):
 				continue
 			var a := Vector2(column, row) * step
 			var b := a + Vector2.ONE * step
@@ -142,22 +153,24 @@ func _build_terrain() -> void:
 			var center := (a + b) * 0.5
 			var cell := Vector2i(center.floor())
 			var path := paths.has("%d,%d" % [cell.x, cell.y])
-			var grassy: bool = zones.get(cell) != "cells" and not path
+			var depth := depth_at(center)
+			var grassy: bool = zones.get(cell) != "cells" and not path and depth == 0
 			var tint := Color("#728446") if grassy else Color("#a18d57")
 			_quad(terrain, corners, [h, h, h, h], Vector3.UP, tint, 0.0, grassy)
-			if _level(center, water) > 0:
-				_quad(pond, corners, [h + 0.03, h + 0.03, h + 0.03, h + 0.03], Vector3.UP, Color("#497690"), 1.0)
+			if depth > 0:
+				var level := water_height(center)
+				_quad(pond, corners, [level, level, level, level], Vector3.UP, Color("#497690"), 1.0)
 				if stylized_water:
 					_quad(bed, corners, [h + 0.004, h + 0.004, h + 0.004, h + 0.004], Vector3.UP, Color.WHITE, 1.0)
 				water_count += 1
 			for edge in range(4):
 				var offset: Vector2i = [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT][edge]
 				var adjacent := Vector2i(column, row) + offset
-				var next_height := -1.0
+				var next_height := -INF
 				if adjacent.x >= 0 and adjacent.y >= 0 and adjacent.x < width and adjacent.y < height:
 					next_height = heights[adjacent.y * width + adjacent.x]
-				if next_height < 0.0:
-					next_height = -0.35
+				if is_inf(next_height):
+					next_height = minf(-0.35, h - 0.25)
 				if next_height < h - 0.001:
 					var start: Vector2 = corners[edge]
 					var end: Vector2 = corners[(edge + 1) % 4]
@@ -310,7 +323,7 @@ func _add_training_props(origin: Vector2) -> void:
 
 func _add_object(object: Dictionary) -> void:
 	var point := Vector2(float(object.get("x", float(object.get("c", 0)) + 0.5)), float(object.get("y", float(object.get("r", 0)) + 0.5)))
-	var at := _point(point, _level(point, elevation) * LIFT)
+	var at := _point(point, ground_height(point))
 	var size := float(object.get("s", 1.0))
 	var kind := str(object.get("kind", ""))
 	var model_id := str(object.get("model", DEFAULT_MODELS.get(kind, "")))

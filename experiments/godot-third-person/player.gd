@@ -1,5 +1,7 @@
 extends CharacterBody3D
 
+const WaterRules = preload("res://water_rules.gd")
+const Valley = preload("res://valley.gd")
 const Cat = preload("res://cat.tscn")
 const WALK_SPEED := 4.4
 const ACCELERATION := 17.0
@@ -31,6 +33,10 @@ var input_blocked := false
 var local_respawn := true
 var target_zoom := 4.9
 var terrain_step := 0.0
+var water_map: Valley
+var water_rules: WaterRules
+var water_depth := 0
+var swimming := false
 
 func _ready() -> void:
 	home = position
@@ -126,19 +132,29 @@ func _walk(input: Vector2, delta: float, free_look: bool) -> void:
 		if not free_look or last_direction == Vector3.ZERO:
 			last_direction = Vector3(input.x, 0, input.y).rotated(Vector3.UP, yaw.rotation.y)
 		direction = last_direction
+	var point := Vector2(position.x, position.z) / Valley.CELL
+	var current_depth := water_map.depth_at(point) if is_instance_valid(water_map) else 0
+	var submerged := current_depth > 0 and position.y <= water_map.water_height(point) + 0.15
+	var was_swimming := swimming
+	water_depth = current_depth if submerged else 0
+	swimming = water_rules != null and water_rules.can_swim(water_depth)
+	var factor := water_rules.speed_factor(water_depth) if water_rules else 1.0
 	var planar := Vector2(velocity.x, velocity.z)
-	planar = planar.move_toward(Vector2(direction.x, direction.z) * WALK_SPEED,
+	planar = planar.move_toward(Vector2(direction.x, direction.z) * WALK_SPEED * factor,
 		(ACCELERATION if wants_motion else BRAKING) * delta)
 	velocity.x = planar.x
 	velocity.z = planar.y
-	if jump_requested and is_on_floor():
+	if swimming:
+		var target_height := maxf(water_map.ground_height(point), water_map.water_height(point) - water_rules.immersion(water_depth))
+		velocity.y = clampf((target_height - position.y) * 7.0, -2.0, 2.5)
+	elif jump_requested and is_on_floor() and water_depth <= 1:
 		velocity.y = sqrt(2.0 * GRAVITY * terrain_step * 2.0) + GRAVITY / Engine.physics_ticks_per_second if terrain_step > 0.0 else JUMP_SPEED
 	elif not is_on_floor():
 		velocity.y -= GRAVITY * delta
 	jump_requested = false
 	var before := global_position
 	var motion := Vector3(planar.x, 0, planar.y) * delta
-	var stepped := terrain_step > 0.0 and is_on_floor() and velocity.y <= 0.0 and _step_up(motion)
+	var stepped := terrain_step > 0.0 and (is_on_floor() or swimming or was_swimming) and velocity.y <= 0.0 and _step_up(motion)
 	move_and_slide()
 	if stepped:
 		apply_floor_snap()
@@ -146,7 +162,7 @@ func _walk(input: Vector2, delta: float, free_look: bool) -> void:
 	var actual := (global_position - before) / delta
 	var actual_speed := Vector2(actual.x, actual.z).length()
 	if cat_visual.has_method("set_walk_speed"):
-		cat_visual.set_walk_speed(actual_speed if is_on_floor() else 0.0)
+		cat_visual.set_walk_speed(actual_speed if is_on_floor() and not swimming else 0.0)
 	if actual_speed > 0.15:
 		var target := atan2(-actual.x, -actual.z)
 		facing = lerp_angle(facing, target, 1.0 - exp(-15.0 * delta))
@@ -181,6 +197,8 @@ func _align_to_surface(delta: float) -> void:
 	collider.position = support_normal * COLLIDER_CENTER
 
 func _respawn() -> void:
+	water_depth = 0
+	swimming = false
 	position = home
 	reset_physics_interpolation()
 	velocity = Vector3.ZERO

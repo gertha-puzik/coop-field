@@ -1,5 +1,6 @@
 extends Node3D
 
+const WaterRules = preload("res://water_rules.gd")
 const Player = preload("res://player.gd")
 const JumpCourse = preload("res://jump_course.gd")
 const PauseMenu = preload("res://pause_menu.gd")
@@ -13,6 +14,9 @@ const WeatherHud = preload("res://weather_hud.gd")
 @export var player_model: PackedScene
 
 var terrain: Node3D
+var water_rules := WaterRules.new()
+var water_status := Label.new()
+var pond_test := false
 var player := Player.new()
 var atmosphere := Atmosphere.new()
 var room := Room.new()
@@ -27,6 +31,9 @@ func _ready() -> void:
 	get_window().title = "Wanderpaws"
 	Input.set_custom_mouse_cursor(preload("res://assets/paw-cursor.svg"), Input.CURSOR_ARROW, Vector2(10, 12))
 	Input.set_custom_mouse_cursor(preload("res://assets/paw-cursor.svg"), Input.CURSOR_POINTING_HAND, Vector2(10, 12))
+	add_child(water_rules)
+	water_rules.process_mode = Node.PROCESS_MODE_ALWAYS
+	player.water_rules = water_rules
 	player.name = "CatPlayer"
 	player.player_model = player_model
 	player.spawn_yaw = PI
@@ -40,6 +47,7 @@ func _ready() -> void:
 	add_child(weather_layer)
 	weather_hud.atmosphere = atmosphere
 	weather_layer.add_child(weather_hud)
+	_build_water_status(weather_layer)
 	room.name = "Room"
 	room.player = player
 	room.atmosphere = atmosphere
@@ -57,6 +65,7 @@ func _ready() -> void:
 	pause_menu.center_requested.connect(_teleport_center)
 	pause_menu.workshop = workshop
 	pause_menu.workshop_requested.connect(_open_workshop)
+	pause_menu.pond_requested.connect(_open_pond)
 	pause_menu.main_visibility_changed.connect(func(open: bool) -> void: hud.visible = open)
 	add_child(pause_menu)
 	room._show_login(true)
@@ -72,8 +81,10 @@ func _replace_map(next: Node3D) -> void:
 		terrain.queue_free()
 	terrain = next
 	add_child(terrain)
+	player.water_map = terrain as Valley
 
 func _offline(course: bool) -> void:
+	pond_test = false
 	atmosphere.set_workshop_style({})
 	in_workshop = false
 	if course:
@@ -97,6 +108,7 @@ func _offline(course: bool) -> void:
 		weather_hud.set_place("Долина")
 
 func _online(map: Dictionary, caption: String) -> void:
+	pond_test = false
 	atmosphere.set_workshop_style({})
 	in_workshop = false
 	var valley := Valley.new()
@@ -106,6 +118,63 @@ func _online(map: Dictionary, caption: String) -> void:
 	room.terrain = valley
 	location.text = caption + " · общая комната"
 	weather_hud.set_place(caption)
+
+func _open_pond() -> void:
+	room._offline(true)
+	pond_test = true
+	var waters := {}
+	for row in range(3, 11):
+		for column in range(5, 16):
+			var ring := mini(mini(row - 3, 10 - row), mini(column - 5, 15 - column))
+			waters["%d,%d" % [column, row]] = mini(4, ring + 1)
+	var map := {
+		"cols": 21, "rows": 14, "water": waters,
+		"zones": [{"kind": "green", "c0": 0, "r0": 0, "c1": 20, "r1": 13}],
+		"spawns": [{"c": 3, "r": 6}], "environment": {"water": 1},
+		"objects": [
+			{"kind": "tree", "c": 4, "r": 2}, {"kind": "tree", "c": 16, "r": 11},
+			{"kind": "tree", "c": 17, "r": 3}, {"kind": "stone", "c": 3, "r": 9},
+		],
+	}
+	var valley := Valley.new()
+	valley.decorative_assets = true
+	_replace_map(valley)
+	player.spawn_yaw = -PI / 2.0
+	player.terrain_step = Valley.LIFT
+	player.relocate(valley.build(map), true)
+	location.text = "Тестовый пруд"
+	weather_hud.set_place("Тестовый пруд")
+	water_rules.refresh()
+
+func _build_water_status(layer: CanvasLayer) -> void:
+	var panel := PanelContainer.new()
+	layer.add_child(panel)
+	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	panel.offset_left = -460
+	panel.offset_right = -16
+	panel.offset_top = -70
+	panel.offset_bottom = -16
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#172733e8")
+	style.set_corner_radius_all(10)
+	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		style.set_content_margin(side, 10)
+	panel.add_theme_stylebox_override("panel", style)
+	panel.add_child(water_status)
+	water_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	panel.hide()
+
+func _process(_delta: float) -> void:
+	var active := not workshop.active and (pond_test or player.water_depth > 0)
+	water_status.get_parent().visible = active
+	if not active:
+		return
+	var depth := player.water_depth
+	var mode := "Плавание" if player.swimming else ("Мелководье" if depth > 0 else "Берег")
+	var speed := roundi(water_rules.speed_factor(depth) * 100.0)
+	var source := "Настройки с сайта · проверка каждые 5 с" if water_rules.connected else "Нет связи с сайтом · действуют последние доступные правила"
+	water_status.text = "%s · глубина %d/4 · скорость %d%%\n%s" % [mode, depth, speed, source]
 
 func _open_workshop() -> void:
 	room._offline(true)

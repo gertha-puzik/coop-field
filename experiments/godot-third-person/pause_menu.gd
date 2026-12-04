@@ -2,6 +2,7 @@ extends CanvasLayer
 
 signal main_visibility_changed(open: bool)
 signal workshop_requested
+signal pond_requested
 signal center_requested
 
 const CoatEditor = preload("res://coat_editor.gd")
@@ -64,6 +65,9 @@ func _ready() -> void:
 	_button(maps, "Тренировочная поляна · офлайн", func() -> void:
 		_resume()
 		room._offline(true))
+	_button(maps, "Тестовый пруд · офлайн", func() -> void:
+		_resume()
+		pond_requested.emit())
 	_button(maps, "Мастерская 3D · локальная", func() -> void:
 		_resume()
 		workshop_requested.emit()
