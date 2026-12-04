@@ -172,7 +172,7 @@ func _process(_delta: float) -> void:
 		return
 	var depth := player.water_depth
 	var mode := "Плавание" if player.swimming else ("Мелководье" if depth > 0 else "Берег")
-	var speed := roundi(water_rules.speed_factor(depth) * 100.0)
+	var speed := roundi(player.movement_speed_factor(depth) * 100.0)
 	var source := "Настройки с сайта · проверка каждые 5 с" if water_rules.connected else "Нет связи с сайтом · действуют последние доступные правила"
 	water_status.text = "%s · глубина %d/4 · скорость %d%%\n%s" % [mode, depth, speed, source]
 

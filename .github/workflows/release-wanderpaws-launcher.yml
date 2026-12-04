@@ -82,4 +82,4 @@ jobs:
           gh release create "wanderpaws-preview-v$version" "$RUNNER_TEMP"/wanderpaws/*.zip \
             --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Wanderpaws · тестовая сборка v$version" \
-            --notes "Локальный тестовый пруд с четырьмя глубинами и плаванием. Настройки движения в воде подхватываются с сайта без перезапуска игры."
+            --notes "В меню паузы можно изменить общую скорость персонажа. Настройка сохраняется на устройстве и применяется на суше и в воде."

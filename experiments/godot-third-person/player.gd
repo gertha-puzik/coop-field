@@ -4,6 +4,10 @@ const WaterRules = preload("res://water_rules.gd")
 const Valley = preload("res://valley.gd")
 const Cat = preload("res://cat.tscn")
 const WALK_SPEED := 4.4
+const MIN_SPEED_PERCENT := 25
+const MAX_SPEED_PERCENT := 100
+
+var movement_speed_percent := MAX_SPEED_PERCENT
 const ACCELERATION := 17.0
 const BRAKING := 22.0
 const SENSITIVITY := 0.0026
@@ -125,6 +129,10 @@ func _physics_process(delta: float) -> void:
 	if position.y < -10 and local_respawn:
 		_respawn()
 
+func movement_speed_factor(depth: int) -> float:
+	var water_factor := water_rules.speed_factor(depth) if water_rules else 1.0
+	return movement_speed_percent / 100.0 * water_factor
+
 func _walk(input: Vector2, delta: float, free_look: bool) -> void:
 	var wants_motion := input != Vector2.ZERO
 	var direction := Vector3.ZERO
@@ -138,7 +146,7 @@ func _walk(input: Vector2, delta: float, free_look: bool) -> void:
 	var was_swimming := swimming
 	water_depth = current_depth if submerged else 0
 	swimming = water_rules != null and water_rules.can_swim(water_depth)
-	var factor := water_rules.speed_factor(water_depth) if water_rules else 1.0
+	var factor := movement_speed_factor(water_depth)
 	var planar := Vector2(velocity.x, velocity.z)
 	planar = planar.move_toward(Vector2(direction.x, direction.z) * WALK_SPEED * factor,
 		(ACCELERATION if wants_motion else BRAKING) * delta)
