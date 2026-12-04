@@ -2,7 +2,8 @@ extends Node
 
 const ENDPOINT := "https://phainonsmilk.ru/cfg/console/water"
 const DEFAULTS := {"slow1": 30, "slow2": 45, "slow3": 60, "slow4": 80,
-	"sink1": 10, "sink2": 15, "sink3": 35, "sink4": 45, "swimDepth": 4}
+	"sink1": 10, "sink2": 15, "sink3": 35, "sink4": 45, "swimDepth": 4,
+	"drainDepth": 3, "drainSeconds": 3, "drainEnergy": 3}
 
 var values := DEFAULTS.duplicate()
 var connected := false
@@ -37,10 +38,21 @@ func _received(result: int, code: int, _headers: PackedStringArray, body: Packed
 	var next := {}
 	for key: String in DEFAULTS:
 		var number: Variant = packet.rules.get(key)
+		if not packet.rules.has(key) and key.begins_with("drain"):
+			number = DEFAULTS[key]
 		if not (number is float or number is int) or not is_finite(float(number)):
 			return
-		var minimum := 1 if key == "swimDepth" else 0
-		var maximum := 4 if key == "swimDepth" else 99
+		var minimum := 0
+		var maximum := 99
+		match key:
+			"swimDepth", "drainDepth":
+				minimum = 1
+				maximum = 4
+			"drainSeconds":
+				minimum = 1
+				maximum = 600
+			"drainEnergy":
+				maximum = 100
 		if float(number) < minimum or float(number) > maximum or float(number) != int(number):
 			return
 		next[key] = int(number)

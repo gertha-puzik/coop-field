@@ -1,0 +1,160 @@
+extends Control
+
+signal details_requested
+
+const Stats = preload("res://player_stats.gd")
+const PLATE = preload("res://assets/player-stats.svg")
+const INK := Color("#fae8c9")
+const GOLD := Color("#ffe3aa")
+
+var stats: Stats
+var details_page := VBoxContainer.new()
+
+var energy_text := Label.new()
+var comfort_text := Label.new()
+var detail_energy := Label.new()
+var detail_comfort := Label.new()
+var notice := Label.new()
+var notice_timer := Timer.new()
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	offset_left = -382
+	offset_right = -16
+	offset_top = -192
+	offset_bottom = -16
+	_label(notice, "", Vector2(0, -27), Vector2(366, 24), 14)
+	notice.add_theme_color_override("font_shadow_color", Color("#241d2e"))
+	notice.add_theme_constant_override("shadow_offset_y", 2)
+	add_child(notice_timer)
+	notice_timer.one_shot = true
+	notice_timer.timeout.connect(func() -> void: notice.text = "")
+	stats.energy_refused.connect(func(message: String) -> void:
+		notice.text = message
+		notice_timer.start(2.5))
+	var details := Button.new()
+	details.text = "▥  Подробнее  ⌃"
+	details.tooltip_text = "Характеристики игрока"
+	details.position = Vector2(70, 49)
+	details.size = Vector2(135, 28)
+	details.add_theme_font_size_override("font_size", 14)
+	details.add_theme_color_override("font_color", INK)
+	details.add_theme_stylebox_override("normal", _style(Color("#402b3c"), Color("#efc58e"), 16))
+	details.add_theme_stylebox_override("hover", _style(Color("#68425a"), Color("#efc58e"), 16))
+	details.pressed.connect(func() -> void: details_requested.emit())
+	add_child(details)
+	_label(Label.new(), "⚡ Энергия", Vector2(18, 80), Vector2(237, 29), 19)
+	_label(energy_text, "", Vector2(184, 115), Vector2(68, 28), 13)
+	_label(Label.new(), "Комфорт", Vector2(270, 30), Vector2(82, 20), 12)
+	_label(comfort_text, "", Vector2(270, 147), Vector2(82, 20), 12)
+
+func _label(label: Label, value: String, at: Vector2, extent: Vector2, font_size: int) -> void:
+	add_child(label)
+	label.text = value
+	label.position = at
+	label.size = extent
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.add_theme_color_override("font_color", INK)
+	label.add_theme_font_size_override("font_size", font_size)
+
+func _style(background: Color, border: Color, radius: int) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = background
+	style.border_color = border
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(radius)
+	return style
+
+func _format(value: float) -> String:
+	return str(snappedf(value, 0.01)).trim_suffix(".0").replace(".", ",")
+
+func _process(_delta: float) -> void:
+	if not is_visible_in_tree():
+		return
+	energy_text.text = "%d / %d" % [floori(stats.energy), Stats.MAX_ENERGY]
+	comfort_text.text = "%s%%" % _format(stats.comfort)
+	if details_page.is_visible_in_tree():
+		detail_energy.text = "%s\nВосстанавливается в AFK и офлайн. Сейчас 1 пункт за %s сек.\nПереход между локациями −%d ед.\nПрыжок −%d ед.\nБег с Shift −%d ед. за %d сек." % [
+			energy_text.text, _format(Stats.REGEN_SECONDS / (1.0 + stats.bonus() / 100.0)),
+			Stats.TRAVEL_COST, Stats.JUMP_COST, Stats.SPRINT_COST, Stats.SPRINT_SECONDS]
+		if stats.recovering and stats.energy < Stats.MAX_ENERGY:
+			detail_energy.text += "\nЭнергия восстанавливается."
+		detail_comfort.text = "%s\nПредметы повышают комфорт. Выше %d%% он снижается на %s п. п. за %d мин.\nТекущий бонус к восстановлению энергии +%s%%." % [
+			comfort_text.text, Stats.COMFORT_FLOOR, _format(Stats.COMFORT_LOSS),
+			Stats.COMFORT_SECONDS / 60.0, _format(stats.bonus())]
+	queue_redraw()
+
+func _draw() -> void:
+	if not stats:
+		return
+	draw_texture(PLATE, Vector2.ZERO)
+	var filled := (stats.energy / Stats.MAX_ENERGY) * 155.0
+	if filled > 0.0:
+		for row in range(10):
+			var color := Color("#ffe480").lerp(Color("#ffcc3b"), row / 9.0)
+			draw_line(Vector2(29, 124 + row), Vector2(29 + filled, 124 + row), color)
+	var center := Vector2(311.5, 140.0 - stats.comfort * 0.85)
+	draw_arc(center, 11.0, 0, TAU, 40, Color("#ffe0a1"), 2.0, true)
+	_paw(center, 0.55)
+	_paw(Vector2(311.5, 21), 0.78)
+
+func _paw(center: Vector2, scale_factor: float) -> void:
+	for offset in [Vector2(-7, -2), Vector2(-3, -6), Vector2(3, -6), Vector2(7, -2)]:
+		draw_circle(center + offset * scale_factor, 2.4 * scale_factor, GOLD, true, -1, true)
+	draw_circle(center + Vector2(0, 4) * scale_factor, 5.0 * scale_factor, GOLD, true, -1, true)
+
+func _tile(parent: Container, heading: String, label: Label, minimum_width: float) -> void:
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size.x = minimum_width
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var style := _style(Color("#231627"), Color("#80586e"), 16)
+	for side in [SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM]:
+		style.set_content_margin(side, 12)
+	panel.add_theme_stylebox_override("panel", style)
+	parent.add_child(panel)
+	var content := VBoxContainer.new()
+	panel.add_child(content)
+	var title := Label.new()
+	title.text = heading
+	title.add_theme_color_override("font_color", GOLD)
+	content.add_child(title)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.add_theme_color_override("font_color", INK)
+	content.add_child(label)
+
+func build_details(close: Callable) -> void:
+	details_page.add_theme_constant_override("separation", 12)
+	var frame := PanelContainer.new()
+	var style := _style(Color("#382638"), Color("#e8b98d"), 18)
+	for side in [SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM]:
+		style.set_content_margin(side, 14)
+	frame.add_theme_stylebox_override("panel", style)
+	details_page.add_child(frame)
+	var contents := VBoxContainer.new()
+	contents.add_theme_constant_override("separation", 10)
+	frame.add_child(contents)
+	var header := HBoxContainer.new()
+	contents.add_child(header)
+	var title := Label.new()
+	title.text = "Подробнее"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_color_override("font_color", INK)
+	title.add_theme_font_size_override("font_size", 22)
+	header.add_child(title)
+	var button := Button.new()
+	button.text = "×"
+	button.pressed.connect(close)
+	header.add_child(button)
+	var tiles := HBoxContainer.new()
+	tiles.add_theme_constant_override("separation", 12)
+	contents.add_child(tiles)
+	_tile(tiles, "⚡ Энергия", detail_energy, 270)
+	_tile(tiles, "Комфорт", detail_comfort, 270)
+	var history := Label.new()
+	history.text = "Предметы ещё не использованы."
+	_tile(contents, "Использованные предметы", history, 0)

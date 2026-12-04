@@ -1,5 +1,7 @@
 extends Node3D
 
+const PlayerStats = preload("res://player_stats.gd")
+const PlayerStatsHud = preload("res://player_stats_hud.gd")
 const WaterRules = preload("res://water_rules.gd")
 const Player = preload("res://player.gd")
 const JumpCourse = preload("res://jump_course.gd")
@@ -14,6 +16,8 @@ const WeatherHud = preload("res://weather_hud.gd")
 @export var player_model: PackedScene
 
 var terrain: Node3D
+var player_stats := PlayerStats.new()
+var stats_hud := PlayerStatsHud.new()
 var water_rules := WaterRules.new()
 var water_status := Label.new()
 var pond_test := false
@@ -33,6 +37,8 @@ func _ready() -> void:
 	Input.set_custom_mouse_cursor(preload("res://assets/paw-cursor.svg"), Input.CURSOR_POINTING_HAND, Vector2(10, 12))
 	add_child(water_rules)
 	water_rules.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(player_stats)
+	player.stats = player_stats
 	player.water_rules = water_rules
 	player.name = "CatPlayer"
 	player.player_model = player_model
@@ -47,6 +53,8 @@ func _ready() -> void:
 	add_child(weather_layer)
 	weather_hud.atmosphere = atmosphere
 	weather_layer.add_child(weather_hud)
+	stats_hud.stats = player_stats
+	weather_layer.add_child(stats_hud)
 	_build_water_status(weather_layer)
 	room.name = "Room"
 	room.player = player
@@ -61,6 +69,7 @@ func _ready() -> void:
 	var pause_menu := PauseMenu.new()
 	pause_menu.player = player
 	pause_menu.room = room
+	pause_menu.stats_hud = stats_hud
 	pause_menu.atmosphere = atmosphere
 	pause_menu.center_requested.connect(_teleport_center)
 	pause_menu.workshop = workshop
@@ -166,8 +175,12 @@ func _build_water_status(layer: CanvasLayer) -> void:
 	panel.hide()
 
 func _process(_delta: float) -> void:
+	stats_hud.visible = player.local_respawn and not workshop.active
 	var active := not workshop.active and (pond_test or player.water_depth > 0)
-	water_status.get_parent().visible = active
+	var water_panel := water_status.get_parent() as Control
+	water_panel.offset_top = -284 if stats_hud.visible else -70
+	water_panel.offset_bottom = -230 if stats_hud.visible else -16
+	water_panel.visible = active
 	if not active:
 		return
 	var depth := player.water_depth
@@ -241,7 +254,7 @@ func _hud(weather_label: Label) -> void:
 	panel.add_theme_stylebox_override("panel", background)
 	overlay.add_child(panel)
 	var text := Label.new()
-	text.text = "WASD и Q/E/Z/X · Shift — бег · Пробел — прыжок\nМышь — обзор · Alt — сохранить направление · R — к началу\nКолесо — масштаб · Enter — чат · Esc — меню"
+	text.text = "WASD и Q/E/Z/X · Shift — бег · Пробел — прыжок\nМышь — обзор · Alt — сохранить направление · R — к началу\nКолесо — масштаб · F3 — характеристики · Enter — чат · Esc — меню"
 	text.add_theme_font_size_override("font_size", 16)
 	var column := VBoxContainer.new()
 	panel.add_child(column)

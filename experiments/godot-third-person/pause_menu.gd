@@ -5,12 +5,16 @@ signal workshop_requested
 signal pond_requested
 signal center_requested
 
+const StatsHud = preload("res://player_stats_hud.gd")
 const CoatEditor = preload("res://coat_editor.gd")
 const Player = preload("res://player.gd")
 const RESOLUTIONS := [Vector2i(1280, 720), Vector2i(1600, 900), Vector2i(1920, 1080)]
 const SETTINGS_PATH := "user://display.cfg"
 
 var player: Player
+var stats_hud: StatsHud
+var stats_button: Button
+var stats_from_menu := false
 var room: Node
 var atmosphere: Node
 var coat_editor := CoatEditor.new()
@@ -78,12 +82,17 @@ func _ready() -> void:
 	pages.add_child(main_menu)
 	pages.add_child(settings)
 	pages.add_child(admin)
+	stats_hud.build_details(_close_stats)
+	pages.add_child(stats_hud.details_page)
+	stats_hud.details_page.hide()
+	stats_hud.details_requested.connect(_open_stats)
 	admin.hide()
 	for page in [main_menu, settings]:
 		page.add_theme_constant_override("separation", 10)
 	_title(main_menu, "Вандерпавс")
 	resume_button = _button(main_menu, "Продолжить", _resume)
 	screen_button = _button(main_menu, "Настройки экрана", _open_settings)
+	stats_button = _button(main_menu, "Характеристики", _open_stats)
 	_button(main_menu, "Редактор окраса", _open_coat)
 	_button(main_menu, "Админ-панель", _open_admin)
 	_button(main_menu, "Выйти из игры", func() -> void: get_tree().quit())
@@ -143,23 +152,53 @@ func _input(event: InputEvent) -> void:
 		overlay.show()
 		_show_main()
 		resume_button.grab_focus()
+	elif stats_hud.details_page.visible:
+		_close_stats()
 	elif settings.visible or admin.visible:
 		_show_main()
 	else:
 		_resume()
 
 func _resume() -> void:
+	stats_hud.details_page.hide()
 	overlay.hide()
 	main_visibility_changed.emit(false)
 	get_tree().paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if player.input_blocked else Input.MOUSE_MODE_CAPTURED
 
 func _show_main() -> void:
+	stats_hud.details_page.hide()
+	stats_button.visible = player.local_respawn
 	settings.hide()
 	admin.hide()
 	main_menu.show()
 	main_visibility_changed.emit(true)
 	screen_button.grab_focus()
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F3:
+		if not overlay.visible and not coat_editor.active and not workshop.active and not player.input_blocked:
+			_open_stats()
+
+func _open_stats() -> void:
+	if not player.local_respawn:
+		return
+	stats_from_menu = overlay.visible
+	player.jump_requested = false
+	get_tree().paused = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	overlay.show()
+	main_menu.hide()
+	settings.hide()
+	admin.hide()
+	main_visibility_changed.emit(false)
+	stats_hud.details_page.show()
+
+func _close_stats() -> void:
+	if stats_from_menu:
+		_show_main()
+	else:
+		_resume()
 
 func _open_settings() -> void:
 	main_visibility_changed.emit(false)

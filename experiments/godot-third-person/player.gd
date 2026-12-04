@@ -1,6 +1,7 @@
 extends CharacterBody3D
 
 const WaterRules = preload("res://water_rules.gd")
+const PlayerStats = preload("res://player_stats.gd")
 const Valley = preload("res://valley.gd")
 const Cat = preload("res://cat.tscn")
 const BASE_SPEED := 4.4
@@ -40,6 +41,7 @@ var water_rules: WaterRules
 var water_depth := 0
 var swimming := false
 var running := false
+var stats: PlayerStats
 
 func _ready() -> void:
 	home = position
@@ -134,7 +136,12 @@ func movement_speed_factor(depth: int) -> float:
 
 func _walk(input: Vector2, delta: float, free_look: bool, run_requested := false) -> void:
 	var wants_motion := input != Vector2.ZERO
-	running = wants_motion and run_requested
+	var local_stats := stats if local_respawn else null
+	if local_stats and wants_motion:
+		local_stats.note_activity()
+	if local_stats and not (wants_motion and run_requested):
+		local_stats.sprint_refused = false
+	running = wants_motion and run_requested and (not local_stats or local_stats.can_run(delta))
 	var direction := Vector3.ZERO
 	if wants_motion:
 		if not free_look or last_direction == Vector3.ZERO:
@@ -146,6 +153,8 @@ func _walk(input: Vector2, delta: float, free_look: bool, run_requested := false
 	var was_swimming := swimming
 	water_depth = current_depth if submerged else 0
 	swimming = water_rules != null and water_rules.can_swim(water_depth)
+	if local_stats and water_rules:
+		local_stats.tick_water(delta, water_depth, water_rules.values)
 	var factor := movement_speed_factor(water_depth)
 	var planar := Vector2(velocity.x, velocity.z)
 	planar = planar.move_toward(Vector2(direction.x, direction.z) * BASE_SPEED * factor,
@@ -155,7 +164,7 @@ func _walk(input: Vector2, delta: float, free_look: bool, run_requested := false
 	if swimming:
 		var target_height := maxf(water_map.ground_height(point), water_map.water_height(point) - water_rules.immersion(water_depth))
 		velocity.y = clampf((target_height - position.y) * 7.0, -2.0, 2.5)
-	elif jump_requested and is_on_floor() and water_depth <= 1:
+	elif jump_requested and is_on_floor() and water_depth <= 1 and (not local_stats or local_stats.can_jump()):
 		velocity.y = sqrt(2.0 * GRAVITY * terrain_step * 2.0) + GRAVITY / Engine.physics_ticks_per_second if terrain_step > 0.0 else JUMP_SPEED
 	elif not is_on_floor():
 		velocity.y -= GRAVITY * delta
@@ -205,6 +214,8 @@ func _align_to_surface(delta: float) -> void:
 	collider.position = support_normal * COLLIDER_CENTER
 
 func _respawn() -> void:
+	if stats:
+		stats.water_seconds = 0.0
 	running = false
 	water_depth = 0
 	swimming = false
