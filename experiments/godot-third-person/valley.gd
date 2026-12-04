@@ -7,6 +7,7 @@ const GRASS := preload("res://assets/grass-ground.png")
 const Packs = preload("res://workshop_packs.gd")
 const RIVERBED := preload("res://assets/renka/forest_riverbed.gdshader")
 const RENKA := preload("res://assets/renka/toon_realist_water.gdshader")
+const Sculpt = preload("res://terrain_sculpt.gd")
 const Kit = preload("res://kit_catalog.gd")
 const DEFAULT_MODELS := {"tree": "CommonTree_1", "stone": "Rock_Medium_1", "plant": "Fern_1", "grass": "Grass_Common_Short"}
 const MODEL_HEIGHTS := {"Деревья": 5.6, "Камни": 0.5, "Каменные тропы": 0.16, "Трава": 0.32, "Растения": 0.8, "Цветы": 0.45, "Грибы": 0.4}
@@ -25,6 +26,10 @@ var cols: int
 var rows: int
 var zones: Dictionary = {}
 var elevation: Dictionary = {}
+var height_samples: Dictionary = {}
+var _ground_material: ShaderMaterial
+var _sculpt_preview: Image
+var _sculpt_texture: ImageTexture
 var water: Dictionary = {}
 var water_detail: Dictionary = {}
 var paths: Dictionary = {}
@@ -45,6 +50,7 @@ func build(source: Dictionary = {}) -> Vector3:
 			for column in range(int(zone.c0), int(zone.c1) + 1):
 				zones[Vector2i(column, row)] = zone.kind
 	elevation = map.get("elev", {})
+	height_samples = map.get("height_samples", {})
 	water = map.get("water", {})
 	water_detail = map.get("water_detail", {})
 	paths = map.get("paths", {}) if decorative_assets else {}
@@ -76,21 +82,62 @@ func position_at(point: Vector2) -> Vector3:
 
 func ground_height(point: Vector2) -> float:
 	var center := ((point * SUBDIVISIONS).floor() + Vector2(0.5, 0.5)) / SUBDIVISIONS
-	var bed := _bed_height(center)
-	if depth_at(center) == 0:
-		return bed
-	var from_center := (point - center) * SUBDIVISIONS
-	var edge_weight := 2.0 * maxf(absf(from_center.x), absf(from_center.y))
+	var base := _bed_height(center)
+	var local := (point - center) * SUBDIVISIONS
+	var edge_weight := clampf(2.0 * maxf(absf(local.x), absf(local.y)), 0.0, 1.0)
+	var middle := base + _centre_offset(center)
 	if edge_weight < 0.00001:
-		return bed
-	var edge := from_center / edge_weight
+		return middle
+	var edge := local / edge_weight
 	var anchor := center + edge / SUBDIVISIONS
-	var along_x := absf(from_center.y) >= absf(from_center.x)
+	var along_x := absf(local.y) >= absf(local.x)
 	var axis := Vector2.RIGHT if along_x else Vector2.DOWN
 	var fraction := edge.x + 0.5 if along_x else edge.y + 0.5
 	var first := anchor - axis * fraction / SUBDIVISIONS
-	var bank := _shore_heights([first, first + axis / SUBDIVISIONS], center, bed)
-	return lerpf(bed, lerpf(bank[0], bank[1], fraction), edge_weight)
+	var corners := _ground_corners([first, first + axis / SUBDIVISIONS], center, base)
+	return lerpf(middle, lerpf(corners[0], corners[1], fraction), edge_weight)
+
+func legacy_height(point: Vector2) -> float:
+	var cell := (point * SUBDIVISIONS).floor() / SUBDIVISIONS
+	return _bed_height(cell + Vector2.ONE * (0.5 / SUBDIVISIONS))
+
+func _centre_offset(center: Vector2) -> float:
+	if height_samples.is_empty():
+		return 0.0
+	var pixel := Vector2i((center * SUBDIVISIONS).floor())
+	return (Sculpt.value(height_samples, pixel) + Sculpt.value(height_samples, pixel + Vector2i.RIGHT)
+		+ Sculpt.value(height_samples, pixel + Vector2i.ONE) + Sculpt.value(height_samples, pixel + Vector2i.DOWN)) * 0.25
+
+func _ground_corners(corners: Array, center: Vector2, base: float) -> Array:
+	var wet := depth_at(center) > 0
+	var heights := _shore_heights(corners, center, base) if wet else []
+	if not wet:
+		heights.resize(corners.size())
+		heights.fill(base)
+	if height_samples.is_empty():
+		return heights
+	for index in range(corners.size()):
+		var vertex: Vector2 = corners[index]
+		var delta := Sculpt.value(height_samples, Vector2i((vertex * SUBDIVISIONS).round()))
+		# Retain the rim of a painted pond when a stroke lowers its shore.
+		var rim := _pond_rim(vertex)
+		heights[index] = maxf(heights[index] + delta, rim) if not wet or heights[index] > base else heights[index] + delta
+	return heights
+
+func _pond_rim(vertex: Vector2) -> float:
+	if water.is_empty() and water_detail.is_empty():
+		return -INF
+	var half := 0.5 / SUBDIVISIONS
+	var level := -INF
+	var has_dry := false
+	for direction: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+		var point := vertex + direction * half
+		if _has_ground(point):
+			if depth_at(point) > 0:
+				level = maxf(level, water_height(point) + 0.02)
+			else:
+				has_dry = true
+	return level if has_dry else -INF
 
 func _bed_height(point: Vector2) -> float:
 	var depth := depth_at(point)
@@ -212,18 +259,24 @@ func _build_terrain() -> void:
 			var depth := depth_at(center)
 			var grassy: bool = zones.get(cell) != "cells" and not path and depth == 0
 			var tint := Color("#728446") if grassy else Color("#a18d57")
-			var corner_heights := _shore_heights(corners, center, h) if depth > 0 else [h, h, h, h]
+			var corner_heights := _ground_corners(corners, center, h)
+			var middle := h + _centre_offset(center)
 			if depth > 0:
 				var level := water_height(center)
 				for edge in range(4):
 					var next := (edge + 1) % 4
-					var triangle := [_point(center, h), _point(corners[edge], corner_heights[edge]), _point(corners[next], corner_heights[next])]
+					var triangle := [_point(center, middle), _point(corners[edge], corner_heights[edge]), _point(corners[next], corner_heights[next])]
 					_triangle(terrain, triangle, tint, 0.0)
 					_water_triangle(pond, triangle, level)
 					if stylized_water:
 						var liner: Array = triangle.map(func(vertex: Vector3) -> Vector3: return vertex + Vector3.UP * 0.004)
 						_triangle(bed, liner, Color.WHITE, 1.0)
 				water_count += 1
+			elif not is_equal_approx(corner_heights.min(), corner_heights.max()):
+				for edge in range(4):
+					var next := (edge + 1) % 4
+					var triangle := [_point(center, middle), _point(corners[edge], corner_heights[edge]), _point(corners[next], corner_heights[next])]
+					_triangle(terrain, triangle, tint, 0.0, grassy, center)
 			else:
 				_quad(terrain, corners, corner_heights, Vector3.UP, tint, 0.0, grassy)
 			for edge in range(4):
@@ -239,8 +292,8 @@ func _build_terrain() -> void:
 				var lower := [next_height, next_height]
 				if is_inf(next_height):
 					lower = [minf(-0.35, h - 0.25), minf(-0.35, h - 0.25)]
-				elif depth_at(adjacent_center) > 0:
-					lower = _shore_heights([start, end], adjacent_center, next_height)
+				elif not height_samples.is_empty() or depth_at(adjacent_center) > 0:
+					lower = _ground_corners([start, end], adjacent_center, next_height)
 				var upper_a: float = corner_heights[edge]
 				var upper_b: float = corner_heights[next]
 				if lower[0] < upper_a - 0.001 or lower[1] < upper_b - 0.001:
@@ -261,6 +314,7 @@ func _build_terrain() -> void:
 		paint.generate_mipmaps()
 		material.set_shader_parameter("map_paint", ImageTexture.create_from_image(paint))
 	surface.material_override = material
+	_ground_material = material
 	add_child(surface)
 	surface.create_trimesh_collision()
 	if decorative_assets:
@@ -274,6 +328,27 @@ func _build_terrain() -> void:
 			bottom.set_shader_parameter("normal_tex", _water_noise(true))
 			_mesh(self, bed.commit(), Vector3.ZERO, bottom)
 		_mesh(self, pond.commit(), Vector3.ZERO, _water_material())
+
+func preview_sculpt(pending: Dictionary) -> void:
+	if pending.is_empty() or not _ground_material:
+		return
+	if not _sculpt_preview:
+		var size := Vector2i(cols, rows) * SUBDIVISIONS + Vector2i.ONE
+		_sculpt_preview = Image.create_empty(size.x, size.y, false, Image.FORMAT_RF)
+		_sculpt_texture = ImageTexture.create_from_image(_sculpt_preview)
+		_ground_material.set_shader_parameter("sculpt_preview", _sculpt_texture)
+		_ground_material.set_shader_parameter("sculpt_size", Vector2(size))
+		_ground_material.set_shader_parameter("show_sculpt_preview", true)
+	for pixel: Vector2i in pending:
+		var offset: float = float(pending[pixel]) - Sculpt.value(height_samples, pixel)
+		_sculpt_preview.set_pixelv(pixel, Color(offset, 0.0, 0.0))
+	_sculpt_texture.update(_sculpt_preview)
+
+func clear_sculpt_preview() -> void:
+	if _sculpt_preview:
+		_ground_material.set_shader_parameter("show_sculpt_preview", false)
+		_sculpt_preview = null
+		_sculpt_texture = null
 
 func _water_material() -> Material:
 	if decorative_assets and int(map.get("environment", {}).get("water", 0)) == 1:
@@ -311,14 +386,38 @@ func _quad(builder: SurfaceTool, corners: Array, heights: Array, normal: Vector3
 		builder.set_color(Color(color.r, color.g, color.b, tint_weight))
 		builder.add_vertex(_point(point, heights[index]))
 
-func _triangle(builder: SurfaceTool, triangle: Array, color: Color, tint_weight: float) -> void:
+func _triangle(builder: SurfaceTool, triangle: Array, color: Color, tint_weight: float, grassy := false,
+		smooth_center := Vector2.INF) -> void:
 	var normal: Vector3 = (triangle[2] - triangle[0]).cross(triangle[1] - triangle[0]).normalized()
 	for vertex: Vector3 in triangle:
 		builder.set_uv(Vector2(vertex.x / (CELL * cols), vertex.z / (CELL * rows)))
-		builder.set_normal(normal)
-		builder.set_uv2(Vector2.ZERO)
+		if smooth_center != Vector2.INF:
+			var sample := Vector2(vertex.x, vertex.z) / CELL
+			builder.set_normal(_sculpt_normal(sample))
+		else:
+			builder.set_normal(normal)
+		builder.set_uv2(Vector2(float(grassy), 0.0))
 		builder.set_color(Color(color.r, color.g, color.b, tint_weight))
 		builder.add_vertex(vertex)
+
+func _sculpt_normal(point: Vector2) -> Vector3:
+	var radius := 0.5 / SUBDIVISIONS
+	var a := (point - Vector2.RIGHT * radius).clamp(Vector2.ZERO, Vector2(cols, rows))
+	var b := (point + Vector2.RIGHT * radius).clamp(Vector2.ZERO, Vector2(cols, rows))
+	var c := (point - Vector2.DOWN * radius).clamp(Vector2.ZERO, Vector2(cols, rows))
+	var d := (point + Vector2.DOWN * radius).clamp(Vector2.ZERO, Vector2(cols, rows))
+	# Only the continuous layer contributes to shading, so legacy cliff faces stay sharp.
+	var dx := _sample_offset(b) - _sample_offset(a)
+	var dz := _sample_offset(d) - _sample_offset(c)
+	return Vector3(-dx, 2.0 * radius * CELL, -dz).normalized()
+
+func _sample_offset(point: Vector2) -> float:
+	var pixel := Vector2i((point * SUBDIVISIONS).floor())
+	var fraction := point * SUBDIVISIONS - Vector2(pixel)
+	return lerpf(
+		lerpf(Sculpt.value(height_samples, pixel), Sculpt.value(height_samples, pixel + Vector2i.RIGHT), fraction.x),
+		lerpf(Sculpt.value(height_samples, pixel + Vector2i.DOWN), Sculpt.value(height_samples, pixel + Vector2i.ONE), fraction.x),
+		fraction.y)
 
 func _water_triangle(builder: SurfaceTool, ground: Array, level: float) -> void:
 	var outline: Array[Vector3] = []
@@ -428,6 +527,8 @@ func _add_object(object: Dictionary) -> void:
 		_add_kit_model(model_id, at, size, float(object.get("rot", 0)))
 		return
 	match kind:
+		"cliff":
+			_add_cliff(object, point)
 		"entry":
 			var arrow := SurfaceTool.new()
 			arrow.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -460,6 +561,42 @@ func _add_object(object: Dictionary) -> void:
 			sheet.size = Vector2(0.9, 1.2) * size
 			var front := _mesh(self, sheet, at + Vector3.UP * 0.6 * size, _material(Color("#71a7bd")))
 			front.rotation_degrees = Vector3(90, float(object.get("rot", 0)), 0)
+
+func _add_cliff(object: Dictionary, point: Vector2) -> void:
+	var outline := Sculpt.cliff_outline(float(object.get("width", 5.0)) * float(object.get("s", 1.0)))
+	var angle := deg_to_rad(float(object.get("rot", 0.0)))
+	var top := ground_height(point)
+	var bottom := top
+	for index in range(outline.size()):
+		outline[index] = point + outline[index].rotated(-angle) / CELL
+		var level := ground_height(outline[index])
+		top = maxf(top, level)
+		bottom = minf(bottom, level)
+	top += float(object.get("height", 1.8)) * float(object.get("s", 1.0))
+	bottom -= 0.25
+	var builder := SurfaceTool.new()
+	builder.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for index in range(outline.size()):
+		var a := outline[index]
+		var b := outline[(index + 1) % outline.size()]
+		_triangle(builder, [_point(point, top), _point(a, top), _point(b, top)], Color.WHITE, 1.0)
+		var edge := b - a
+		var side := Vector2(edge.y, -edge.x).normalized()
+		_quad(builder, [a, a, b, b], [top, bottom, bottom, top], Vector3(side.x, 0.0, side.y), Color.WHITE, 1.0)
+	var mesh := builder.commit()
+	var host := StaticBody3D.new()
+	host.collision_layer = 1 | 8
+	host.set_meta("workshop_index", _object_index)
+	add_child(host)
+	host.position = _point(point, ground_height(point))
+	var surface := _mesh(host, mesh, -host.position, _material(Color("#767064")))
+	var shape := mesh.create_trimesh_shape()
+	shape.backface_collision = true
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	host.add_child(collision)
+	collision.position = surface.position
+	workshop_nodes[_object_index] = host
 
 func _add_kit_model(model_id: String, at: Vector3, size: float, angle: float) -> void:
 	var group: String = Kit.MODELS[model_id]

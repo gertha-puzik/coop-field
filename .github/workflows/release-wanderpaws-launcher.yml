@@ -82,4 +82,4 @@ jobs:
           gh release create "wanderpaws-preview-v$version" "$RUNNER_TEMP"/wanderpaws/*.zip \
             --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Wanderpaws · тестовая сборка v$version" \
-            --notes "Сглажен наклон кота на неровностях, исправлено солнце на рассвете и закате, добавлены утопленные берега и водное лассо с четырьмя глубинами."
+            --notes "Мастерская получила кисти насыпи, выемки, сглаживания, выравнивания и штамп скального уступа."

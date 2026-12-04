@@ -6,12 +6,14 @@ signal editing_changed(enabled: bool)
 const Packs = preload("res://workshop_packs.gd")
 const Preview = preload("res://kit_preview.gd")
 const Kit = preload("res://kit_catalog.gd")
+const TerrainPreview = preload("res://terrain_preview.gd")
+const Sculpt = preload("res://terrain_sculpt.gd")
 const Valley = preload("res://valley.gd")
 const SAVE_PATH := "user://workshop-map.json"
 const WIDTH := 26
 const HEIGHT := 20
 const WATER_LASSO := 14
-const TOOLS := ["Дерево", "Камень", "Растение", "Переместить", "Удалить", "Поднять землю", "Опустить землю", "Вода", "Убрать воду", "Точка появления", "Пучок травы", "Нарисовать тропу", "Вернуть траву", "Изменить размер и поворот", "Вода · лассо"]
+const TOOLS := ["Дерево", "Камень", "Растение", "Переместить", "Удалить", "Поднять землю", "Опустить землю", "Вода", "Убрать воду", "Точка появления", "Пучок травы", "Нарисовать тропу", "Вернуть траву", "Изменить размер и поворот", "Вода · лассо", "Насыпь", "Выемка", "Сгладить", "Выровнять", "Скальный уступ"]
 
 var layout: Dictionary
 var undo: Array[Dictionary] = []
@@ -35,6 +37,19 @@ var lasso_overlay := Control.new()
 var lasso_points := PackedVector2Array()
 var lasso_screen := PackedVector2Array()
 var lasso_active := false
+var sculpt_controls := VBoxContainer.new()
+var cliff_controls := VBoxContainer.new()
+var brush_radius := SpinBox.new()
+var brush_strength := SpinBox.new()
+var cliff_width := SpinBox.new()
+var cliff_height := SpinBox.new()
+var terrain_cursor := Vector2.INF
+var stroke_active := false
+var stroke_samples := {}
+var stroke_point := Vector2.INF
+var stroke_previous := Vector2.INF
+var stroke_level := 0.0
+var stroke_changed := false
 var camera := Camera3D.new()
 var active := false
 var selected_index := -1
@@ -59,6 +74,7 @@ func _ready() -> void:
 	add_child(lasso_overlay)
 	lasso_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	lasso_overlay.draw.connect(_draw_lasso)
+	lasso_overlay.draw.connect(_draw_terrain_tool)
 	add_child(panel)
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -89,7 +105,7 @@ func _ready() -> void:
 	list.add_child(brushes)
 	list.add_child(environment_panel)
 	environment_panel.hide()
-	var sections := {"Объекты": [3, 0, 4], "Поверхность": [WATER_LASSO, 7, 8, 11, 12], "Высоты": [5, 6], "Мир": [9]}
+	var sections := {"Объекты": [3, 0, 4], "Поверхность": [WATER_LASSO, 7, 8, 11, 12], "Высоты": [Sculpt.RAISE, Sculpt.LOWER, Sculpt.SMOOTH, Sculpt.LEVEL, Sculpt.CLIFF], "Мир": [9]}
 	for caption in sections:
 		var indexes: Array = sections[caption]
 		var show_palette: bool = caption == "Объекты"
@@ -104,6 +120,7 @@ func _ready() -> void:
 	_button(tabs, "Окружение", func() -> void:
 		_clear_selection()
 		_cancel_lasso()
+		_cancel_stroke()
 		objects.hide()
 		brushes.hide()
 		environment_panel.show())
@@ -117,6 +134,14 @@ func _ready() -> void:
 	brushes.add_child(water_controls)
 	_number(water_controls, "Глубина воды · 0 — суша", water_depth, 0.0, 4.0, 1.0, 1.0)
 	water_controls.hide()
+	brushes.add_child(sculpt_controls)
+	_number(sculpt_controls, "Радиус, м", brush_radius, 0.35, 12.0, 0.05, 2.5)
+	_number(sculpt_controls, "Сила", brush_strength, 0.1, 6.0, 0.1, 1.6)
+	sculpt_controls.hide()
+	brushes.add_child(cliff_controls)
+	_number(cliff_controls, "Ширина уступа, м", cliff_width, 2.0, 14.0, 0.25, 5.0)
+	_number(cliff_controls, "Высота уступа, м", cliff_height, 0.5, 6.0, 0.1, 1.8)
+	cliff_controls.hide()
 	var groups: Array = []
 	for group in Kit.MODELS.values():
 		if not groups.has(group):
@@ -179,6 +204,13 @@ func _bar(preset: Control.LayoutPreset, box: Rect2) -> PanelContainer:
 
 func _select_mode() -> void:
 	_cancel_lasso()
+	_cancel_stroke()
+	sculpt_controls.visible = _is_brush()
+	cliff_controls.visible = _tool() == Sculpt.CLIFF
+	if sculpt_controls.visible:
+		note.text = "Зажмите ЛКМ и ведите кисть. Отпустите кнопку, чтобы завершить мазок."
+	elif cliff_controls.visible:
+		note.text = "ЛКМ — поставить уступ. Ширину, высоту и поворот можно задать до установки."
 	water_controls.visible = _tool() == WATER_LASSO
 	if water_controls.visible:
 		note.text = "Выберите глубину и обведите участок удерживая ЛКМ. Глубина 0 убирает воду."
@@ -218,7 +250,14 @@ func _refresh_palette() -> void:
 		if Kit.MODELS.has(model_id):
 			preview_queue.append([tile, model_id])
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	if stroke_active:
+		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			_finish_stroke()
+		elif stroke_point != Vector2.INF:
+			_apply_stroke(delta)
+	if active and (_is_brush() or _tool() == Sculpt.CLIFF):
+		lasso_overlay.queue_redraw()
 	if not active or preview_queue.is_empty() or DisplayServer.get_name() == "headless":
 		return
 	var entry: Array = preview_queue.pop_front()
@@ -314,12 +353,19 @@ func _read_layout(path: String) -> Dictionary:
 				return {}
 			if field == "objects":
 				var model := str(entry.get("model", ""))
-				if not Kit.MODELS.has(model) and not Packs.EFFECTS.has(model) and (not model.is_empty() or entry.get("kind") not in ["tree", "stone", "plant", "grass"]):
+				if not Kit.MODELS.has(model) and not Packs.EFFECTS.has(model) and (not model.is_empty() or entry.get("kind") not in ["tree", "stone", "plant", "grass", "cliff"]):
 					return {}
 				for property in ["s", "rot"]:
 					var value: Variant = entry.get(property, 1)
 					if not (value is float or value is int) or not is_finite(float(value)):
 						return {}
+				if entry.get("kind") == "cliff":
+					for field_name in ["width", "height"]:
+						var dimension: Variant = entry.get(field_name)
+						var maximum := 14.0 if field_name == "width" else 6.0
+						var minimum := 2.0 if field_name == "width" else 0.5
+						if not (dimension is float or dimension is int) or not is_finite(float(dimension)) or dimension < minimum or dimension > maximum:
+							return {}
 				entry.s = clampf(float(entry.get("s", 1)), 0.25, 4.0)
 				if entry.has("x") or entry.has("y"):
 					if not _valid_point(entry.get("x"), entry.get("y")):
@@ -353,6 +399,10 @@ func _read_layout(path: String) -> Dictionary:
 			return {}
 		detail[key] = int(depth)
 	data.water_detail = detail
+	var samples: Variant = Sculpt.import_samples(data.get("height_samples", {}), Vector2i(WIDTH, HEIGHT) * Valley.SUBDIVISIONS)
+	if samples == null:
+		return {}
+	data.height_samples = samples
 	var style := {}
 	var raw_style: Variant = data.get("environment", {})
 	if raw_style is Dictionary:
@@ -394,6 +444,7 @@ func _button(list: Container, caption: String, action: Callable) -> void:
 func set_editing(enabled: bool) -> void:
 	active = enabled
 	_cancel_lasso()
+	_cancel_stroke()
 	_clear_selection()
 	panel.visible = enabled
 	if enabled:
@@ -406,6 +457,16 @@ func _orbit() -> void:
 	camera.position = orbit_center + camera.basis.z * 65.0
 
 func _input(event: InputEvent) -> void:
+	if stroke_active:
+		if event is InputEventMouseMotion:
+			_set_stroke_point(event.position)
+			get_viewport().set_input_as_handled()
+		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+			_set_stroke_point(event.position)
+			_apply_stroke(0.02)
+			_finish_stroke()
+			get_viewport().set_input_as_handled()
+		return
 	if not lasso_active:
 		return
 	if event is InputEventMouseMotion:
@@ -415,6 +476,77 @@ func _input(event: InputEvent) -> void:
 		_extend_lasso(event.position)
 		_finish_lasso()
 		get_viewport().set_input_as_handled()
+
+func _is_brush() -> bool:
+	return _tool() in [Sculpt.RAISE, Sculpt.LOWER, Sculpt.SMOOTH, Sculpt.LEVEL]
+
+func _begin_stroke(point: Vector2) -> void:
+	stroke_active = true
+	stroke_samples = layout.height_samples.duplicate()
+	stroke_point = point
+	stroke_previous = point
+	stroke_level = terrain.ground_height(point)
+	terrain_cursor = point
+	_apply_stroke(0.08)
+
+func _set_stroke_point(screen: Vector2) -> void:
+	var point := _map_point(screen)
+	terrain_cursor = point
+	stroke_point = point if _valid_point(point.x, point.y) else Vector2.INF
+	if stroke_point == Vector2.INF:
+		stroke_previous = Vector2.INF
+
+func _apply_stroke(delta: float) -> void:
+	if stroke_point == Vector2.INF:
+		return
+	var radius := brush_radius.value / Valley.CELL
+	var start := stroke_previous if stroke_previous != Vector2.INF else stroke_point
+	var steps := clampi(ceili(start.distance_to(stroke_point) / maxf(0.08, radius * 0.25)), 1, 48)
+	var preview := {}
+	for index in range(1, steps + 1):
+		var at := start.lerp(stroke_point, float(index) / steps)
+		var changed := Sculpt.apply(stroke_samples, at, Valley.SUBDIVISIONS, Vector2i(WIDTH, HEIGHT),
+			_tool(), radius, brush_strength.value, minf(delta, 0.1) / steps, stroke_level, terrain.legacy_height, preview)
+		stroke_changed = stroke_changed or changed
+	terrain.preview_sculpt(preview)
+	stroke_previous = stroke_point
+
+func _finish_stroke() -> void:
+	if stroke_changed:
+		_remember()
+		layout.height_samples = stroke_samples
+		layout_changed.emit(layout)
+		note.text = "Рельеф обновлён. Ctrl+Z отменяет весь мазок."
+	_cancel_stroke()
+
+func _cancel_stroke() -> void:
+	if stroke_active and is_instance_valid(terrain):
+		terrain.clear_sculpt_preview()
+	stroke_active = false
+	stroke_changed = false
+	stroke_samples = {}
+	stroke_previous = Vector2.INF
+	terrain_cursor = Vector2.INF
+	lasso_overlay.queue_redraw()
+
+func _place_cliff(point: Vector2) -> void:
+	if layout.objects.size() >= WIDTH * HEIGHT:
+		note.text = "На карте достигнут предел количества объектов."
+		return
+	_remember()
+	layout.objects.append({"kind": "cliff", "c": floori(point.x), "r": floori(point.y),
+		"x": point.x, "y": point.y, "width": cliff_width.value, "height": cliff_height.value,
+		"rot": angle.value, "s": 1.0})
+	layout_changed.emit(layout)
+	note.text = "Уступ поставлен. Его можно переместить или удалить во вкладке «Объекты»."
+
+func _draw_terrain_tool() -> void:
+	if not active or not is_instance_valid(terrain) or environment_panel.visible:
+		return
+	if _valid_point(terrain_cursor.x, terrain_cursor.y) and (_is_brush() or _tool() == Sculpt.CLIFF):
+		TerrainPreview.draw(lasso_overlay, camera, terrain, terrain_cursor, Vector2(WIDTH, HEIGHT),
+			Valley.CELL, brush_radius.value, cliff_width.value, cliff_height.value,
+			deg_to_rad(angle.value), _tool() == Sculpt.CLIFF)
 
 func _extend_lasso(screen: Vector2) -> void:
 	if lasso_screen.size() >= 512 or (not lasso_screen.is_empty() and screen.distance_squared_to(lasso_screen[-1]) < 9):
@@ -455,7 +587,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
 			KEY_ESCAPE:
-				if lasso_active:
+				if stroke_active:
+					_cancel_stroke()
+				elif lasso_active:
 					_cancel_lasso()
 				else:
 					set_editing(false)
@@ -466,6 +600,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					_undo()
 		return
 	if event is InputEventMouseMotion:
+		if _is_brush() or _tool() == Sculpt.CLIFF:
+			terrain_cursor = _map_point(event.position)
 		if event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
 			orbit_yaw -= event.relative.x * 0.006
 			orbit_pitch = clampf(orbit_pitch - event.relative.y * 0.006, -PI / 2.0, -0.18)
@@ -509,6 +645,13 @@ func _click_map(screen: Vector2) -> void:
 		return
 	var point := _map_point(screen)
 	var tool := _tool()
+	if _is_brush() or tool == Sculpt.CLIFF:
+		if _valid_point(point.x, point.y):
+			if tool == Sculpt.CLIFF:
+				_place_cliff(point)
+			else:
+				_begin_stroke(point)
+		return
 	if tool == WATER_LASSO:
 		lasso_active = _valid_point(point.x, point.y)
 		if lasso_active:
@@ -625,6 +768,9 @@ func _edit_cell(cell: Vector2i, point := Vector2(-1, -1)) -> void:
 		note.text = "Клетка %d, %d. Сохраните карту перед выходом." % [cell.x + 1, cell.y + 1]
 
 func _undo() -> void:
+	if stroke_active:
+		_cancel_stroke()
+		return
 	_end_drag()
 	if undo.is_empty():
 		note.text = "Отменять пока нечего."
@@ -656,7 +802,7 @@ func _load_layout() -> Dictionary:
 		"zones": _ground_zones(),
 		"spawns": [{"c": 13, "r": 13}],
 		"elev": {"12,8": 1, "13,8": 1, "14,8": 2},
-		"water": {}, "water_detail": {}, "paths": {}, "environment": {},
+		"water": {}, "water_detail": {}, "height_samples": {}, "paths": {}, "environment": {},
 		"objects": [{"kind": "tree", "c": 10, "r": 9}, {"kind": "tree", "c": 16, "r": 8},
 			{"kind": "stone", "c": 15, "r": 11}, {"kind": "plant", "c": 11, "r": 11}],
 	}
