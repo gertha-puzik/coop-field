@@ -8,6 +8,7 @@ const Preview = preload("res://kit_preview.gd")
 const Kit = preload("res://kit_catalog.gd")
 const TerrainPreview = preload("res://terrain_preview.gd")
 const Sculpt = preload("res://terrain_sculpt.gd")
+const SelectionWire = preload("res://selection_wire.gd")
 const Valley = preload("res://valley.gd")
 const SAVE_PATH := "user://workshop-map.json"
 const WIDTH := 26
@@ -754,7 +755,7 @@ func _draw_selection_wire() -> void:
 		if not collider.shape or collider.disabled:
 			continue
 		var wire := MeshInstance3D.new()
-		wire.mesh = collider.shape.get_debug_mesh()
+		wire.mesh = SelectionWire.mesh_for(collider.shape)
 		wire.material_override = material
 		wire.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		collider.add_child(wire)
