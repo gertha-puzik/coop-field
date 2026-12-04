@@ -87,6 +87,7 @@ func _ready() -> void:
 	tools.add_child(title)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_button(tools, "Отменить", _undo)
+	_button(tools, "Очистить локацию", _clear_location)
 	_button(tools, "Импорт JSON", func() -> void: _pick_file(true))
 	_button(tools, "Экспорт JSON", func() -> void: _pick_file(false))
 	_button(tools, "Тестировать", func() -> void: set_editing(false))
@@ -360,6 +361,10 @@ func _read_layout(path: String) -> Dictionary:
 					if not (value is float or value is int) or not is_finite(float(value)):
 						return {}
 				if entry.get("kind") == "cliff":
+					if entry.has("cliff_base"):
+						var anchor: Variant = entry.cliff_base
+						if not (anchor is float or anchor is int) or not is_finite(float(anchor)) or absf(float(anchor)) > Sculpt.HEIGHT_LIMIT + 6.0 * Valley.LIFT:
+							return {}
 					for field_name in ["width", "height"]:
 						var dimension: Variant = entry.get(field_name)
 						var maximum := 14.0 if field_name == "width" else 6.0
@@ -416,6 +421,7 @@ func _read_layout(path: String) -> Dictionary:
 			style.erase(key)
 	data.environment = style
 	data.zones = _ground_zones()
+	data.bare = data.get("bare", false) == true
 	data.erase("paint")
 	return data
 
@@ -709,6 +715,7 @@ func _end_drag() -> void:
 	object.y = point.y
 	object.c = floori(point.x)
 	object.r = floori(point.y)
+	object.erase("cliff_base")
 	layout_changed.emit(layout)
 	_select_object(selected_index)
 
@@ -781,6 +788,17 @@ func _undo() -> void:
 	layout_changed.emit(layout)
 	note.text = "Последнее действие отменено."
 
+func _clear_location() -> void:
+	_cancel_lasso()
+	_cancel_stroke()
+	_clear_selection()
+	_remember()
+	layout = _empty_layout()
+	layout.bare = true
+	_sync_environment()
+	layout_changed.emit(layout)
+	note.text = "Локация очищена. Ctrl+Z вернёт прежнюю карту."
+
 func _save_layout() -> void:
 	note.text = "Карта сохранена на этом устройстве." if _write_layout(SAVE_PATH) == OK else "Не удалось сохранить карту."
 
@@ -797,12 +815,15 @@ func _load_layout() -> Dictionary:
 	var stored := _read_layout(SAVE_PATH)
 	if not stored.is_empty():
 		return stored
+	var sample := _empty_layout()
+	sample.elev = {"12,8": 1, "13,8": 1, "14,8": 2}
+	sample.objects = [{"kind": "tree", "c": 10, "r": 9}, {"kind": "tree", "c": 16, "r": 8},
+		{"kind": "stone", "c": 15, "r": 11}, {"kind": "plant", "c": 11, "r": 11}]
+	return sample
+
+func _empty_layout() -> Dictionary:
 	return {
-		"cols": WIDTH, "rows": HEIGHT,
-		"zones": _ground_zones(),
-		"spawns": [{"c": 13, "r": 13}],
-		"elev": {"12,8": 1, "13,8": 1, "14,8": 2},
-		"water": {}, "water_detail": {}, "height_samples": {}, "paths": {}, "environment": {},
-		"objects": [{"kind": "tree", "c": 10, "r": 9}, {"kind": "tree", "c": 16, "r": 8},
-			{"kind": "stone", "c": 15, "r": 11}, {"kind": "plant", "c": 11, "r": 11}],
+		"cols": WIDTH, "rows": HEIGHT, "zones": _ground_zones(), "spawns": [{"c": 13, "r": 13}],
+		"elev": {}, "water": {}, "water_detail": {}, "height_samples": {}, "paths": {}, "environment": {},
+		"objects": [],
 	}

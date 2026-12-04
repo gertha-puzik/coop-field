@@ -32,6 +32,9 @@ var _sculpt_preview: Image
 var _sculpt_texture: ImageTexture
 var water: Dictionary = {}
 var water_detail: Dictionary = {}
+var _shore_vertices := {}
+var _shore_tiles := {}
+var _shore_outer := {}
 var paths: Dictionary = {}
 var _elevation_rects: Dictionary = {}
 var _water_rects: Dictionary = {}
@@ -56,8 +59,10 @@ func build(source: Dictionary = {}) -> Vector3:
 	paths = map.get("paths", {}) if decorative_assets else {}
 	_elevation_rects = _index_rects(elevation)
 	_water_rects = _index_rects(water)
+	_prepare_rounded_shores()
 	_build_terrain()
-	_scatter()
+	if not map.get("bare", false):
+		_scatter()
 	var objects: Array = map.get("objects", [])
 	for index in range(objects.size()):
 		_object_index = index
@@ -85,7 +90,7 @@ func ground_height(point: Vector2) -> float:
 	var base := _bed_height(center)
 	var local := (point - center) * SUBDIVISIONS
 	var edge_weight := clampf(2.0 * maxf(absf(local.x), absf(local.y)), 0.0, 1.0)
-	var middle := base + _centre_offset(center)
+	var middle := _centre_height(center, base)
 	if edge_weight < 0.00001:
 		return middle
 	var edge := local / edge_weight
@@ -108,21 +113,66 @@ func _centre_offset(center: Vector2) -> float:
 	return (Sculpt.value(height_samples, pixel) + Sculpt.value(height_samples, pixel + Vector2i.RIGHT)
 		+ Sculpt.value(height_samples, pixel + Vector2i.ONE) + Sculpt.value(height_samples, pixel + Vector2i.DOWN)) * 0.25
 
+func _centre_height(center: Vector2, base: float) -> float:
+	var middle := base + _centre_offset(center)
+	var tile := Vector2i((center * SUBDIVISIONS).floor())
+	if _shore_tiles.has(tile) and _painted_depth(center) == 0:
+		return maxf(middle, water_height(center) + 0.02)
+	return middle
+
 func _ground_corners(corners: Array, center: Vector2, base: float) -> Array:
-	var wet := depth_at(center) > 0
+	var wet := _painted_depth(center) > 0
 	var heights := _shore_heights(corners, center, base) if wet else []
 	if not wet:
 		heights.resize(corners.size())
 		heights.fill(base)
-	if height_samples.is_empty():
+	if height_samples.is_empty() and _shore_vertices.is_empty():
 		return heights
 	for index in range(corners.size()):
 		var vertex: Vector2 = corners[index]
-		var delta := Sculpt.value(height_samples, Vector2i((vertex * SUBDIVISIONS).round()))
-		# Retain the rim of a painted pond when a stroke lowers its shore.
-		var rim := _pond_rim(vertex)
-		heights[index] = maxf(heights[index] + delta, rim) if not wet or heights[index] > base else heights[index] + delta
+		var pixel := Vector2i((vertex * SUBDIVISIONS).round())
+		var delta := Sculpt.value(height_samples, pixel) if not height_samples.is_empty() else 0.0
+		if _shore_vertices.has(pixel):
+			var level := water_height(center)
+			var offset: float = _shore_vertices[pixel]
+			heights[index] = level + offset + delta
+			if offset > 0.0:
+				heights[index] = maxf(heights[index], level + 0.02)
+		elif not wet and _shore_outer.has(pixel):
+			heights[index] = maxf(base + delta, water_height(center) + 0.02)
+		elif delta != 0.0:
+			var rim := _pond_rim(vertex)
+			heights[index] = maxf(heights[index] + delta, rim) if not wet or heights[index] > base else heights[index] + delta
 	return heights
+
+func _prepare_rounded_shores() -> void:
+	if not decorative_assets or (water.is_empty() and water_detail.is_empty()):
+		return
+	var wet_counts := {}
+	var offsets := [Vector2i.ZERO, Vector2i.RIGHT, Vector2i.ONE, Vector2i.DOWN]
+	for row in range(rows * SUBDIVISIONS):
+		for column in range(cols * SUBDIVISIONS):
+			var tile := Vector2i(column, row)
+			var center := (Vector2(tile) + Vector2(0.5, 0.5)) / SUBDIVISIONS
+			if _painted_depth(center) > 0 and _has_ground(center):
+				for offset: Vector2i in offsets:
+					var corner := tile + offset
+					wet_counts[corner] = int(wet_counts.get(corner, 0)) + 1
+	# Blend the four incident tiles at shared vertices, then intersect each ground
+	# triangle with the water plane. Both sides use the same shoreline vertices.
+	var bank_heights := [0.0, 0.04, -0.01, -0.075]
+	for corner: Vector2i in wet_counts:
+		var count: int = wet_counts[corner]
+		if count == 4:
+			continue
+		_shore_vertices[corner] = bank_heights[count]
+		for offset: Vector2i in offsets:
+			_shore_tiles[corner - offset] = true
+	for tile: Vector2i in _shore_tiles:
+		var center := (Vector2(tile) + Vector2(0.5, 0.5)) / SUBDIVISIONS
+		if _painted_depth(center) == 0:
+			for offset: Vector2i in offsets:
+				_shore_outer[tile + offset] = true
 
 func _pond_rim(vertex: Vector2) -> float:
 	if water.is_empty() and water_detail.is_empty():
@@ -133,20 +183,26 @@ func _pond_rim(vertex: Vector2) -> float:
 	for direction: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
 		var point := vertex + direction * half
 		if _has_ground(point):
-			if depth_at(point) > 0:
+			if _painted_depth(point) > 0:
 				level = maxf(level, water_height(point) + 0.02)
 			else:
 				has_dry = true
 	return level if has_dry else -INF
 
 func _bed_height(point: Vector2) -> float:
-	var depth := depth_at(point)
+	var depth := _painted_depth(point)
 	return _level(point, elevation) * LIFT - (WATER_INSET + WATER_DEPTHS[depth] if depth > 0 else 0.0)
 
 func water_height(point: Vector2) -> float:
 	return _level(point, elevation) * LIFT - WATER_INSET
 
 func depth_at(point: Vector2) -> int:
+	var depth := _painted_depth(point)
+	if depth == 0 and _shore_tiles.has(Vector2i((point * SUBDIVISIONS).floor())) and _has_ground(point):
+		return 1 if ground_height(point) < water_height(point) else 0
+	return depth
+
+func _painted_depth(point: Vector2) -> int:
 	var tile := Vector2i((point * SUBDIVISIONS).floor())
 	var detail: Variant = water_detail.get("%d,%d" % [tile.x, tile.y]) if not water_detail.is_empty() else null
 	var center := (Vector2(tile) + Vector2(0.5, 0.5)) / SUBDIVISIONS
@@ -178,7 +234,7 @@ func _shore_heights(corners: Array, center: Vector2, bed: float) -> Array:
 		var height := bed
 		for offset: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
 			var sample := corner + offset * quarter
-			if depth_at(sample) == 0 and _has_ground(sample):
+			if _painted_depth(sample) == 0 and _has_ground(sample):
 				height = high
 				break
 		heights.append(height)
@@ -256,22 +312,23 @@ func _build_terrain() -> void:
 			var center := (a + b) * 0.5
 			var cell := Vector2i(center.floor())
 			var path := paths.has("%d,%d" % [cell.x, cell.y])
-			var depth := depth_at(center)
-			var grassy: bool = zones.get(cell) != "cells" and not path and depth == 0
+			var depth := _painted_depth(center)
+			var rounded := _shore_tiles.has(Vector2i(column, row))
+			var has_grass: bool = zones.get(cell) != "cells" and not path
+			var grassy := has_grass and depth == 0
 			var tint := Color("#728446") if grassy else Color("#a18d57")
 			var corner_heights := _ground_corners(corners, center, h)
-			var middle := h + _centre_offset(center)
-			if depth > 0:
+			var middle := _centre_height(center, h)
+			if depth > 0 or rounded:
 				var level := water_height(center)
 				for edge in range(4):
 					var next := (edge + 1) % 4
 					var triangle := [_point(center, middle), _point(corners[edge], corner_heights[edge]), _point(corners[next], corner_heights[next])]
-					_triangle(terrain, triangle, tint, 0.0)
-					_water_triangle(pond, triangle, level)
-					if stylized_water:
-						var liner: Array = triangle.map(func(vertex: Vector3) -> Vector3: return vertex + Vector3.UP * 0.004)
-						_triangle(bed, liner, Color.WHITE, 1.0)
-				water_count += 1
+					if rounded:
+						_triangle(terrain, triangle, Color("#a18d57"), 0.0, has_grass, Vector2.INF, level)
+					else:
+						_triangle(terrain, triangle, tint, 0.0)
+					water_count += _water_triangle(pond, bed if stylized_water else null, triangle, level)
 			elif not is_equal_approx(corner_heights.min(), corner_heights.max()):
 				for edge in range(4):
 					var next := (edge + 1) % 4
@@ -292,7 +349,7 @@ func _build_terrain() -> void:
 				var lower := [next_height, next_height]
 				if is_inf(next_height):
 					lower = [minf(-0.35, h - 0.25), minf(-0.35, h - 0.25)]
-				elif not height_samples.is_empty() or depth_at(adjacent_center) > 0:
+				elif not height_samples.is_empty() or _shore_tiles.has(adjacent) or _painted_depth(adjacent_center) > 0:
 					lower = _ground_corners([start, end], adjacent_center, next_height)
 				var upper_a: float = corner_heights[edge]
 				var upper_b: float = corner_heights[next]
@@ -321,13 +378,16 @@ func _build_terrain() -> void:
 		var ground_body := surface.get_child(0) as StaticBody3D
 		ground_body.collision_layer |= 16
 	if water_count > 0:
+		var pond_mesh := pond.commit()
+		if not pond_mesh or pond_mesh.get_surface_count() == 0:
+			return
 		if stylized_water:
 			var bottom := ShaderMaterial.new()
 			bottom.shader = RIVERBED
 			bottom.set_shader_parameter("noise_tex", _water_noise(false))
 			bottom.set_shader_parameter("normal_tex", _water_noise(true))
 			_mesh(self, bed.commit(), Vector3.ZERO, bottom)
-		_mesh(self, pond.commit(), Vector3.ZERO, _water_material())
+		_mesh(self, pond_mesh, Vector3.ZERO, _water_material())
 
 func preview_sculpt(pending: Dictionary) -> void:
 	if pending.is_empty() or not _ground_material:
@@ -387,7 +447,7 @@ func _quad(builder: SurfaceTool, corners: Array, heights: Array, normal: Vector3
 		builder.add_vertex(_point(point, heights[index]))
 
 func _triangle(builder: SurfaceTool, triangle: Array, color: Color, tint_weight: float, grassy := false,
-		smooth_center := Vector2.INF) -> void:
+		smooth_center := Vector2.INF, bank_level := INF) -> void:
 	var normal: Vector3 = (triangle[2] - triangle[0]).cross(triangle[1] - triangle[0]).normalized()
 	for vertex: Vector3 in triangle:
 		builder.set_uv(Vector2(vertex.x / (CELL * cols), vertex.z / (CELL * rows)))
@@ -396,8 +456,13 @@ func _triangle(builder: SurfaceTool, triangle: Array, color: Color, tint_weight:
 			builder.set_normal(_sculpt_normal(sample))
 		else:
 			builder.set_normal(normal)
-		builder.set_uv2(Vector2(float(grassy), 0.0))
-		builder.set_color(Color(color.r, color.g, color.b, tint_weight))
+		var coverage := float(grassy)
+		var tint := color
+		if not is_inf(bank_level) and grassy:
+			coverage = smoothstep(bank_level - 0.09, bank_level + WATER_INSET, vertex.y)
+			tint = color.lerp(Color("#728446"), coverage)
+		builder.set_uv2(Vector2(coverage, 0.0))
+		builder.set_color(Color(tint.r, tint.g, tint.b, tint_weight))
 		builder.add_vertex(vertex)
 
 func _sculpt_normal(point: Vector2) -> Vector3:
@@ -419,18 +484,27 @@ func _sample_offset(point: Vector2) -> float:
 		lerpf(Sculpt.value(height_samples, pixel + Vector2i.DOWN), Sculpt.value(height_samples, pixel + Vector2i.ONE), fraction.x),
 		fraction.y)
 
-func _water_triangle(builder: SurfaceTool, ground: Array, level: float) -> void:
+func _water_triangle(builder: SurfaceTool, bed: SurfaceTool, ground: Array, level: float) -> int:
 	var outline: Array[Vector3] = []
 	for index in range(3):
 		var first: Vector3 = ground[index]
 		var second: Vector3 = ground[(index + 1) % 3]
 		if first.y <= level:
-			outline.append(Vector3(first.x, level, first.z))
+			outline.append(first)
 		if (first.y < level and second.y > level) or (first.y > level and second.y < level):
 			var shore := first.lerp(second, (level - first.y) / (second.y - first.y))
-			outline.append(Vector3(shore.x, level, shore.z))
+			outline.append(shore)
 	for index in range(1, outline.size() - 1):
-		_triangle(builder, [outline[0], outline[index], outline[index + 1]], Color("#497690"), 1.0)
+		var surface: Array[Vector3] = []
+		var liner: Array[Vector3] = []
+		for vertex: Vector3 in [outline[0], outline[index], outline[index + 1]]:
+			surface.append(Vector3(vertex.x, level, vertex.z))
+			if bed:
+				liner.append(vertex + Vector3.UP * minf(0.004, maxf(0.0, level - vertex.y) * 0.2))
+		_triangle(builder, surface, Color("#497690"), 1.0)
+		if bed:
+			_triangle(bed, liner, Color.WHITE, 1.0)
+	return maxi(0, outline.size() - 2)
 
 func _scatter() -> void:
 	var random := RandomNumberGenerator.new()
@@ -565,15 +639,18 @@ func _add_object(object: Dictionary) -> void:
 func _add_cliff(object: Dictionary, point: Vector2) -> void:
 	var outline := Sculpt.cliff_outline(float(object.get("width", 5.0)) * float(object.get("s", 1.0)))
 	var angle := deg_to_rad(float(object.get("rot", 0.0)))
-	var top := ground_height(point)
-	var bottom := top
+	var foundation := ground_height(point)
+	var bottom := foundation
 	for index in range(outline.size()):
 		outline[index] = point + outline[index].rotated(-angle) / CELL
 		var level := ground_height(outline[index])
-		top = maxf(top, level)
+		foundation = maxf(foundation, level)
 		bottom = minf(bottom, level)
-	top += float(object.get("height", 1.8)) * float(object.get("s", 1.0))
-	bottom -= 0.25
+	# Anchor legacy stamps to the terrain once, before any later sculpting.
+	var anchor := float(object.get("cliff_base", foundation))
+	object.cliff_base = anchor
+	var top := anchor + float(object.get("height", 1.8)) * float(object.get("s", 1.0))
+	bottom = minf(anchor, bottom) - 0.25
 	var builder := SurfaceTool.new()
 	builder.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for index in range(outline.size()):
@@ -588,7 +665,7 @@ func _add_cliff(object: Dictionary, point: Vector2) -> void:
 	host.collision_layer = 1 | 8
 	host.set_meta("workshop_index", _object_index)
 	add_child(host)
-	host.position = _point(point, ground_height(point))
+	host.position = _point(point, anchor)
 	var surface := _mesh(host, mesh, -host.position, _material(Color("#767064")))
 	var shape := mesh.create_trimesh_shape()
 	shape.backface_collision = true
