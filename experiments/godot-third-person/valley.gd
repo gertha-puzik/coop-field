@@ -210,7 +210,8 @@ func _water_material() -> Material:
 		material.shader = RENKA
 		material.set_shader_parameter("wave_height", 0.008)
 		material.set_shader_parameter("shallow_color", Color(0.20, 0.47, 0.48, 0.42))
-		material.set_shader_parameter("refraction_strength", 0.065)
+		# Sampling shifted screen pixels duplicates the cat along the waterline.
+		material.set_shader_parameter("refraction_strength", 0.0)
 		material.set_shader_parameter("foam_distance", 0.075)
 		material.set_shader_parameter("foam_noise_texture", _water_noise(false))
 		material.set_shader_parameter("wave_noise_texture", _water_noise(true))
