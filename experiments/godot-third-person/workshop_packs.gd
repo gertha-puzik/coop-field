@@ -90,6 +90,13 @@ static func material(name: String, marker: String) -> ShaderMaterial:
 	var source := FileAccess.get_file_as_string(path)
 	if not source.contains(marker) or source.contains("#include"):
 		return null
+	if name == "sky.gdshader" and source.contains("sun_distance") and source.contains("moon_distance"):
+		source = source.replace("shader_type sky;", "shader_type sky;\nuniform vec3 disc_direction = vec3(0.4, 0.6, -0.7);")
+		source = source.replace("distance(EYEDIR, LIGHT0_DIRECTION)", "distance(EYEDIR, disc_direction)")
+		source = source.replace("distance(EYEDIR, -LIGHT0_DIRECTION)", "distance(EYEDIR, disc_direction)")
+		source = source.replace("if(use_directional_light) {", "if (EYEDIR.y > -0.05) {")
+		source = source.replace("sun * clamp", "sun * smoothstep(-0.05, 0.20, blend) * clamp")
+		source = source.replace("moon * clamp", "moon * (1.0 - smoothstep(-0.25, 0.05, blend)) * clamp")
 	var shader := Shader.new()
 	shader.code = source
 	var result := ShaderMaterial.new()

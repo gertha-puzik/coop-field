@@ -241,8 +241,10 @@ func _transfer_map(path: String) -> void:
 func _environment_choices() -> void:
 	_style_picker("grass", "Трава", ["Простая", "Grass Shader"])
 	_style_picker("water", "Вода", ["Простая", "Renka · лесная вода"])
-	_style_picker("rain", "Погода", ["Обычный дождь", "Emberset · дождь"])
-	_style_picker("sky", "Время суток и небо", ["Обычное небо", "SourceCode · небо"])
+	_style_picker("weather", "Погода сейчас", ["Солнечно", "Облачно", "Дождь"])
+	_style_picker("rain", "Эффект дождя", ["Обычный дождь", "Emberset · дождь"])
+	_style_picker("phase", "Время суток сейчас", ["Утро", "День", "Вечер", "Ночь"])
+	_style_picker("sky", "Оформление неба", ["Обычное небо", "Объёмное небо · SourceCode"])
 	_style_picker("cloud", "Рисунок облаков", ["1", "2", "3", "4", "5", "6", "7"])
 	_button(environment_panel, "Подключить архив окружения", func() -> void:
 		importing_pack = true
@@ -263,12 +265,20 @@ func _style_picker(key: String, caption: String, names: Array) -> void:
 	choice.item_selected.connect(func(index: int) -> void:
 		_remember()
 		layout.environment[key] = index
+		if key == "rain" and index == 1:
+			layout.environment.weather = 2
+			_sync_environment()
 		layout_changed.emit(layout)
-		note.text = "Оформление применено. Если эффекта нет, подключите исходный ZIP.")
+		if key == "rain" and index == 1 and not FileAccess.file_exists(Packs.DIRECTORY.path_join("rain.gdshader")):
+			note.text = "Идёт обычный дождь. Подключите Emberset ZIP для его оформления."
+		elif key == "sky" and index == 1 and not FileAccess.file_exists(Packs.DIRECTORY.path_join("sky.gdshader")):
+			note.text = "Включено встроенное небо. Подключите SourceCode ZIP для авторского шейдера."
+		else:
+			note.text = "Оформление применено.")
 
 func _sync_environment() -> void:
 	for key in environment_inputs:
-		environment_inputs[key].select(int(layout.environment.get(key, 0)))
+		environment_inputs[key].select(int(layout.environment.get(key, 1 if key == "phase" else 0)))
 
 func _read_layout(path: String) -> Dictionary:
 	var file := FileAccess.open(path, FileAccess.READ)
@@ -311,10 +321,14 @@ func _read_layout(path: String) -> Dictionary:
 	var style := {}
 	var raw_style: Variant = data.get("environment", {})
 	if raw_style is Dictionary:
-		for key in ["grass", "water", "rain", "sky", "cloud"]:
+		for key in ["grass", "water", "rain", "sky", "cloud", "weather", "phase"]:
 			var value: Variant = raw_style.get(key, 0)
 			if value is int or value is float:
-				style[key] = clampi(int(value), 0, 6 if key == "cloud" else 1)
+				var limit: int = {"cloud": 6, "weather": 2, "phase": 3}.get(key, 1)
+				style[key] = clampi(int(value), 0, limit)
+	for key in ["weather", "phase"]:
+		if not raw_style is Dictionary or not raw_style.has(key):
+			style.erase(key)
 	data.environment = style
 	data.zones = _ground_zones()
 	data.erase("paint")

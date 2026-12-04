@@ -1,5 +1,6 @@
 extends Node3D
 
+const WORKSHOP_SKY := preload("res://workshop_sky.gdshader")
 const Packs = preload("res://workshop_packs.gd")
 const PHASE_SECONDS := 7.0 * 60.0
 const WEATHER_SECONDS := 12.0 * 60.0
@@ -25,7 +26,8 @@ var _weather_elapsed_at_anchor := 0.0
 var environment := Environment.new()
 var sky := ProceduralSkyMaterial.new()
 var custom_sky: ShaderMaterial
-var rain_panel: QuadMesh
+var source_sky := false
+var rain_panel: BoxMesh
 var rain_base: Mesh
 var _style_generation := -1
 var _workshop_style: Dictionary = {}
@@ -47,6 +49,7 @@ func _ready() -> void:
 	environment.background_mode = Environment.BG_SKY
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.fog_enabled = true
+	environment.fog_sky_affect = 0.0
 	holder.environment = environment
 	add_child(holder)
 	sun.shadow_enabled = true
@@ -151,27 +154,49 @@ func _render(phase: int, weight: float) -> void:
 	environment.fog_light_color = environment.fog_light_color.lerp(horizon, weight)
 	environment.fog_density = lerpf(environment.fog_density, 0.003 + shade * 0.019, weight)
 	if custom_sky:
-		var daylight := cos((clock / phase_duration - 1.5) * PI / 2.0)
-		custom_sky.set_shader_parameter("day_night_mix", daylight)
-		custom_sky.set_shader_parameter("cloud_density", maxf(0.03, shade * 2.2))
+		var cycle := (clock / phase_duration - 1.5) * PI / 2.0
+		var daylight := cos(cycle)
+		var disc := Vector3(sin(cycle), maxf(0.11, absf(daylight) * 0.75), -0.95).normalized()
+		if source_sky:
+			custom_sky.set_shader_parameter("day_night_mix", daylight)
+			custom_sky.set_shader_parameter("disc_direction", disc)
+			custom_sky.set_shader_parameter("cloud_density", 0.28 + shade * 2.3)
+		else:
+			custom_sky.set_shader_parameter("zenith", top)
+			custom_sky.set_shader_parameter("horizon_color", horizon)
+			custom_sky.set_shader_parameter("disc_direction", disc)
+			custom_sky.set_shader_parameter("night", clampf(-daylight, 0.0, 1.0))
+			custom_sky.set_shader_parameter("cloud_density", 0.22 + shade * 1.4)
 	rain.emitting = weather == 2
 	for i in range(clouds.get_child_count()):
-		clouds.get_child(i).visible = weather == 2 or (weather == 1 and i < 10)
+		clouds.get_child(i).visible = custom_sky == null and (weather == 2 or (weather == 1 and i < 10))
 	cloud_material.albedo_color = horizon.lerp(Color("#626d83"), 0.58 if weather == 2 else 0.25)
 
 func set_workshop_style(style: Dictionary) -> void:
 	if style == _workshop_style and _style_generation == Packs.generation:
 		return
+	var previous := _workshop_style
 	_workshop_style = style.duplicate()
 	_style_generation = Packs.generation
-	custom_sky = Packs.material("sky.gdshader", "shader_type sky") if int(style.get("sky", 0)) == 1 else null
-	if custom_sky:
+	if style.has("phase") and style.phase != previous.get("phase", -1):
+		clock = (float(style.phase) + 0.5) * phase_duration
+	if style.has("weather") and style.weather != previous.get("weather", -1):
+		weather = int(style.weather)
+		weather_elapsed = 0.0
+	var wants_sky := int(style.get("sky", 0)) == 1
+	custom_sky = Packs.material("sky.gdshader", "shader_type sky") if wants_sky else null
+	source_sky = custom_sky != null
+	if source_sky:
 		var index := int(style.get("cloud", 0)) + 1
 		custom_sky.set_shader_parameter("use_directional_light", false)
 		custom_sky.set_shader_parameter("cloud_tex_01", Packs.cloud_texture(index))
 		custom_sky.set_shader_parameter("cloud_tex_02", Packs.cloud_texture(index % 7 + 1))
 		custom_sky.set_shader_parameter("night_noise_01", Packs.cloud_texture(3))
 		custom_sky.set_shader_parameter("night_noise_02", Packs.cloud_texture(7))
+	elif wants_sky:
+		custom_sky = ShaderMaterial.new()
+		custom_sky.shader = WORKSHOP_SKY
+		custom_sky.set_shader_parameter("cloud_style", float(style.get("cloud", 0)))
 	environment.sky.sky_material = custom_sky if custom_sky else sky
 	var effect := Packs.material("rain.gdshader", "near_fade") if int(style.get("rain", 0)) == 1 else null
 	if effect:
@@ -199,8 +224,8 @@ func _build_rain() -> void:
 	material.albedo_color = Color(0.68, 0.81, 0.94, 0.43)
 	drop.material = material
 	rain_base = drop
-	rain_panel = QuadMesh.new()
-	rain_panel.size = Vector2(0.027, 0.36)
+	rain_panel = BoxMesh.new()
+	rain_panel.size = Vector3(0.035, 0.40, 0.035)
 	rain.color = Color(0.68, 0.81, 0.94, 0.63)
 	rain.mesh = rain_base
 	rain.emitting = false

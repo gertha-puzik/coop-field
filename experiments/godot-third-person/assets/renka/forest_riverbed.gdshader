@@ -12,20 +12,7 @@ varying float v_height;
 varying vec3 v_world_pos;
 
 void vertex() {
-	// Cria um rio largo e aberto serpenteando pelo centro, com margens elevadas nas laterais distantes
-	float stream_curve = sin(VERTEX.z * 0.22) * 1.8;
-	float dist_from_stream = abs(VERTEX.x - stream_curve);
-	float bank_height = smoothstep(3.8, 10.5, dist_from_stream) * 1.65 - 0.95;
-
-	// Variação orgânica suave do leito do rio (bancos de areia/cascalho submersos)
-	float bump = sin(VERTEX.x * 0.7 + VERTEX.z * 0.6) * 0.14 + cos(VERTEX.x * 1.6 - VERTEX.z * 1.3) * 0.07;
-	VERTEX.y += bank_height + bump;
-
-	// Recalcula a normal aproximada do terreno para iluminação correta das margens
-	float dx = cos(VERTEX.x * 0.7 + VERTEX.z * 0.6) * 0.10 + sign(VERTEX.x - stream_curve) * smoothstep(3.8, 10.5, dist_from_stream) * 0.22;
-	float dz = cos(VERTEX.x * 0.7 + VERTEX.z * 0.6) * 0.08;
-	NORMAL = normalize(vec3(-dx, 1.0, -dz));
-
+	// The workshop supplies its own terrain. Preserve the mesh's elevation.
 	v_height = VERTEX.y;
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }

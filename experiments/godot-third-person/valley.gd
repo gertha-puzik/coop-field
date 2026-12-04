@@ -148,7 +148,7 @@ func _build_terrain() -> void:
 			if _level(center, water) > 0:
 				_quad(pond, corners, [h + 0.03, h + 0.03, h + 0.03, h + 0.03], Vector3.UP, Color("#497690"), 1.0)
 				if stylized_water:
-					_quad(bed, corners, [h + 0.002, h + 0.002, h + 0.002, h + 0.002], Vector3.UP, Color.WHITE, 1.0)
+					_quad(bed, corners, [h + 0.004, h + 0.004, h + 0.004, h + 0.004], Vector3.UP, Color.WHITE, 1.0)
 				water_count += 1
 			for edge in range(4):
 				var offset: Vector2i = [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT][edge]
@@ -195,6 +195,10 @@ func _water_material() -> Material:
 	if decorative_assets and int(map.get("environment", {}).get("water", 0)) == 1:
 		var material := ShaderMaterial.new()
 		material.shader = RENKA
+		material.set_shader_parameter("wave_height", 0.008)
+		material.set_shader_parameter("shallow_color", Color(0.20, 0.47, 0.48, 0.42))
+		material.set_shader_parameter("refraction_strength", 0.065)
+		material.set_shader_parameter("foam_distance", 0.075)
 		material.set_shader_parameter("foam_noise_texture", _water_noise(false))
 		material.set_shader_parameter("wave_noise_texture", _water_noise(true))
 		return material
