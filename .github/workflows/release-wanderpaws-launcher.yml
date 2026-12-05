@@ -116,7 +116,7 @@ jobs:
             cat "$RUNNER_TEMP/start-mac.log"
             ! grep -q 'ERROR' "$RUNNER_TEMP/start-mac.log" || exit 1
           done
-          (cd "$bundles" && zip -qry "$output/Elysia-3D-macOS-Universal.zip" Elysia3D.app)
+          (cd "$bundles" && zip -0qry "$output/Elysia-3D-macOS-Universal.zip" Elysia3D.app)
           cp "$game/GODOT-LICENSES.txt" "$launcher/README.md" "$bundles/"
           (cd "$bundles" && zip -qry "$output/Wanderpaws-Launcher-macOS-Universal.zip" WanderpawsLauncher.app GODOT-LICENSES.txt README.md)
           WANDERPAWS_MAC_ARCHIVE="$output/Elysia-3D-macOS-Universal.zip" \
@@ -138,10 +138,35 @@ jobs:
     needs: [windows, macos]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: ${{ runner.temp }}/wanderpaws
           merge-multiple: true
+      - name: Build macOS incremental update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/wanderpaws"
+          target="${GITHUB_REF_NAME#build-wanderpaws-preview-v}"
+          base="$(gh release list --limit 100 --json tagName --jq '.[].tagName' |
+            sed -n 's/^wanderpaws-preview-v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' |
+            sort -Vr | while read -r candidate; do
+              if [ "$candidate" != "$target" ] && [ "$(printf '%s\n' "$candidate" "$target" | sort -V | head -1)" = "$candidate" ] &&
+                gh release view "wanderpaws-preview-v$candidate" --json assets --jq '.assets[].name' | grep -Fxq 'Elysia-3D-macOS-Universal.zip'; then
+                echo "$candidate"
+                break
+              fi
+            done)"
+          [ -n "$base" ] || exit 0
+          old="$RUNNER_TEMP/previous-mac.zip"
+          gh release download "wanderpaws-preview-v$base" --pattern Elysia-3D-macOS-Universal.zip --output "$old"
+          patch="$output/Elysia-3D-macOS-Delta-from-v$base.zip"
+          python3 experiments/wanderpaws-launcher/build_delta.py "$old" "$output/Elysia-3D-macOS-Universal.zip" "$patch" --raw-archive
+          if [ "$(stat -c %s "$patch")" -ge "$(stat -c %s "$output/Elysia-3D-macOS-Universal.zip")" ]; then
+            rm "$patch"
+          fi
       - name: Publish preview release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -153,4 +178,4 @@ jobs:
           gh release create "wanderpaws-preview-v$version" "$RUNNER_TEMP"/wanderpaws/*.zip \
             --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Wanderpaws · тестовая сборка v$version" \
-            --notes "Лаунчер и игра доступны на macOS для Apple Silicon и Intel. Лаунчер устанавливает и открывает macOS-сборку отдельно от Windows."
+            --notes "Оливковые интерфейсы, каналы чата, общие навыки и дополнительный шрифт. Windows и macOS получают отдельные полные сборки и совместимые патчи."

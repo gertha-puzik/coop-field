@@ -17,6 +17,12 @@ const SETTINGS_PATH := "user://display.cfg"
 var player: Player
 var stats_hud: StatsHud
 var stats_button: Button
+var admin_button: Button
+var skills_page := preload("res://skills_hud.gd").new()
+var pobeda := CheckButton.new()
+var original_font: Font
+const FONT_SETTINGS := "Wanderpaws/font.cfg"
+const POBEDA := preload("res://assets/pobeda-bold.ttf")
 var return_server_button: Button
 var stats_from_menu := false
 var room: Node
@@ -85,11 +91,17 @@ func _ready() -> void:
 	emblem.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	emblem.custom_minimum_size.y = 53
 	main_menu.add_child(emblem)
-	_title(main_menu, "WANDERPAWS")
+	var wordmark := Label.new()
+	wordmark.text = "WANDERPAWS"
+	wordmark.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	wordmark.add_theme_font_size_override("font_size", 26)
+	main_menu.add_child(wordmark)
 	_nav("servers", "Список серверов", func() -> void: _page("servers"))
 	screen_button = _nav("settings", "Настройки", _open_settings)
 	_nav("coat", "Редактор окраса", _open_coat)
-	_nav("admin", "Админ-панель", _open_admin)
+	admin_button = _nav("admin", "Админ-панель", _open_admin)
+	admin_button.hide()
+	room.access_changed.connect(_sync_admin)
 	stats_button = _nav("stats", "Характеристики", _open_stats)
 	main_menu.add_child(HSeparator.new())
 	return_server_button = _button(main_menu, "Вернуться на сервер", server_return_requested.emit)
@@ -113,6 +125,11 @@ func _ready() -> void:
 		page.add_theme_constant_override("separation", 10)
 	stats_hud.build_details(_close_stats)
 	pages.add_child(stats_hud.details_page)
+	pages.add_child(skills_page)
+	skills_page.build(_close_stats)
+	stats_hud.server_stats_changed.connect(func() -> void:
+		if active_page == "skills":
+			skills_page.render(stats_hud.online_stats, room.connected))
 	stats_hud.details_requested.connect(_open_stats)
 	_title(maps, "Список серверов")
 	_location_card("Долина", "Онлайн · общая комната", preload("res://assets/entry-valley.webp"), func() -> void:
@@ -148,6 +165,14 @@ func _ready() -> void:
 		resolution.add_item("%d × %d" % [size.x, size.y])
 	fullscreen.text = "Полноэкранный режим"
 	settings.add_child(fullscreen)
+	pobeda.text = "Шрифт «Победа»"
+	settings.add_child(pobeda)
+	original_font = ThemeDB.fallback_font
+	var font_config := ConfigFile.new()
+	font_config.load(OS.get_data_dir().path_join(FONT_SETTINGS))
+	pobeda.set_pressed_no_signal(font_config.get_value("font", "pobeda", false))
+	_apply_font(pobeda.button_pressed)
+	pobeda.toggled.connect(_save_font)
 	display_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	settings.add_child(display_status)
 	resolution.item_selected.connect(func(_index: int) -> void: _save_display())
@@ -205,6 +230,7 @@ func _page(id: String) -> void:
 	settings.visible = id == "settings"
 	admin.visible = id == "admin"
 	stats_hud.details_page.visible = id == "stats"
+	skills_page.visible = id == "skills"
 	for key: String in tabs:
 		var button: Button = tabs[key]
 		button.add_theme_stylebox_override("normal", Olive.box(Color("#a3965a") if key == id else Color("#323321"), Olive.GOLD if key == id else Olive.BORDER))
@@ -284,9 +310,24 @@ func _show_main() -> void:
 	main_visibility_changed.emit(false)
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F3:
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode in [KEY_F3, KEY_T]:
+		if event.physical_keycode == KEY_T and overlay.visible and active_page == "skills":
+			_close_stats()
+			get_viewport().set_input_as_handled()
+			return
 		if not entry_active and not overlay.visible and not coat_editor.active and not workshop.active and not player.input_blocked:
-			_open_stats()
+			if event.physical_keycode == KEY_T:
+				_open_skills()
+				get_viewport().set_input_as_handled()
+			else:
+				_open_stats()
+
+func _open_skills() -> void:
+	_open_stats()
+	if not overlay.visible:
+		return
+	_page("skills")
+	skills_page.render(stats_hud.online_stats, room.connected)
 
 func _open_stats() -> void:
 	if entry_active or workshop.active or coat_editor.active or (room.connected and room.inventory.panel.visible):
@@ -406,7 +447,14 @@ func _build_character_poses() -> void:
 		pose_status.text = model.import_pose(path, selected_pose) if model.has_method("import_pose") else "Модель не поддерживает смену позы."
 		_restore_coat())
 
+func _sync_admin() -> void:
+	admin_button.visible = room.can_open_admin
+	if not room.can_open_admin and active_page == "admin":
+		_show_main()
+
 func _open_admin() -> void:
+	if not room.can_open_admin:
+		return
 	main_visibility_changed.emit(false)
 	_page("admin")
 
@@ -438,3 +486,20 @@ func _save_display() -> void:
 	config.set_value("display", "fullscreen", fullscreen.button_pressed)
 	var error := config.save(SETTINGS_PATH)
 	display_status.text = "Настройки сохранены" if error == OK else "Не удалось сохранить настройки (%s)" % error_string(error)
+
+func _apply_font(enabled: bool) -> void:
+	if enabled:
+		var font: Font = POBEDA.duplicate()
+		font.fallbacks = [original_font] if original_font else []
+		ThemeDB.fallback_font = font
+	else:
+		ThemeDB.fallback_font = original_font
+	room.inventory.set_pobeda_enabled(enabled)
+
+func _save_font(enabled: bool) -> void:
+	_apply_font(enabled)
+	var path := OS.get_data_dir().path_join(FONT_SETTINGS)
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	var config := ConfigFile.new()
+	config.set_value("font", "pobeda", enabled)
+	config.save(path)

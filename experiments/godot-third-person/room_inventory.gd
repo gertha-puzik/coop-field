@@ -42,6 +42,8 @@ var mouth_status := HBoxContainer.new()
 var hint := Label.new()
 var notice := Label.new()
 var mouth_text := Label.new()
+var heading: Label
+var heading_font: Font
 var mouth_caption := Label.new()
 var offers := HBoxContainer.new()
 var status_ttl := 0.0
@@ -171,7 +173,9 @@ func _build_panel() -> void:
 	var serif := SystemFont.new()
 	serif.font_names = PackedStringArray(["Georgia", "DejaVu Serif", "Times New Roman"])
 	serif.font_weight = 700
-	title.add_theme_font_override("font", serif)
+	heading = title
+	heading_font = serif
+	set_pobeda_enabled(false)
 	title.add_theme_font_size_override("font_size", 34)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title)
@@ -205,6 +209,10 @@ func _build_panel() -> void:
 	mouth_status.add_child(mouth_caption)
 	mouth_caption.text = "В пасти пусто"
 	contents.add_child(offers)
+
+func set_pobeda_enabled(enabled: bool) -> void:
+	if is_instance_valid(heading):
+		heading.add_theme_font_override("font", ThemeDB.fallback_font if enabled else heading_font)
 
 func _draw_panel_leaves() -> void:
 	_draw_branch(Vector2(6, panel.size.y - 9), Vector2(0.66, -1.0))

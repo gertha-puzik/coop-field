@@ -1,4 +1,4 @@
-"""Build a patch from the installed Windows executable to the new one."""
+"""Build a binary patch for the Windows executable or macOS game archive."""
 import argparse
 import hashlib
 import json
@@ -8,9 +8,12 @@ from zipfile import ZIP_DEFLATED, ZipFile
 BLOCK = 64 * 1024
 
 
-def build_patch(old_zip, target, output):
-    with ZipFile(old_zip) as archive:
-        base = archive.read("Elysia3D.exe")
+def build_patch(old_zip, target, output, raw_archive=False):
+    if raw_archive:
+        base = old_zip.read_bytes()
+    else:
+        with ZipFile(old_zip) as archive:
+            base = archive.read("Elysia3D.exe")
     updated = target.read_bytes()
     edits = []
     literals = bytearray()
@@ -48,5 +51,6 @@ if __name__ == "__main__":
     parser.add_argument("old_zip", type=Path)
     parser.add_argument("target", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--raw-archive", action="store_true")
     args = parser.parse_args()
-    build_patch(args.old_zip, args.target, args.output)
+    build_patch(args.old_zip, args.target, args.output, args.raw_archive)

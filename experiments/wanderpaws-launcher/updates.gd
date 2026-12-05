@@ -10,6 +10,7 @@ const TAG_PREFIX := "wanderpaws-preview-v"
 const ZIP_NAME := "Elysia-3D-Windows-x64.zip"
 const MAC_ZIP_NAME := "Elysia-3D-macOS-Universal.zip"
 const MAC_BUNDLE := "Elysia3D.app"
+const MAC_BASE := ".installed.zip"
 const EXE_NAME := "Elysia3D.exe"
 const CACHE := "user://releases.json"
 const ROOT := "user://versions"
@@ -69,7 +70,8 @@ static func package_name(platform := OS.get_name()) -> String:
 static func read_releases(payload: Array, platform := OS.get_name()) -> Array:
 	var rows: Array = []
 	var tags := RegEx.create_from_string("^wanderpaws-preview-v[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}$")
-	var patch_names := RegEx.create_from_string("^Elysia-3D-Delta-from-v([0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4})\\.zip$")
+	var prefix := "Elysia-3D-macOS-Delta-from-v" if platform == "macOS" else "Elysia-3D-Delta-from-v"
+	var patch_names := RegEx.create_from_string("^" + prefix + "([0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4})\\.zip$")
 	var hashes := RegEx.create_from_string("^sha256:[0-9a-f]{64}$")
 	for release in payload:
 		if not release is Dictionary or release.get("draft", true):
@@ -92,7 +94,7 @@ static func read_releases(payload: Array, platform := OS.get_name()) -> Array:
 				var match_name := patch_names.search(name)
 				var patch_digest := str(candidate.get("digest", ""))
 				var patch_size := int(candidate.get("size", 0))
-				if platform != "macOS" and match_name and hashes.search(patch_digest) and patch_size > 0 and patch_size < size:
+				if match_name and hashes.search(patch_digest) and patch_size > 0 and patch_size < size:
 					patches.append({"name": name, "version": match_name.get_string(1),
 						"digest": patch_digest.trim_prefix("sha256:"), "size": patch_size})
 			rows.append({"tag": tag, "patches": patches, "version": tag.trim_prefix(TAG_PREFIX),
@@ -132,7 +134,11 @@ func install(row: Dictionary) -> void:
 		for installed in _rows:
 			if installed.version != patch.version or not is_installed(installed):
 				continue
-			_base_path = install_folder(installed).path_join(EXE_NAME)
+			var filename := MAC_BASE if OS.get_name() == "macOS" else EXE_NAME
+			var path := install_folder(installed).path_join(filename)
+			if not FileAccess.file_exists(path):
+				continue
+			_base_path = path
 			_download_asset(patch)
 			return
 	_download_full()
@@ -163,14 +169,18 @@ func _on_package(result: int, code: int, _headers: PackedStringArray, _bytes: Pa
 		_package_done.call_deferred("Загрузка прервалась. Можно попробовать снова.")
 		return
 	activity.emit("Проверяем архив и устанавливаем…", 1.0)
-	WorkerThreadPool.add_task(_install_package.bind(_package, _asset.digest, install_folder(_pending), _base_path))
+	WorkerThreadPool.add_task(_install_package.bind(_package, _asset.digest, install_folder(_pending), _base_path, _pending.digest))
 
-func _install_package(package: String, digest: String, destination: String, base: String) -> void:
+func _install_package(package: String, digest: String, destination: String, base: String, full_digest: String) -> void:
 	var error: String
 	if base.is_empty():
 		error = unpack_mac_verified(package, digest, destination) if OS.get_name() == "macOS" else unpack_verified(package, digest, destination)
 	elif FileAccess.get_sha256(package) == digest:
-		error = _publish_binary(Delta.reconstruct(package, base, MAX_ARCHIVE), destination)
+		var binary := Delta.reconstruct(package, base, MAX_ARCHIVE)
+		if OS.get_name() == "macOS":
+			error = _install_mac_delta(package + ".full", binary, full_digest, destination)
+		else:
+			error = _publish_binary(binary, destination)
 	else:
 		error = "Контрольная сумма обновления не совпала."
 	_package_done.call_deferred(error)
@@ -195,6 +205,18 @@ static func unpack_verified(package: String, digest: String, destination: String
 	var binary := archive.read_file(EXE_NAME)
 	archive.close()
 	return _publish_binary(binary, destination)
+
+static func _install_mac_delta(staged: String, binary: PackedByteArray, digest: String, destination: String) -> String:
+	if binary.is_empty():
+		return "Не удалось собрать обновление macOS."
+	var file := FileAccess.open(staged, FileAccess.WRITE)
+	if not file:
+		return "Не удалось записать обновление macOS."
+	var written := file.store_buffer(binary)
+	file.close()
+	var error := unpack_mac_verified(staged, digest, destination) if written else "Не удалось записать архив macOS."
+	DirAccess.remove_absolute(staged)
+	return error
 
 static func _mac_bundle_present(directory: String) -> bool:
 	var contents := directory.path_join(MAC_BUNDLE).path_join("Contents")
@@ -222,8 +244,10 @@ static func unpack_mac_verified(package: String, digest: String, destination: St
 	var extract := OS.execute("/usr/bin/ditto", PackedStringArray(["-x", "-k", ProjectSettings.globalize_path(package), absolute]))
 	var bundle := absolute.path_join(MAC_BUNDLE)
 	var signature_ok := extract == 0 and _mac_bundle_present(staged) and OS.execute("/usr/bin/codesign", PackedStringArray(["--verify", "--deep", "--strict", bundle])) == 0
-	if signature_ok and DirAccess.rename_absolute(staged, destination) == OK:
-		return ""
+	if signature_ok:
+		var cached := DirAccess.copy_absolute(package, staged.path_join(MAC_BASE)) == OK
+		if cached and DirAccess.rename_absolute(staged, destination) == OK:
+			return ""
 	_remove_staging(staged)
 	if _mac_bundle_present(destination):
 		return ""

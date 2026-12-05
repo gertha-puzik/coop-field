@@ -5,6 +5,7 @@ signal connection_status(text: String, pending: bool)
 signal connection_interrupted
 signal joined
 signal location_menu_requested
+signal access_changed
 
 const Workshop = preload("res://workshop.gd")
 const Inventory = preload("res://room_inventory.gd")
@@ -35,10 +36,9 @@ var last_supported := Vector2.ZERO
 var move_elapsed := 0.0
 var was_moving := false
 var jump_sent := false
-var chat_panel := PanelContainer.new()
-var chat_log := RichTextLabel.new()
-var message := LineEdit.new()
-var chat_lines: Array[String] = []
+var chat_panel := preload("res://chat_dock.gd").new()
+var message: LineEdit = chat_panel.message
+var can_open_admin := false
 
 func _ready() -> void:
 	layer = 3
@@ -55,20 +55,7 @@ func _ready() -> void:
 
 func _build_ui() -> void:
 	add_child(chat_panel)
-	chat_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	chat_panel.offset_left = 18
-	chat_panel.offset_bottom = -18
-	chat_panel.offset_top = -171
-	chat_panel.custom_minimum_size.x = 410
-	var chat := VBoxContainer.new()
-	chat_panel.add_child(chat)
-	chat.add_child(chat_log)
-	chat_log.custom_minimum_size.y = 114
-	chat_log.scroll_following = true
-	message.placeholder_text = "Чат «Рядом» · Enter"
-	message.max_length = 300
-	chat.add_child(message)
-	message.text_submitted.connect(_send_chat)
+	chat_panel.build(_send_chat)
 	message.focus_entered.connect(_update_input)
 	message.focus_exited.connect(_update_input)
 	chat_panel.hide()
@@ -101,6 +88,7 @@ func _login(code := Session.VALLEY_ROOM) -> void:
 
 func leave_room() -> void:
 	session.disconnect_room()
+	_set_admin_access(false)
 	_clear_room()
 	terrain = null
 	atmosphere.use_local_clock()
@@ -120,14 +108,14 @@ func _clear_room() -> void:
 		actors.remove_child(child)
 		child.queue_free()
 	peers.clear()
-	chat_lines.clear()
-	chat_log.clear()
+	chat_panel.reset()
 	chat_panel.hide()
 
 func _on_status(text: String) -> void:
 	var expired := text.begins_with("Сессия истекла")
 	var lost := text.begins_with("Связь потеряна")
 	if expired or lost:
+		_set_admin_access(false)
 		var was_connected := connected
 		_clear_room()
 		if was_connected:
@@ -147,6 +135,8 @@ func _on_frame(event: String, data: Variant) -> void:
 	if not data is Dictionary:
 		return
 	match event:
+		"whoami":
+			_set_admin_access(data.get("ok", false) and (data.get("role") == "admin" or not data.get("permissions", []).is_empty()))
 		"you":
 			own_id = str(data.get("id", ""))
 		"field":
@@ -176,6 +166,8 @@ func _on_frame(event: String, data: Variant) -> void:
 				_join_failed("Вход в комнату отклонён (%s)." % reason)
 		"refuse":
 			if connected:
+				if data.get("code") == "sprint_energy":
+					player.online_can_sprint = false
 				_add_line(str(data.get("text", "Сервер отклонил действие.")))
 
 func _join(data: Dictionary) -> void:
@@ -359,7 +351,7 @@ func _process(delta: float) -> void:
 	_send_native_view(point)
 	if moving or was_moving or jumping != jump_sent:
 		session.send_event("freemove", {"x": point.x - FOOT.x, "y": point.y - FOOT.y,
-			"foot": {"dx": FOOT.x, "dy": FOOT.y}, "stop": not moving and not jumping, "jp": int(jumping)})
+			"foot": {"dx": FOOT.x, "dy": FOOT.y}, "stop": not moving and not jumping, "jp": int(jumping), "sp": int(player.running and player.water_depth == 0)})
 		last_position = point
 	was_moving = moving
 	jump_sent = jumping
@@ -367,16 +359,16 @@ func _process(delta: float) -> void:
 func _send_chat(value: String) -> void:
 	var content := value.strip_edges()
 	if connected and not content.is_empty():
-		session.send_event("chat", {"channel": "near", "text": content})
+		session.send_event("chat", {"channel": chat_panel.channel, "text": content})
 		message.clear()
 	message.release_focus()
 
 func _append_chat(row: Dictionary) -> void:
-	if row.get("channel") == "near":
-		_add_line("%s — %s" % [row.get("login", ""), row.get("text", "")])
+	chat_panel.append(row)
 
 func _add_line(line: String) -> void:
-	chat_lines.append(line)
-	if chat_lines.size() > 60:
-		chat_lines.pop_front()
-	chat_log.text = "\n".join(chat_lines)
+	chat_panel.append_line(line)
+
+func _set_admin_access(allowed: bool) -> void:
+	can_open_admin = allowed
+	access_changed.emit()

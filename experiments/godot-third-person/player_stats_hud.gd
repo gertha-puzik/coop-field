@@ -1,9 +1,10 @@
 extends Control
 
 signal details_requested
+signal server_stats_changed
 
 const Stats = preload("res://player_stats.gd")
-const PLATE = preload("res://assets/player-stats.svg")
+const Olive := preload("res://olive_theme.gd")
 const INK := Color("#fae8c9")
 const GOLD := Color("#ffe3aa")
 
@@ -62,8 +63,8 @@ func _ready() -> void:
 	details.size = Vector2(135, 28)
 	details.add_theme_font_size_override("font_size", 14)
 	details.add_theme_color_override("font_color", INK)
-	details.add_theme_stylebox_override("normal", _style(Color("#402b3c"), Color("#efc58e"), 16))
-	details.add_theme_stylebox_override("hover", _style(Color("#68425a"), Color("#efc58e"), 16))
+	details.add_theme_stylebox_override("normal", _style(Color("#383b22"), Color("#efc58e"), 16))
+	details.add_theme_stylebox_override("hover", _style(Color("#596033"), Color("#efc58e"), 16))
 	details.pressed.connect(func() -> void: details_requested.emit())
 	add_child(details)
 	_label(Label.new(), "⚡ Энергия", Vector2(18, 80), Vector2(237, 29), 19)
@@ -109,6 +110,11 @@ func _stats_response(result: int, code: int, _headers: PackedStringArray, body: 
 	var packet: Variant = JSON.parse_string(body.get_string_from_utf8())
 	if packet is Dictionary and packet.get("stats") is Dictionary:
 		online_stats = packet.stats
+		var skills: Dictionary = online_stats.get("skills", {})
+		room.player.land_skill = 1.0 + float(skills.get("land", {}).get("bonus", 0.0)) / 100.0
+		room.player.swim_skill = 1.0 + float(skills.get("swim", {}).get("bonus", 0.0)) / 100.0
+		room.player.online_can_sprint = bool(online_stats.get("canSprint", true))
+		server_stats_changed.emit()
 
 func _history_response(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
 	history_pending = false
@@ -139,6 +145,11 @@ func _process(_delta: float) -> void:
 		history_loaded = false
 		identity = current
 		online_stats.clear()
+		if is_instance_valid(room):
+			room.player.land_skill = 1.0
+			room.player.swim_skill = 1.0
+			room.player.online_can_sprint = true
+		server_stats_changed.emit()
 		_refresh_online()
 	if not is_visible_in_tree():
 		return
@@ -178,7 +189,10 @@ func _update_details(online: bool, ready: bool, energy: float, maximum: float) -
 func _draw() -> void:
 	if not stats:
 		return
-	draw_texture(PLATE, Vector2.ZERO)
+	draw_style_box(Olive.box(Color("#2d301ce9"), Color("#b49d5b"), 20), Rect2(0, 38, 366, 138))
+	draw_style_box(Olive.box(Color("#363b22"), Color("#b49d5b"), 16), Rect2(266, 5, 91, 166))
+	draw_style_box(Olive.box(Color("#242819"), Color("#827641"), 6), Rect2(27, 122, 160, 14))
+	draw_style_box(Olive.box(Color("#262c18"), Color("#827641"), 7), Rect2(307, 47, 9, 94))
 	var online := is_instance_valid(room) and bool(room.connected)
 	var energy := float(online_stats.get("energy", 0.0)) if online else stats.energy
 	var maximum := float(online_stats.get("maxEnergy", Stats.MAX_ENERGY))
@@ -192,7 +206,7 @@ func _draw() -> void:
 		var center := Vector2(311.5, 140.0 - comfort * 0.85)
 		draw_arc(center, 11.0, 0, TAU, 40, Color("#ffe0a1"), 2.0, true)
 		_paw(center, 0.55)
-	_paw(Vector2(311.5, 21), 0.78)
+	_paw(Vector2(311.5, 20), 0.78)
 
 func _paw(center: Vector2, scale_factor: float) -> void:
 	for offset in [Vector2(-7, -2), Vector2(-3, -6), Vector2(3, -6), Vector2(7, -2)]:

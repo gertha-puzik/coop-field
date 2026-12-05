@@ -87,6 +87,7 @@ func surface_position(terrain: Node3D, point: Vector2) -> Vector3:
 
 func _sprite() -> Sprite3D:
 	var sprite := Sprite3D.new()
+	sprite.shaded = true
 	sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
 	sprite.alpha_scissor_threshold = 0.12

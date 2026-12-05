@@ -27,12 +27,20 @@ var play_page := VBoxContainer.new()
 var version_page := VBoxContainer.new()
 var about_page := VBoxContainer.new()
 var versions := VBoxContainer.new()
-var heading_font: SystemFont
+var heading_font: Font
 
 func _ready() -> void:
 	get_window().min_size = Vector2i(960, 660)
-	heading_font = SystemFont.new()
-	heading_font.font_names = PackedStringArray(["Georgia", "DejaVu Serif", "Noto Serif"])
+	var serif := SystemFont.new()
+	heading_font = serif
+	serif.font_names = PackedStringArray(["Georgia", "DejaVu Serif", "Noto Serif"])
+	var font_config := ConfigFile.new()
+	font_config.load(OS.get_data_dir().path_join("Wanderpaws/font.cfg"))
+	if font_config.get_value("font", "pobeda", false):
+		var font: Font = preload("res://assets/pobeda-bold.ttf").duplicate()
+		font.fallbacks = [ThemeDB.fallback_font] if ThemeDB.fallback_font else []
+		ThemeDB.fallback_font = font
+		heading_font = font
 	_build()
 	add_child(updater)
 	add_child(account)

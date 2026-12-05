@@ -47,6 +47,9 @@ var water_rules: WaterRules
 var water_depth := 0
 var swimming := false
 var running := false
+var land_skill := 1.0
+var swim_skill := 1.0
+var online_can_sprint := true
 var coasting := false
 var roll := 0.0
 var sheltered := false
@@ -169,7 +172,8 @@ func _update_alt_cursor(held: bool) -> void:
 
 func movement_speed_factor(depth: int) -> float:
 	var water_factor := water_rules.speed_factor(depth) if water_rules else 1.0
-	return (RUN_FACTOR if running else WALK_FACTOR) * water_factor
+	var skill := 1.0 if local_respawn else (land_skill if depth == 0 else (swim_skill if depth == 4 else 1.0))
+	return (RUN_FACTOR if running else WALK_FACTOR) * water_factor * skill
 
 func _walk(input: Vector2, delta: float, run_requested := false) -> void:
 	var wants_motion := input != Vector2.ZERO
@@ -179,7 +183,7 @@ func _walk(input: Vector2, delta: float, run_requested := false) -> void:
 	if local_stats and not (wants_motion and run_requested):
 		local_stats.sprint_refused = false
 	var was_running := running
-	running = wants_motion and run_requested and (not local_stats or local_stats.can_run(delta))
+	running = wants_motion and run_requested and (local_stats.can_run(delta) if local_stats else online_can_sprint)
 	var direction := Vector3(input.x, 0, input.y).rotated(Vector3.UP, yaw.rotation.y)
 	var point := Vector2(position.x, position.z) / Valley.CELL
 	var current_depth := water_map.depth_at(point) if is_instance_valid(water_map) else 0

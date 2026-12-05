@@ -19,12 +19,12 @@ func _ready() -> void:
 	offset_right = -10
 	offset_top = 8
 	offset_bottom = 154
-	_plate(Vector2(120, 47), Vector2(190, 41), 6, place, Color("#302842"))
+	_plate(Vector2(120, 47), Vector2(190, 41), 6, place, Color("#33351e"))
 	place.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_plate(Vector2(95, 84), Vector2(237, 47), 24, condition, Color("#3d314f"))
-	_plate(Vector2(95, 84), Vector2(47, 47), 24, icon, Color("#56406b"))
+	_plate(Vector2(95, 84), Vector2(237, 47), 24, condition, Color("#383c22"))
+	_plate(Vector2(95, 84), Vector2(47, 47), 24, icon, Color("#515532"))
 	icon.add_theme_font_size_override("font_size", 23)
-	condition.position.x += 22
+	place.add_theme_font_size_override("font_size", 13)
 
 func _plate(at: Vector2, extent: Vector2, radius: int, label: Label, color: Color) -> void:
 	var panel := Panel.new()
@@ -34,7 +34,7 @@ func _plate(at: Vector2, extent: Vector2, radius: int, label: Label, color: Colo
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var style := StyleBoxFlat.new()
 	style.bg_color = color
-	style.border_color = Color("#9c80ae")
+	style.border_color = Color("#99854e")
 	style.set_border_width_all(1)
 	style.set_corner_radius_all(radius)
 	panel.add_theme_stylebox_override("panel", style)
@@ -68,4 +68,4 @@ func _draw() -> void:
 	draw_polyline(PackedVector2Array([pointer[0],pointer[1],pointer[2],pointer[0]]), Color("#ffe6a2"), 3.0, true)
 
 func set_place(value: String) -> void:
-	place.text = "◇  " + value
+	place.text = value
