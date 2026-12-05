@@ -4,6 +4,7 @@ signal main_visibility_changed(open: bool)
 signal workshop_requested
 signal editor_requested
 signal entry_requested
+signal valley_requested
 signal pond_requested
 signal center_requested
 
@@ -102,8 +103,7 @@ func _ready() -> void:
 	_title(maps, "Список серверов")
 	_location_card("Долина", "Онлайн · общая комната", preload("res://assets/entry-valley.webp"), func() -> void:
 		_resume()
-		room._show_login(not room.connected)
-		room._login())
+		valley_requested.emit())
 	_location_card("Грибное святилище", "Офлайн · локальная карта", preload("res://assets/entry-sanctuary.webp"), func() -> void:
 		_resume()
 		workshop_requested.emit())

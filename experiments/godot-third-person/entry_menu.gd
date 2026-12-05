@@ -2,6 +2,7 @@ extends CanvasLayer
 
 signal enter_requested(location: int)
 signal editor_requested
+signal cancel_requested
 signal settings_requested
 signal coat_requested
 
@@ -10,7 +11,7 @@ const FOREST := preload("res://assets/entry-background.jpg")
 const PAW := preload("res://assets/entry-emblem.svg")
 const GOLD := Color("#f5cf8e")
 const TEXT := Color("#fff0e1")
-const MUTED := Color("#c4b1c5")
+const MUTED := Color("#c7c09b")
 const LOCATIONS := [
 	["Долина", "●  Онлайн · общая комната", "res://assets/entry-valley.webp"],
 	["Грибное святилище", "●  Офлайн · локальная карта", "res://assets/entry-sanctuary.webp"],
@@ -23,6 +24,10 @@ var avatar_rig: Node3D
 var account := Label.new()
 var character := Label.new()
 var overlay := Control.new()
+var connection := Label.new()
+var enter: Button
+var cancel: Button
+var waiting := false
 
 func _ready() -> void:
 	layer = 9
@@ -36,7 +41,7 @@ func _ready() -> void:
 	overlay.add_child(background)
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var shade := ColorRect.new()
-	shade.color = Color("#140e2480")
+	shade.color = Color("#16191080")
 	overlay.add_child(shade)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
@@ -98,16 +103,24 @@ func _ready() -> void:
 	columns.add_child(locations)
 	for index in range(LOCATIONS.size()):
 		_add_location(locations, index)
-	var enter := _button("Войти в игру", func() -> void: enter_requested.emit(selected), true)
+	enter = _button("Войти в игру", func() -> void: enter_requested.emit(selected), true)
 	enter.custom_minimum_size = Vector2(290, 53)
 	enter.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	locations.add_child(enter)
+	_style_label(connection, 15, GOLD)
+	connection.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	connection.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	locations.add_child(connection)
+	cancel = _button("Отменить подключение", cancel_requested.emit)
+	cancel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	locations.add_child(cancel)
 	_select(selected)
+	set_connection("", false)
 
 func _build_character(columns: Container) -> void:
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size.x = 277
-	panel.add_theme_stylebox_override("panel", _box(Color("#201a2cee"), GOLD, 19, 17))
+	panel.add_theme_stylebox_override("panel", _box(Color("#292b1dee"), GOLD, 19, 17))
 	columns.add_child(panel)
 	var card := VBoxContainer.new()
 	card.add_theme_constant_override("separation", 4)
@@ -185,11 +198,24 @@ func _add_location(parent: Container, index: int) -> void:
 
 func _select(index: int) -> void:
 	selected = index
+	_refresh_connection()
 	for i in range(choices.size()):
 		var button := choices[i]
-		var border := GOLD if i == selected else Color("#776275")
-		button.add_theme_stylebox_override("normal", _box(Color("#34283cee") if i == selected else Color("#231c31ec"), border, 17))
-		button.add_theme_stylebox_override("hover", _box(Color("#433249"), border, 17))
+		var border := GOLD if i == selected else Color("#77744b")
+		button.add_theme_stylebox_override("normal", _box(Color("#42432bee") if i == selected else Color("#2c2d1eec"), border, 17))
+		button.add_theme_stylebox_override("hover", _box(Color("#515137"), border, 17))
+
+func set_connection(message: String, pending: bool) -> void:
+	connection.text = message
+	waiting = pending
+	_refresh_connection()
+
+func _refresh_connection() -> void:
+	var online := selected == 0
+	connection.visible = online and not connection.text.is_empty()
+	enter.disabled = online and waiting
+	enter.text = "Подключение…" if enter.disabled else "Войти в игру"
+	cancel.visible = online and waiting
 
 func set_open(open: bool) -> void:
 	visible = open
@@ -235,10 +261,10 @@ func _button(caption: String, action: Callable, primary := false) -> Button:
 	control.custom_minimum_size.y = 36
 	control.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	control.add_theme_font_size_override("font_size", 19 if primary else 16)
-	control.add_theme_color_override("font_color", Color("#2d2030") if primary else GOLD)
-	control.add_theme_color_override("font_hover_color", Color("#2d2030") if primary else TEXT)
-	control.add_theme_stylebox_override("normal", _box(GOLD if primary else Color("#241b32ee"), GOLD if primary else Color("#786178"), 12, 10))
-	control.add_theme_stylebox_override("hover", _box(Color("#ffe4a9") if primary else Color("#4a354d"), GOLD, 12, 10))
+	control.add_theme_color_override("font_color", Color("#282515") if primary else GOLD)
+	control.add_theme_color_override("font_hover_color", Color("#282515") if primary else TEXT)
+	control.add_theme_stylebox_override("normal", _box(Color("#b7b16e") if primary else Color("#303121ee"), GOLD if primary else Color("#77744b"), 12, 10))
+	control.add_theme_stylebox_override("hover", _box(Color("#d5ca88") if primary else Color("#4b4d35"), GOLD, 12, 10))
 	control.pressed.connect(action)
 	return control
 

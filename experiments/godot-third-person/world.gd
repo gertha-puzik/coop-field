@@ -27,6 +27,7 @@ var atmosphere := Atmosphere.new()
 var room := Room.new()
 var workshop := Workshop.new()
 var entry_menu := EntryMenu.new()
+var joining_valley := false
 var pause_menu := PauseMenu.new()
 var in_workshop := false
 var workshop_spawn := Vector3.ZERO
@@ -78,6 +79,7 @@ func _ready() -> void:
 	pause_menu.workshop_requested.connect(_open_workshop)
 	pause_menu.editor_requested.connect(_open_editor)
 	pause_menu.entry_requested.connect(_show_entry)
+	pause_menu.valley_requested.connect(func() -> void: _enter_location(0))
 	pause_menu.pond_requested.connect(_open_pond)
 	pause_menu.main_visibility_changed.connect(func(open: bool) -> void: hud.visible = open)
 	add_child(pause_menu)
@@ -88,6 +90,19 @@ func _ready() -> void:
 		(water_status.get_parent() as Control).modulate.a = alpha)
 	add_child(entry_menu)
 	entry_menu.enter_requested.connect(_enter_location)
+	entry_menu.cancel_requested.connect(_cancel_valley)
+	room.location_menu_requested.connect(_show_entry)
+	room.connection_status.connect(func(message: String, pending: bool) -> void:
+		if joining_valley:
+			entry_menu.set_connection(message, pending))
+	room.connection_interrupted.connect(func() -> void:
+		joining_valley = true
+		_show_entry()
+		entry_menu._select(0))
+	room.joined.connect(func() -> void:
+		if joining_valley:
+			_hide_entry()
+			room._update_input())
 	entry_menu.editor_requested.connect(func() -> void:
 		_hide_entry()
 		_open_editor())
@@ -99,8 +114,8 @@ func _ready() -> void:
 	_show_entry()
 
 func _show_entry() -> void:
+	pause_menu.overlay.hide()
 	pause_menu.entry_active = true
-	room._show_login(false)
 	entry_menu.set_open(true)
 	entry_menu.refresh_character(player.cat_visual)
 	player.jump_requested = false
@@ -108,18 +123,31 @@ func _show_entry() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func _hide_entry() -> void:
+	pause_menu.overlay.hide()
+	joining_valley = false
+	entry_menu.set_connection("", false)
 	entry_menu.set_open(false)
 	pause_menu.entry_active = false
 	get_tree().paused = false
 
 func _enter_location(selection: int) -> void:
+	if selection == 0 and not room.connected:
+		_show_entry()
+		entry_menu._select(0)
+		joining_valley = true
+		entry_menu.set_connection("Подключение к Долине…", true)
+		room._login()
+		return
 	_hide_entry()
-	match selection:
-		0:
-			room._show_login(not room.connected)
-			room._login()
-		1:
-			_open_workshop()
+	if selection == 1:
+		_open_workshop()
+	else:
+		room._update_input()
+
+func _cancel_valley() -> void:
+	joining_valley = false
+	room.session.disconnect_room()
+	entry_menu.set_connection("", false)
 
 func _open_editor() -> void:
 	_open_workshop()

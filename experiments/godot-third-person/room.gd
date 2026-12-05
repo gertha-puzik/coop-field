@@ -2,6 +2,10 @@ extends CanvasLayer
 
 signal offline_requested(course: bool)
 signal map_received(map: Dictionary, caption: String)
+signal connection_status(text: String, pending: bool)
+signal connection_interrupted
+signal joined
+signal location_menu_requested
 
 const Session = preload("res://session.gd")
 const Valley = preload("res://valley.gd")
@@ -23,9 +27,6 @@ var last_supported := Vector2.ZERO
 var move_elapsed := 0.0
 var was_moving := false
 var jump_sent := false
-var login_overlay := ColorRect.new()
-var login_panel := PanelContainer.new()
-var status := Label.new()
 var chat_panel := PanelContainer.new()
 var chat_log := RichTextLabel.new()
 var message := LineEdit.new()
@@ -42,36 +43,6 @@ func _ready() -> void:
 	_build_ui()
 
 func _build_ui() -> void:
-	add_child(login_overlay)
-	login_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	login_overlay.color = Color("#101711a8")
-	var center := CenterContainer.new()
-	login_overlay.add_child(center)
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	center.add_child(login_panel)
-	login_panel.custom_minimum_size.x = 450
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color("#273326")
-	style.border_color = Color("#ab9b72")
-	style.set_corner_radius_all(14)
-	style.set_border_width_all(1)
-	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
-		style.set_content_margin(side, 22)
-	login_panel.add_theme_stylebox_override("panel", style)
-	var rows := VBoxContainer.new()
-	rows.add_theme_constant_override("separation", 8)
-	login_panel.add_child(rows)
-	var heading := Label.new()
-	heading.text = "Тестовая Долина · онлайн"
-	heading.add_theme_font_size_override("font_size", 22)
-	rows.add_child(heading)
-	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	rows.add_child(status)
-	_button(rows, "Подключиться к Долине", _login)
-	_button(rows, "Тренировочная поляна офлайн", func() -> void: _offline(true))
-	_button(rows, "Закрыть", func() -> void: _show_login(false))
-	login_overlay.hide()
-
 	add_child(chat_panel)
 	chat_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	chat_panel.offset_left = 18
@@ -90,50 +61,32 @@ func _build_ui() -> void:
 	message.focus_entered.connect(_update_input)
 	message.focus_exited.connect(_update_input)
 	chat_panel.hide()
-	move_child(login_overlay, -1)
-
-func _button(parent: Control, caption: String, action: Callable) -> void:
-	var btn := Button.new()
-	btn.text = caption
-	parent.add_child(btn)
-	btn.pressed.connect(action)
 
 func _input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
 		return
 	if event.physical_keycode == KEY_F2:
-		_show_login(not login_overlay.visible)
+		location_menu_requested.emit()
 		get_viewport().set_input_as_handled()
-	elif event.physical_keycode == KEY_ENTER and connected and not login_overlay.visible and not message.has_focus():
+	elif event.physical_keycode == KEY_ENTER and connected and not message.has_focus():
 		message.grab_focus()
 		get_viewport().set_input_as_handled()
 
 func _update_input() -> void:
-	player.input_blocked = login_overlay.visible or message.has_focus()
+	player.input_blocked = message.has_focus()
 	if not get_tree().paused:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if player.input_blocked else Input.MOUSE_MODE_CAPTURED
 
-func _show_login(open: bool) -> void:
-	login_overlay.visible = open
-	if not open:
-		var focused := get_viewport().gui_get_focus_owner()
-		if focused and login_panel.is_ancestor_of(focused):
-			focused.release_focus()
-	_update_input()
-
 func _login() -> void:
-	if connected:
-		_show_login(false)
-		return
 	if not session.connect_saved():
-		status.text = "Войди во вкладке «Аккаунт» обновлённого лаунчера, затем нажми «Подключиться к Долине»."
+		connection_status.emit("Войдите во вкладке «Аккаунт» лаунчера и повторите попытку.", false)
 
 func _offline(course: bool) -> void:
 	session.disconnect_room()
 	_clear_room()
 	atmosphere.use_local_clock()
 	offline_requested.emit(course)
-	_show_login(false)
+	_update_input()
 
 func _clear_room() -> void:
 	connected = false
@@ -149,10 +102,18 @@ func _clear_room() -> void:
 	chat_panel.hide()
 
 func _on_status(text: String) -> void:
-	status.text = text
-	if text.begins_with("Связь потеряна") or text.begins_with("Сессия истекла"):
+	var expired := text.begins_with("Сессия истекла")
+	var lost := text.begins_with("Связь потеряна")
+	if expired or lost:
+		var was_connected := connected
 		_clear_room()
-		call_deferred("_show_login", true)
+		if was_connected:
+			connection_interrupted.emit()
+	connection_status.emit(text, not expired)
+
+func _join_failed(text: String) -> void:
+	session.disconnect_room()
+	connection_status.emit(text, false)
 
 func _on_frame(event: String, data: Variant) -> void:
 	if event == "chatlog" and data is Array:
@@ -161,8 +122,6 @@ func _on_frame(event: String, data: Variant) -> void:
 				_append_chat(row)
 		return
 	if not data is Dictionary:
-		if event == "info":
-			status.text = str(data)
 		return
 	match event:
 		"you":
@@ -184,16 +143,15 @@ func _on_frame(event: String, data: Variant) -> void:
 		"chat":
 			_append_chat(data)
 		"noplace":
-			status.text = "Вход в комнату отклонён (%s)." % data.get("reason", "нет места")
+			_join_failed("Вход в комнату отклонён (%s)." % data.get("reason", "нет места"))
 		"refuse":
-			status.text = str(data.get("text", "Сервер отклонил действие."))
 			if connected:
-				_add_line(status.text)
+				_add_line(str(data.get("text", "Сервер отклонил действие.")))
 
 func _join(data: Dictionary) -> void:
 	var map: Variant = data.get("map")
 	if not map is Dictionary or not map.has("cols") or not map.has("rows"):
-		status.text = "Сервер не прислал карту Долины."
+		_join_failed("Сервер не прислал карту Долины.")
 		return
 	var cats: Array = data.get("cats", [])
 	var own: Dictionary = {}
@@ -202,7 +160,7 @@ func _join(data: Dictionary) -> void:
 			own = cat
 			break
 	if own.is_empty():
-		status.text = "Сервер не прислал позицию вашего персонажа."
+		_join_failed("Сервер не прислал позицию вашего персонажа.")
 		return
 	var identity := own_id
 	_clear_room()
@@ -223,9 +181,9 @@ func _join(data: Dictionary) -> void:
 		_update_cat(cat)
 	atmosphere.sync_room(data.get("atmo", {}))
 	connected = true
-	status.text = "Подключено к общей Долине."
 	chat_panel.show()
-	_show_login(false)
+	_update_input()
+	joined.emit()
 
 func _actor_position(point: Vector2) -> Vector3:
 	var target := terrain.position_at(point)

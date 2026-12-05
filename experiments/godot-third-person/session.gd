@@ -81,7 +81,7 @@ func _process(_delta: float) -> void:
 			if not _joined:
 				_joined = true
 				send_event("join", {"room": "test"})
-			while _socket.get_available_packet_count() > 0:
+			while _socket and _socket.get_available_packet_count() > 0:
 				var packet := _socket.get_packet()
 				if not _socket.was_string_packet():
 					continue
