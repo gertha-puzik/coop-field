@@ -4,6 +4,8 @@ import { DATA_DIR } from './config.js';
 import { writeFileAtomic } from './atomic-file.js';
 import { drainEnergy } from './inventory-store.js';
 import { terrainAt, testMap } from './testmap.js';
+import { SANCTUARY_ID } from './sanctuary.js';
+const sanctuaryDepths = JSON.parse(fs.readFileSync(new URL('./sanctuary-depths.json', import.meta.url), 'utf8'));
 
 const file = path.join(DATA_DIR, 'water-rules.json');
 const limits = {
@@ -46,6 +48,7 @@ export function saveWaterRules(input) {
 export function waterDepthFor(cat, water = testMap.water) {
   const x = cat.fm === 1 && Number.isFinite(cat.fx) ? cat.fx + (cat.freeFoot?.dx ?? .5) : cat.x - .5;
   const y = cat.fm === 1 && Number.isFinite(cat.fy) ? cat.fy + (cat.freeFoot?.dy ?? .95) : cat.y - .5;
+  if (cat.locationId === SANCTUARY_ID) return Number(sanctuaryDepths[Math.floor(y * 5)]?.[Math.floor(x * 5)] ?? 0);
   return terrainAt(water, x, y);
 }
 
