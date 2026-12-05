@@ -60,7 +60,7 @@ export function spawnOverview() {
   const state = readSpawnState();
   return { ...state, defaultLimit: DEFAULT_LIMIT, maxLimit: MAX_LIMIT,
     items: [...availableItems()].map(([id, name]) => ({ id, name })),
-    locations: locationCatalogue() };
+    locations: locationCatalogue(true) };
 }
 
 function findPoint(occupied) {

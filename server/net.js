@@ -1,3 +1,4 @@
+import { SANCTUARY_ID } from "./sanctuary.js";
 import { tickWaterEnergy } from "./water.js";
 import { checkpointStats, trainActiveSkills, flushSkillTraining } from './inventory-store.js';
 import { handleInventoryHttp } from './inventory-http.js';
@@ -149,7 +150,7 @@ function dispatchMessage(ws, raw) {
   else if (event === EV.FREEMOVE) freeMove(ws, payload || {});
   else if (event === EV.CELLSYNC) cellsync(ws, payload || {});
   else if (event === EV.JUMP) jump(ws, payload || {});
-  else if (event === EV.SETMAP) setMap(ws, payload || {});
+  else if (event === EV.SETMAP && locationFromRoom(ws.room?.code) !== SANCTUARY_ID) setMap(ws, payload || {});
   else if (event === EV.ROOMS) roomsInfo(ws, payload || {});
   else if (event === EV.AUTH) {
     Promise.resolve(handleAuthFrame(ws, payload || {}, ws.clientIp || "0")).catch((e) => {
@@ -547,6 +548,10 @@ export function startServer() {
   wss.on("connection", (ws, req) => {
     ws.isAlive = true;
     ws.hbMisses = 0;
+    // Browser WebSocket APIs cannot supply this header. The cookie continues
+    // to authenticate the player; the header only selects the native client.
+    ws.wanderpawsNative = req.headers["x-wanderpaws-client"] === "godot" &&
+      req.headers["sec-fetch-mode"] !== "websocket";
     handshake(ws, req); // назначает ws.clientIp (loopback+XFF → реальный адрес)
     const ip = ws.clientIp || String(req.socket.remoteAddress || "0");
     let counted = false;
