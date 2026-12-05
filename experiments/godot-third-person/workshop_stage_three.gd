@@ -17,6 +17,10 @@ var shadow := CheckButton.new()
 var shelter := CheckButton.new()
 var zone_controls := VBoxContainer.new()
 var zone_kind := OptionButton.new()
+var zone_effect_label: Label
+var shelter_effects := VBoxContainer.new()
+var shelter_energy := SpinBox.new()
+var shelter_comfort := SpinBox.new()
 var dimensions: Array[SpinBox] = []
 var template_name := LineEdit.new()
 var template_picker := OptionButton.new()
@@ -49,11 +53,21 @@ func build(host: CanvasLayer, properties: VBoxContainer, panel: VBoxContainer) -
 	for label in Physics.ZONE_LABELS:
 		zone_kind.add_item(label)
 	zone_controls.add_child(zone_kind)
+	zone_kind.item_selected.connect(func(_index: int) -> void:
+		dimensions[3].set_value_no_signal(1.0)
+		shelter_energy.set_value_no_signal(0.0)
+		shelter_comfort.set_value_no_signal(0.0)
+		_sync_zone_effects())
 	for label in ["Ширина, м", "Высота, м", "Длина, м", "Сила эффекта"]:
 		var spin := SpinBox.new()
 		var effect := dimensions.size() == 3
 		editor._number(zone_controls, label, spin, -3.0 if effect else 0.2, 3.0 if effect else 56.0, 0.1, 1.0 if effect else 3.0)
 		dimensions.append(spin)
+	zone_effect_label = zone_controls.get_child(dimensions[3].get_index() - 1)
+	zone_controls.add_child(shelter_effects)
+	editor._number(shelter_effects, "Энергия в покое, ед./с", shelter_energy, 0.0, 3.0, 0.1, 0.0)
+	editor._number(shelter_effects, "Комфорт, п. п./с", shelter_comfort, -3.0, 3.0, 0.1, 0.0)
+	_sync_zone_effects()
 	editor._button(zone_controls, "Применить к выбранной зоне", _save_zone)
 	zone_controls.hide()
 
@@ -86,8 +100,12 @@ func sync() -> void:
 	if volume:
 		var zone := Physics.clean_zone(object.zone)
 		zone_kind.select(Physics.ZONES.find(zone.type))
+		_sync_zone_effects()
 		for i in dimensions.size():
 			dimensions[i].set_value_no_signal(zone[["width", "height", "length", "strength"][i]])
+		shelter_energy.set_value_no_signal(zone.get("energy_rate", 0.0))
+		shelter_comfort.set_value_no_signal(zone.get("comfort_rate", 0.0))
+	_sync_zone_effects()
 	if not model_controls.visible:
 		return
 	var settings := Physics.profile(editor.layout, object if scope.selected == 0 else {}, _model(object))
@@ -117,9 +135,22 @@ func _write_profile(settings: Dictionary) -> void:
 	editor._objects_edited()
 	editor._select_primary(editor.selected_index)
 
+func _sync_zone_effects() -> void:
+	var kind: String = Physics.ZONES[zone_kind.selected]
+	var labels := {"comfort": "Комфорт, п. п./с", "rest": "Энергия в покое, ед./с", "sound": "Интенсивность ветра", "camera": "Дистанция камеры (1 = +20%)"}
+	zone_effect_label.text = labels.get(kind, "")
+	zone_effect_label.visible = labels.has(kind)
+	dimensions[3].visible = zone_effect_label.visible
+	dimensions[3].min_value = 0.0 if kind in ["rest", "sound"] else -3.0
+	shelter_effects.visible = kind == "shelter"
+
 func zone_settings() -> Dictionary:
-	return {"type": Physics.ZONES[zone_kind.selected], "width": dimensions[0].value,
+	var settings := {"type": Physics.ZONES[zone_kind.selected], "width": dimensions[0].value,
 		"height": dimensions[1].value, "length": dimensions[2].value, "strength": dimensions[3].value}
+	if settings.type == "shelter":
+		settings.energy_rate = shelter_energy.value
+		settings.comfort_rate = shelter_comfort.value
+	return settings
 
 func add_zone(point: Vector2) -> void:
 	if editor.layout.objects.size() >= editor.MAX_OBJECTS:

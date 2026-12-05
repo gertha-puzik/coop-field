@@ -196,6 +196,9 @@ func gameplay_at(point: Vector3) -> Dictionary:
 			continue
 		var zone: Dictionary = volume.get_meta("gameplay_zone")
 		result[zone.type] = zone.strength
+		if zone.type == "shelter":
+			result.shelter_energy = zone.get("energy_rate", 0.0)
+			result.shelter_comfort = zone.get("comfort_rate", 0.0)
 	return result
 
 func _remove_workshop_object(node: Node3D) -> void:
@@ -282,12 +285,14 @@ func _prepare_rounded_shores() -> void:
 					wet_counts[corner] = int(wet_counts.get(corner, 0)) + 1
 	# Blend the four incident tiles at shared vertices, then intersect each ground
 	# triangle with the water plane. Both sides use the same shoreline vertices.
-	var bank_heights := [0.0, 0.04, -0.01, -0.075]
 	for corner: Vector2i in wet_counts:
 		var count: int = wet_counts[corner]
 		if count == 4:
 			continue
-		_shore_vertices[corner] = bank_heights[count]
+		var coverage := float(count) * 4.0
+		for offset: Vector2i in [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]:
+			coverage += float(wet_counts.get(corner + offset, 0))
+		_shore_vertices[corner] = (16.0 - coverage) * 0.009
 		for offset: Vector2i in offsets:
 			_shore_tiles[corner - offset] = true
 	for tile: Vector2i in _shore_tiles:
@@ -329,10 +334,10 @@ func is_near_water(point: Vector2, radius: float) -> bool:
 			return true
 	return depth_at(point) > 0
 
-func pond_component(point: Vector2) -> Dictionary:
+func pond_component(point: Vector2, edited_depths: Dictionary = {}) -> Dictionary:
 	var start := Vector2i((point * SUBDIVISIONS).floor())
 	var result := {}
-	if _painted_depth(point) == 0:
+	if _edited_depth(start, point, edited_depths) == 0:
 		return result
 	var queue: Array[Vector2i] = [start]
 	result[start] = true
@@ -343,10 +348,35 @@ func pond_component(point: Vector2) -> Dictionary:
 		for direction: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
 			var next := tile + direction
 			var position := (Vector2(next) + Vector2(0.5, 0.5)) / SUBDIVISIONS
-			if not result.has(next) and _has_ground(position) and _painted_depth(position) > 0:
+			if not result.has(next) and _has_ground(position) and _edited_depth(next, position, edited_depths) > 0:
 				result[next] = true
 				queue.append(next)
 	return result
+
+func _edited_depth(tile: Vector2i, point: Vector2, edited_depths: Dictionary) -> int:
+	if not edited_depths.is_empty():
+		var key := "%d,%d" % [tile.x, tile.y]
+		if edited_depths.has(key):
+			return int(edited_depths[key])
+	return _painted_depth(point)
+
+func water_levels_after_erase(detail: Dictionary) -> Dictionary:
+	var levels := {}
+	for key: String in map.get("pond_levels", {}):
+		var parts := key.split(",")
+		var start := (Vector2(float(parts[0]), float(parts[1])) + Vector2.ONE * 0.5) / SUBDIVISIONS
+		var remaining := pond_component(start)
+		for tile: Vector2i in remaining.keys():
+			if detail.get("%d,%d" % [tile.x, tile.y], -1) == 0:
+				remaining.erase(tile)
+		while not remaining.is_empty():
+			var tile: Vector2i = remaining.keys()[0]
+			var point := (Vector2(tile) + Vector2.ONE * 0.5) / SUBDIVISIONS
+			var component := pond_component(point, detail)
+			levels["%d,%d" % [tile.x, tile.y]] = map.pond_levels[key]
+			for member in component:
+				remaining.erase(member)
+	return levels
 
 func _prepare_water_levels() -> void:
 	var assigned := {}
@@ -378,36 +408,67 @@ func _painted_depth(point: Vector2) -> int:
 	var center := (Vector2(tile) + Vector2(0.5, 0.5)) / SUBDIVISIONS
 	return int(detail) if detail != null else clampi(roundi(_level(center, water)), 0, 4)
 
-static func paint_water(detail: Dictionary, outline: PackedVector2Array, depth: int, size: Vector2i) -> bool:
+static func paint_water(detail: Dictionary, outline: PackedVector2Array, depth: int, size: Vector2i, source: Node3D = null) -> bool:
 	if outline.size() < 3:
 		return false
-	var bounds := Rect2(outline[0], Vector2.ZERO)
-	for point in outline:
+	# Round corners before rasterizing the contour, including eraser strokes.
+	var rounded := outline
+	for _pass_index in 3:
+		var smoothed := PackedVector2Array()
+		for index in rounded.size():
+			var start := rounded[index]
+			var finish := rounded[(index + 1) % rounded.size()]
+			smoothed.append(start.lerp(finish, 0.25))
+			smoothed.append(start.lerp(finish, 0.75))
+		rounded = smoothed
+	var bounds := Rect2(rounded[0], Vector2.ZERO)
+	for point in rounded:
 		bounds = bounds.expand(point)
-	var first := Vector2i((bounds.position * SUBDIVISIONS).floor()).max(Vector2i.ZERO)
-	var end := Vector2i((bounds.end * SUBDIVISIONS).ceil()).min(size * SUBDIVISIONS)
+	var first := maxi(0, floori(bounds.position.y * SUBDIVISIONS))
+	var end := mini(size.y * SUBDIVISIONS, ceili(bounds.end.y * SUBDIVISIONS))
 	var changed := false
-	for y in range(first.y, end.y):
-		for x in range(first.x, end.x):
-			var sample := Vector2(x + 0.5, y + 0.5) / SUBDIVISIONS
-			if Geometry2D.is_point_in_polygon(sample, outline):
+	for y in range(first, end):
+		var sample_y := (float(y) + 0.5) / SUBDIVISIONS
+		var crossings := PackedFloat32Array()
+		for index in rounded.size():
+			var start := rounded[index]
+			var finish := rounded[(index + 1) % rounded.size()]
+			if (start.y > sample_y) != (finish.y > sample_y):
+				crossings.append(lerpf(start.x, finish.x, (sample_y - start.y) / (finish.y - start.y)))
+		crossings.sort()
+		for index in range(0, crossings.size() - 1, 2):
+			var left := maxi(0, ceili(crossings[index] * SUBDIVISIONS - 0.5))
+			var right := mini(size.x * SUBDIVISIONS, ceili(crossings[index + 1] * SUBDIVISIONS - 0.5))
+			for x in range(left, right):
 				var key := "%d,%d" % [x, y]
-				changed = changed or detail.get(key, -1) != depth
-				detail[key] = depth
+				var previous := int(detail.get(key, 0))
+				if source != null and not detail.has(key):
+					previous = source._painted_depth(Vector2((float(x) + 0.5) / SUBDIVISIONS, sample_y))
+				var next := 0 if depth == 0 else maxi(previous, depth)
+				if previous != next:
+					detail[key] = next
+					changed = true
 	return changed
 
 func _shore_heights(corners: Array, center: Vector2, bed: float) -> Array:
-	var high := _level(center, elevation) * LIFT
 	var quarter := 0.5 / SUBDIVISIONS
 	var heights := []
 	for corner: Vector2 in corners:
-		var height := bed
+		var total := 0.0
+		var count := 0
 		for offset: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
 			var sample := corner + offset * quarter
-			if _painted_depth(sample) == 0 and _has_ground(sample):
-				height = high
-				break
-		heights.append(height)
+			if not _has_ground(sample):
+				continue
+			if not decorative_assets:
+				if _painted_depth(sample) == 0:
+					total = _level(center, elevation) * LIFT
+					count = 1
+					break
+				continue
+			total += _bed_height(sample)
+			count += 1
+		heights.append(total / count if count > 0 else bed)
 	return heights
 
 func supports(point: Vector2) -> bool:

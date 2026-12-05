@@ -82,4 +82,4 @@ jobs:
           gh release create "wanderpaws-preview-v$version" "$RUNNER_TEMP"/wanderpaws/*.zip \
             --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Wanderpaws · тестовая сборка v$version" \
-            --notes "Масштаб объектов от 0,1 до 100. В Scatter Brush для каждой модели можно настроить случайный размер в режимах «Диапазон», «От» и «До»."
+            --notes "Ползунки масштаба и поворота, настройки эффектов зон, скруглённые берега и вложенные глубины. Очистка локации запрашивает подтверждение и сохраняет окружение."

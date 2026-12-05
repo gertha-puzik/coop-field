@@ -30,6 +30,12 @@ static func clean_zone(raw: Variant) -> Dictionary:
 		if not (value is float or value is int) or not is_finite(float(value)):
 			return {}
 		result[key] = clampf(float(value), 0.2, 56.0) if key != "strength" else clampf(float(value), -3.0, 3.0)
+	if result.type == "shelter":
+		for key in ["energy_rate", "comfort_rate"]:
+			var value: Variant = raw.get(key, 0.0)
+			if not (value is float or value is int) or not is_finite(float(value)):
+				return {}
+			result[key] = clampf(float(value), 0.0 if key == "energy_rate" else -3.0, 3.0)
 	return result
 
 static func profile(layout: Dictionary, object: Dictionary, model: String) -> Dictionary:

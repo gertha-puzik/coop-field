@@ -37,6 +37,8 @@ var map_title := Label.new()
 var width_input := SpinBox.new()
 var height_input := SpinBox.new()
 var resize_confirm := ConfirmationDialog.new()
+var clear_confirm := ConfirmationDialog.new()
+var transform_slider_dragging := false
 var pending_size := Vector2i.ZERO
 var category_buttons: Array[Button] = []
 var undo: Array[Dictionary] = []
@@ -75,6 +77,9 @@ var scale_box := SpinBox.new()
 var note := Label.new()
 var water_depth := SpinBox.new()
 var water_controls := VBoxContainer.new()
+var water_lasso_controls := VBoxContainer.new()
+var water_level_controls := VBoxContainer.new()
+var water_erase := CheckButton.new()
 var lasso_overlay := Control.new()
 var lasso_points := PackedVector2Array()
 var lasso_screen := PackedVector2Array()
@@ -167,7 +172,13 @@ func _ready() -> void:
 	tools.add_child(views)
 	_button(tools, "Отмена", _undo)
 	_button(tools, "Повтор", _redo)
-	_button(tools, "Очистить локацию", _clear_location)
+	_button(tools, "Очистить локацию", func() -> void: clear_confirm.popup_centered(Vector2i(500, 170)))
+	add_child(clear_confirm)
+	clear_confirm.title = "Очистить локацию"
+	clear_confirm.dialog_text = "Вы точно хотите очистить локацию?\nРельеф, вода и объекты будут удалены. Окружение сохранится."
+	clear_confirm.ok_button_text = "Очистить"
+	clear_confirm.cancel_button_text = "Отмена"
+	clear_confirm.confirmed.connect(_clear_location)
 	_button(tools, "Импорт JSON", func() -> void: _pick_file(true))
 	_button(tools, "Экспорт JSON", func() -> void: _pick_file(false))
 	_button(tools, "Тестировать", func() -> void: set_editing(false))
@@ -284,7 +295,11 @@ func _ready() -> void:
 	resize_confirm.confirmed.connect(func() -> void: _resize_map(pending_size))
 	_sync_size()
 	brushes.add_child(water_controls)
-	_number(water_controls, "Глубина воды · 0 — суша", water_depth, 0.0, 4.0, 1.0, 1.0)
+	water_controls.add_child(water_lasso_controls)
+	_number(water_lasso_controls, "Глубина воды", water_depth, 1.0, 4.0, 1.0, 1.0)
+	water_erase.text = "Стереть воду лассо"
+	water_erase.toggled.connect(func(enabled: bool) -> void: water_depth.editable = not enabled)
+	water_lasso_controls.add_child(water_erase)
 	water_controls.hide()
 	brushes.add_child(sculpt_controls)
 	_number(sculpt_controls, "Радиус, м", brush_radius, 0.35, 12.0, 0.05, 2.5)
@@ -302,7 +317,8 @@ func _ready() -> void:
 		layout.auto_stone = enabled
 		terrain.apply_surface_samples(layout.get("surface_samples", {}))
 		recovery_clock.start())
-	_number(water_controls, "Смещение глади, м", water_level, -2.0, 0.06, 0.01, 0.0)
+	water_controls.add_child(water_level_controls)
+	_number(water_level_controls, "Смещение глади, м", water_level, -2.0, 0.06, 0.01, 0.0)
 	scatter_button.text = "Настройка и предпросмотр кисти"
 	scatter_button.pressed.connect(_open_scatter_window)
 	brushes.add_child(scatter_button)
@@ -351,10 +367,10 @@ func _ready() -> void:
 	object_scroll.add_child(palette)
 	category.select(1)
 	_refresh_palette()
-	_number(brushes, "Поворот Y, °", angle, -180.0, 180.0, 1.0, 0.0)
+	_transform_number(brushes, "Поворот Y, °", angle, -180.0, 180.0, 1.0, 0.0)
 	brushes.add_child(rotation_panel)
-	_number(rotation_panel, "Поворот X, °", pitch_angle, -180.0, 180.0, 1.0, 0.0)
-	_number(rotation_panel, "Поворот Z, °", roll_angle, -180.0, 180.0, 1.0, 0.0)
+	_transform_number(rotation_panel, "Поворот X, °", pitch_angle, -180.0, 180.0, 1.0, 0.0)
+	_transform_number(rotation_panel, "Поворот Z, °", roll_angle, -180.0, 180.0, 1.0, 0.0)
 	var step_picker := OptionButton.new()
 	step_picker.add_item("Свободный поворот", 0)
 	for degrees in [15, 45, 90]:
@@ -367,7 +383,7 @@ func _ready() -> void:
 	rotation_panel.hide()
 	pitch_angle.value_changed.connect(func(_value: float) -> void: _apply_properties())
 	roll_angle.value_changed.connect(func(_value: float) -> void: _apply_properties())
-	_number(brushes, "Размер", scale_box, Kit.MIN_SCALE, Kit.MAX_SCALE, 0.01, 1.0)
+	_transform_number(brushes, "Размер", scale_box, Kit.MIN_SCALE, Kit.MAX_SCALE, 0.01, 1.0)
 	angle.value_changed.connect(func(_value: float) -> void: _apply_properties())
 	scale_box.value_changed.connect(func(_value: float) -> void: _apply_properties())
 	var selection_tools := HFlowContainer.new()
@@ -461,12 +477,14 @@ func _select_mode() -> void:
 	elif cliff_controls.visible:
 		note.text = "ЛКМ — поставить уступ. Ширину, высоту и поворот можно задать до установки."
 	water_controls.visible = _tool() in [WATER_LASSO, WATER_LEVEL]
+	water_lasso_controls.visible = _tool() == WATER_LASSO
+	water_level_controls.visible = _tool() == WATER_LEVEL
 	if _tool() == ZONE_TOOL:
 		note.text = "Выберите тип и размеры зоны. ЛКМ по карте — разместить."
 	elif _tool() == WATER_LEVEL:
 		note.text = "Задайте смещение глади, затем щёлкните по нужному водоёму."
 	elif water_controls.visible:
-		note.text = "Выберите глубину и обведите участок удерживая ЛКМ. Глубина 0 убирает воду."
+		note.text = "Обведите участок с зажатой ЛКМ. Большая глубина углубляет воду. Переключатель включает стирание."
 	_clear_selection()
 
 func _open_scatter_window() -> void:
@@ -839,6 +857,23 @@ func _number(list: VBoxContainer, caption: String, input: SpinBox, low: float, h
 	input.value = value
 	list.add_child(input)
 
+func _transform_number(list: VBoxContainer, caption: String, input: SpinBox, low: float, high: float, step: float, value: float) -> void:
+	_number(list, caption, input, low, high, step, value)
+	var row := HBoxContainer.new()
+	list.remove_child(input)
+	list.add_child(row)
+	var slider := HSlider.new()
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.tooltip_text = caption
+	row.add_child(slider)
+	row.add_child(input)
+	input.share(slider)
+	slider.drag_started.connect(func() -> void: transform_slider_dragging = true)
+	slider.drag_ended.connect(func(changed: bool) -> void:
+		transform_slider_dragging = false
+		if changed:
+			_apply_properties())
+
 func _button(list: Container, caption: String, action: Callable) -> void:
 	var button := Button.new()
 	button.text = caption
@@ -1144,15 +1179,18 @@ func _draw_lasso() -> void:
 		return
 	var outline := lasso_screen.duplicate()
 	outline.append(outline[0])
-	lasso_overlay.draw_polyline(outline, Color("#72e0fb"), 2.0, true)
+	lasso_overlay.draw_polyline(outline, Color("#ff987c") if water_erase.button_pressed else Color("#72e0fb"), 2.0, true)
 
 func _finish_lasso() -> void:
 	var detail: Dictionary = layout.water_detail.duplicate()
-	if Valley.paint_water(detail, lasso_points, int(water_depth.value), _map_size()):
+	var depth := 0 if water_erase.button_pressed else int(water_depth.value)
+	if Valley.paint_water(detail, lasso_points, depth, _map_size(), terrain):
 		_remember()
+		if depth == 0 and not layout.get("pond_levels", {}).is_empty():
+			layout.pond_levels = terrain.water_levels_after_erase(detail)
 		layout.water_detail = detail
 		layout_changed.emit(layout)
-		note.text = "Область обновлена · глубина %d/4." % int(water_depth.value)
+		note.text = "Вода в области удалена." if depth == 0 else "Область обновлена · глубина %d/4." % depth
 	else:
 		note.text = "Обведите область удерживая ЛКМ, затем отпустите кнопку."
 	_cancel_lasso()
@@ -1164,7 +1202,7 @@ func _cancel_lasso() -> void:
 	lasso_overlay.queue_redraw()
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not active or scatter_window.visible:
+	if not active or scatter_window.visible or clear_confirm.visible:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
@@ -1604,7 +1642,7 @@ func _delete_selected() -> void:
 	note.text = "Удалено объектов: %d." % indexes.size()
 
 func _apply_properties() -> void:
-	if syncing_properties or selected_index < 0:
+	if syncing_properties or transform_slider_dragging or selected_index < 0:
 		return
 	_remember()
 	layout.objects[selected_index].s = scale_box.value
@@ -1691,7 +1729,9 @@ func _clear_location() -> void:
 	_cancel_stroke()
 	_clear_selection()
 	_remember()
+	var environment: Dictionary = layout.environment
 	layout = _empty_layout(_map_size())
+	layout.environment = environment
 	layout.bare = true
 	_sync_environment()
 	layout_changed.emit(layout)

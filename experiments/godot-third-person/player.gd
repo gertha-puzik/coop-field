@@ -188,7 +188,9 @@ func _walk(input: Vector2, delta: float, run_requested := false) -> void:
 	water_depth = current_depth if submerged else 0
 	swimming = water_rules != null and water_rules.can_swim(water_depth)
 	if local_stats:
-		local_stats.tick_zone(delta, float(zone_effects.get("comfort", 0.0)), float(zone_effects.get("rest", 0.0)) if not wants_motion and not swimming and is_on_floor() else 0.0)
+		var comfort_rate := float(zone_effects.get("comfort", 0.0)) + float(zone_effects.get("shelter_comfort", 0.0))
+		var rest_rate := maxf(float(zone_effects.get("rest", 0.0)), float(zone_effects.get("shelter_energy", 0.0)))
+		local_stats.tick_zone(delta, comfort_rate, rest_rate if not wants_motion and not swimming and is_on_floor() else 0.0)
 	if local_stats and water_rules:
 		local_stats.tick_water(delta, water_depth, water_rules.values)
 	var factor := movement_speed_factor(water_depth)
