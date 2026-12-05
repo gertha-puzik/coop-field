@@ -39,6 +39,9 @@ var blend_duration := 0.0
 var blend_skeleton: Skeleton3D
 var blend_from: Array[Transform3D] = []
 var walk_rate := 1.0
+var mouth_rig: Node3D
+var mouth_skeleton: Skeleton3D
+var mouth_bone := -1
 
 func _process(delta: float) -> void:
 	if not is_instance_valid(blend_player) or not shared_clips.has(active_pose):
@@ -366,3 +369,22 @@ func _save_pose(bytes: PackedByteArray, pose: Pose) -> Error:
 	if result != OK:
 		DirAccess.remove_absolute(pending)
 	return result
+
+func mouth_point() -> Vector3:
+	var rig: Node3D = idle_rig
+	if not shared_clips.has(active_pose):
+		match active_pose:
+			Pose.WALK: rig = walk_rig
+			Pose.RUN: rig = run_rig
+			Pose.SIT: rig = sit_rig
+	if is_instance_valid(rig) and rig != mouth_rig:
+		mouth_rig = rig
+		var skeletons := rig.find_children("*", "Skeleton3D", true, false)
+		mouth_skeleton = skeletons[0] if not skeletons.is_empty() else null
+		mouth_bone = mouth_skeleton.find_bone("head_01") if mouth_skeleton else -1
+		if mouth_bone < 0 and mouth_skeleton:
+			mouth_bone = mouth_skeleton.find_bone("head")
+	if is_instance_valid(mouth_skeleton) and mouth_bone >= 0:
+		var pose := mouth_skeleton.get_bone_global_pose(mouth_bone)
+		return mouth_skeleton.to_global(pose.origin) - global_basis.z.normalized() * 0.035
+	return to_global(Vector3(0.0, 0.34, -0.3))

@@ -6,6 +6,7 @@ signal connection_interrupted
 signal joined
 signal location_menu_requested
 
+const Inventory = preload("res://room_inventory.gd")
 const Session = preload("res://session.gd")
 const Valley = preload("res://valley.gd")
 const Player = preload("res://player.gd")
@@ -17,6 +18,7 @@ var player: Player
 var atmosphere: Node3D
 var terrain: Valley
 var session := Session.new()
+var inventory := Inventory.new()
 var actors := Node3D.new()
 var peers: Dictionary = {}
 var own_id := ""
@@ -40,6 +42,8 @@ func _ready() -> void:
 	session.received.connect(_on_frame)
 	session.status_changed.connect(_on_status)
 	_build_ui()
+	add_child(inventory)
+	inventory.build(self)
 
 func _build_ui() -> void:
 	add_child(chat_panel)
@@ -64,15 +68,17 @@ func _build_ui() -> void:
 func _input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
 		return
-	if event.physical_keycode == KEY_F2:
+	if connected and not message.has_focus() and inventory.handle_key(event.physical_keycode):
+		get_viewport().set_input_as_handled()
+	elif event.physical_keycode == KEY_F2:
 		location_menu_requested.emit()
 		get_viewport().set_input_as_handled()
-	elif event.physical_keycode == KEY_ENTER and connected and not message.has_focus():
+	elif event.physical_keycode == KEY_ENTER and connected and not message.has_focus() and not inventory.panel.visible:
 		message.grab_focus()
 		get_viewport().set_input_as_handled()
 
 func _update_input() -> void:
-	player.input_blocked = message.has_focus()
+	player.input_blocked = message.has_focus() or inventory.panel.visible
 	if not get_tree().paused:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if player.input_blocked else Input.MOUSE_MODE_CAPTURED
 
@@ -88,6 +94,7 @@ func leave_room() -> void:
 	_update_input()
 
 func _clear_room() -> void:
+	inventory.stop()
 	connected = false
 	own_id = ""
 	was_moving = false
@@ -180,6 +187,7 @@ func _join(data: Dictionary) -> void:
 		_update_cat(cat)
 	atmosphere.sync_room(data.get("atmo", {}))
 	connected = true
+	inventory.start()
 	chat_panel.show()
 	_update_input()
 	joined.emit()

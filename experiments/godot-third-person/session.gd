@@ -59,6 +59,12 @@ func _schedule_retry() -> void:
 	var message := "Связь потеряна. Переподключение…" if _received_field else "Вход выполнен, но комната не ответила по WebSocket. Повторяем…"
 	status_changed.emit(message)
 
+func inventory_request(http: HTTPRequest, path: String, method := HTTPClient.METHOD_GET, data := {}) -> Error:
+	if _cookie.is_empty() or not path.begins_with("/cfg/inventory"):
+		return ERR_UNAUTHORIZED
+	var headers := PackedStringArray(["Cookie: " + _cookie, "Origin: " + _origin, "Content-Type: application/json"])
+	return http.request(_origin + path, headers, method, JSON.stringify(data) if method == HTTPClient.METHOD_POST else "")
+
 func send_event(event: String, payload: Dictionary) -> void:
 	if _socket and _socket.get_ready_state() == WebSocketPeer.STATE_OPEN:
 		_socket.send_text(JSON.stringify([event, payload]))

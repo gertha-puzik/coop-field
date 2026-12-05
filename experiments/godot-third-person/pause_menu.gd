@@ -244,6 +244,9 @@ func _input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 	if not event.pressed or event.echo:
 		return
+	if not overlay.visible and room.connected and room.inventory.panel.visible:
+		room.inventory.toggle(false)
+		return
 	if not overlay.visible:
 		player.jump_requested = false
 		get_tree().paused = true
