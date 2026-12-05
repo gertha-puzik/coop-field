@@ -19,6 +19,7 @@ const SUBDIVISIONS := 5
 
 var decorative_assets := false
 var workshop_nodes: Dictionary = {}
+var _object_cache := {}
 var _object_index := -1
 var map: Dictionary
 var paint: Image
@@ -63,15 +64,7 @@ func build(source: Dictionary = {}) -> Vector3:
 	_build_terrain()
 	if not map.get("bare", false):
 		_scatter()
-	var objects: Array = map.get("objects", [])
-	for index in range(objects.size()):
-		_object_index = index
-		var object: Dictionary = objects[index]
-		_add_object(object)
-		var placed: Node3D = workshop_nodes.get(index)
-		if placed:
-			placed.rotation_degrees.x = float(object.get("pitch", 0))
-			placed.rotation_degrees.z = float(object.get("roll", 0))
+	sync_objects(map)
 	var spawns: Array = map.get("spawns", []).duplicate()
 	spawns.reverse() # Begin at the archived spawn nearest the raised terrain.
 	for spawn in spawns:
@@ -86,6 +79,50 @@ func build(source: Dictionary = {}) -> Vector3:
 			if _has_ground(at):
 				return position_at(at)
 	return Vector3(0, 1, 0)
+
+func sync_objects(source: Dictionary) -> void:
+	map = source
+	var retained := {}
+	workshop_nodes.clear()
+	var objects: Array = source.get("objects", [])
+	for index in range(objects.size()):
+		_object_index = index
+		var object: Dictionary = objects[index]
+		var id := str(object.get("editor_id", "slot:%d" % index))
+		var cached: Dictionary = _object_cache.get(id, {})
+		var placed: Node3D = cached.get("node")
+		var properties := object.duplicate()
+		properties.erase("group_id")
+		if not is_instance_valid(placed) or cached.get("data") != properties:
+			_remove_workshop_object(placed)
+			_add_object(object)
+			placed = workshop_nodes.get(index)
+			if not is_instance_valid(placed):
+				continue
+			placed.rotation_degrees.x = float(object.get("pitch", 0))
+			placed.rotation_degrees.z = float(object.get("roll", 0))
+			properties = object.duplicate(true)
+			properties.erase("group_id")
+			cached = {"node": placed, "data": properties, "index": index}
+		elif cached.index != index:
+			var bodies := placed.find_children("*", "CollisionObject3D", true, false)
+			if placed is CollisionObject3D:
+				bodies.append(placed)
+			for body: CollisionObject3D in bodies:
+				if body.has_meta("workshop_index"):
+					body.set_meta("workshop_index", index)
+			cached.index = index
+		workshop_nodes[index] = placed
+		retained[id] = cached
+	for id in _object_cache:
+		if not retained.has(id):
+			_remove_workshop_object(_object_cache[id].node)
+	_object_cache = retained
+
+func _remove_workshop_object(node: Node3D) -> void:
+	if is_instance_valid(node):
+		node.get_parent().remove_child(node)
+		node.queue_free()
 
 func position_at(point: Vector2) -> Vector3:
 	return _point(point, ground_height(point) + 0.04)

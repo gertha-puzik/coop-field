@@ -17,7 +17,7 @@ static func box(fill: Color, edge: Color, radius := 13, margin := 10) -> StyleBo
 static func create() -> Theme:
 	var theme := Theme.new()
 	theme.default_font_size = 17
-	for type in [&"Label", &"Button", &"OptionButton", &"CheckButton", &"LineEdit", &"PopupMenu", &"RichTextLabel"]:
+	for type in [&"Label", &"Button", &"OptionButton", &"CheckButton", &"CheckBox", &"LineEdit", &"PopupMenu", &"RichTextLabel"]:
 		theme.set_color("font_color", type, GOLD)
 		theme.set_color("font_hover_color", type, Color("#fff0c9"))
 		theme.set_color("font_pressed_color", type, Color("#231f13"))

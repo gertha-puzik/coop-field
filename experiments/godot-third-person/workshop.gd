@@ -8,7 +8,7 @@ const Preview = preload("res://kit_preview.gd")
 const Kit = preload("res://kit_catalog.gd")
 const TerrainPreview = preload("res://terrain_preview.gd")
 const Sculpt = preload("res://terrain_sculpt.gd")
-const SelectionWire = preload("res://selection_wire.gd")
+const Olive = preload("res://olive_theme.gd")
 const Valley = preload("res://valley.gd")
 const SAVE_PATH := "user://workshop-map.json"
 const WIDTH := 26
@@ -71,11 +71,16 @@ var stroke_changed := false
 var camera := Camera3D.new()
 var active := false
 var selected_index := -1
+var selected_indices: Array[int] = []
+var locked_layers := {}
+var layer_controls := {}
+var selection_shapes: Array[Dictionary] = []
+var movement_origins := {}
 var dragging := false
 var drag_start := Vector2.ZERO
 var drag_offset := Vector2.ZERO
 var selected_node: Node3D
-var selection_wires: Array[MeshInstance3D] = []
+
 var position_fields: Array[SpinBox] = []
 var position_panel := VBoxContainer.new()
 var terrain: Node3D
@@ -89,13 +94,14 @@ var reverse_library := false
 func _ready() -> void:
 	layer = 8
 	layout = _load_layout()
+	_normalize_ids(layout)
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.size = HEIGHT * Valley.CELL * 1.7
 	camera.h_offset = 3.5
 	camera.v_offset = -5.8
 	camera.environment = Environment.new()
 	camera.environment.background_mode = Environment.BG_COLOR
-	camera.environment.background_color = Color("#1b2130")
+	camera.environment.background_color = Color("#22271b")
 	camera.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	camera.environment.ambient_light_color = Color("#e0e7f1")
 	camera.environment.ambient_light_energy = 0.62
@@ -105,8 +111,10 @@ func _ready() -> void:
 	lasso_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	lasso_overlay.draw.connect(_draw_lasso)
 	lasso_overlay.draw.connect(_draw_terrain_tool)
+	lasso_overlay.draw.connect(_draw_selection_contour)
 	lasso_overlay.draw.connect(_draw_axis_handles)
 	add_child(panel)
+	panel.theme = Olive.create()
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
@@ -150,14 +158,29 @@ func _ready() -> void:
 		var layer_toggle := CheckButton.new()
 		layer_toggle.text = layer_name
 		layer_toggle.button_pressed = true
-		layers.add_child(layer_toggle)
+		var layer_row := HBoxContainer.new()
+		layers.add_child(layer_row)
+		layer_row.add_child(layer_toggle)
+		var lock := CheckBox.new()
+		lock.tooltip_text = "Заблокировать группу «%s»" % layer_name
+		lock.text = "🔒"
+		layer_row.add_child(lock)
+		layer_controls[layer_name] = [layer_toggle, lock]
+		lock.toggled.connect(func(locked: bool) -> void:
+			_clear_selection()
+			if locked:
+				locked_layers[layer_name] = true
+			else:
+				locked_layers.erase(layer_name)
+			_store_layer_preferences())
 		layer_toggle.toggled.connect(func(shown: bool) -> void:
 			_clear_selection()
 			if shown:
 				hidden_layers.erase(layer_name)
 			else:
 				hidden_layers[layer_name] = true
-			_sync_layers())
+			_store_layer_preferences())
+	_load_layer_preferences()
 	list.add_child(HSeparator.new())
 	list.add_child(inspector_title)
 	_number(list, "Скорость камеры", camera_speed, 1.0, 35.0, 0.5, 8.0)
@@ -260,7 +283,12 @@ func _ready() -> void:
 	_number(brushes, "Размер", scale_box, 0.25, 4.0, 0.05, 1.0)
 	angle.value_changed.connect(func(_value: float) -> void: _apply_properties())
 	scale_box.value_changed.connect(func(_value: float) -> void: _apply_properties())
-	_button(brushes, "Удалить выбранное", _delete_selected)
+	var selection_tools := HFlowContainer.new()
+	brushes.add_child(selection_tools)
+	_button(selection_tools, "Группа", _group_selection)
+	_button(selection_tools, "Разгруппировать", _ungroup_selection)
+	_button(selection_tools, "Дублировать", _duplicate_selection)
+	_button(selection_tools, "Удалить", _delete_selected)
 	brushes.add_child(position_panel)
 	var position_title := Label.new()
 	position_title.text = "Положение, м"
@@ -315,8 +343,8 @@ func _bar(preset: Control.LayoutPreset, box: Rect2) -> PanelContainer:
 	bar.offset_right = box.end.x
 	bar.offset_bottom = box.end.y
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color("#24222e")
-	style.border_color = Color("#504657")
+	style.bg_color = Color("#292c1d")
+	style.border_color = Color("#837549")
 	style.set_border_width_all(1)
 	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
 		style.set_content_margin(side, 8)
@@ -418,6 +446,7 @@ func _transfer_map(path: String) -> void:
 		_remember()
 		_clear_selection()
 		layout = imported
+		_normalize_ids(layout)
 		_sync_environment()
 		layout_changed.emit(layout)
 		note.text = "Карта импортирована. Сохраните её, чтобы открыть при следующем запуске."
@@ -465,6 +494,7 @@ func _style_picker(key: String, caption: String, names: Array) -> void:
 			note.text = "Оформление применено.")
 
 func _sync_environment() -> void:
+	_load_layer_preferences()
 	for key in environment_inputs:
 		environment_inputs[key].select(int(layout.environment.get(key, 1 if key == "phase" else 0)))
 
@@ -596,28 +626,90 @@ func set_editing(enabled: bool) -> void:
 		camera.make_current()
 	editing_changed.emit(enabled)
 
+func _store_layer_preferences() -> void:
+	layout.editor_layers = {"hidden": hidden_layers.keys(), "locked": locked_layers.keys()}
+	recovery_clock.start()
+	_sync_layers()
+
+func _load_layer_preferences() -> void:
+	hidden_layers.clear()
+	locked_layers.clear()
+	var raw: Variant = layout.get("editor_layers", {})
+	if not raw is Dictionary:
+		raw = {}
+	var hidden: Variant = raw.get("hidden", [])
+	var locked: Variant = raw.get("locked", [])
+	for layer_name: String in layer_controls:
+		var shown := not (hidden is Array and hidden.has(layer_name))
+		var blocked := locked is Array and locked.has(layer_name)
+		if not shown:
+			hidden_layers[layer_name] = true
+		if blocked:
+			locked_layers[layer_name] = true
+		layer_controls[layer_name][0].set_pressed_no_signal(shown)
+		layer_controls[layer_name][1].set_pressed_no_signal(blocked)
+
+func _object_layer(object: Dictionary) -> String:
+	var model := str(object.get("model", Valley.DEFAULT_MODELS.get(object.get("kind", ""), "")))
+	var group := str(Kit.MODELS.get(model, "Прочее"))
+	if object.get("kind") == "cliff":
+		return "Камни"
+	return group if group in ["Деревья", "Растения", "Трава", "Камни", "Грибы"] else "Прочее"
+
 func _sync_layers() -> void:
 	if not is_instance_valid(terrain):
 		return
 	for index: int in terrain.workshop_nodes:
 		var node: Node3D = terrain.workshop_nodes[index]
-		var object: Dictionary = layout.objects[index]
-		var model := str(object.get("model", Valley.DEFAULT_MODELS.get(object.get("kind", ""), "")))
-		var group := str(Kit.MODELS.get(model, "Прочее"))
-		if group not in ["Деревья", "Растения", "Трава", "Камни", "Грибы"]:
-			group = "Камни" if object.get("kind") == "cliff" else "Прочее"
+		var group := _object_layer(layout.objects[index])
 		var hidden := active and hidden_layers.has(group)
+		var blocked := hidden or (active and locked_layers.has(group))
+		if node.visible == not hidden and bool(node.get_meta("workshop_pick_blocked", false)) == blocked:
+			continue
 		node.visible = not hidden
+		node.set_meta("workshop_pick_blocked", blocked)
 		var bodies := node.find_children("*", "CollisionObject3D", true, false)
 		if node is CollisionObject3D:
 			bodies.append(node)
 		for body: CollisionObject3D in bodies:
-			if hidden and body.get_collision_layer_value(4):
+			if blocked and body.get_collision_layer_value(4):
 				body.set_meta("restore_workshop_pick", true)
 				body.set_collision_layer_value(4, false)
-			elif not hidden and body.has_meta("restore_workshop_pick"):
+			elif not blocked and body.has_meta("restore_workshop_pick"):
 				body.set_collision_layer_value(4, true)
 				body.remove_meta("restore_workshop_pick")
+
+func _new_id() -> String:
+	return Crypto.new().generate_random_bytes(12).hex_encode()
+
+func _normalize_ids(data: Dictionary) -> void:
+	var seen := {}
+	for object: Dictionary in data.objects:
+		var id := str(object.get("editor_id", ""))
+		if id.length() != 24 or not id.is_valid_hex_number() or seen.has(id):
+			id = _new_id()
+		object.editor_id = id
+		seen[id] = true
+		var group: Variant = object.get("group_id")
+		if not group is String or group.length() != 24 or not group.is_valid_hex_number():
+			object.erase("group_id")
+
+func _objects_edited() -> void:
+	_normalize_ids(layout)
+	terrain.sync_objects(layout)
+	recovery_clock.start()
+	_sync_layers()
+
+func _emit_history(previous: Dictionary) -> void:
+	var metadata := previous.duplicate()
+	var next := layout.duplicate()
+	for field in ["objects", "editor_layers"]:
+		metadata.erase(field)
+		next.erase(field)
+	if metadata == next and is_instance_valid(terrain):
+		_objects_edited()
+	else:
+		layout_changed.emit(layout)
 
 func _exit_tree() -> void:
 	if not recovery_clock.is_stopped() and not layout.is_empty():
@@ -722,7 +814,7 @@ func _place_cliff(point: Vector2) -> void:
 	layout.objects.append({"kind": "cliff", "c": floori(point.x), "r": floori(point.y),
 		"x": point.x, "y": point.y, "width": cliff_width.value, "height": cliff_height.value,
 		"rot": angle.value, "s": 1.0})
-	layout_changed.emit(layout)
+	_objects_edited()
 	note.text = "Уступ поставлен. Его можно переместить или удалить во вкладке «Объекты»."
 
 func _draw_terrain_tool() -> void:
@@ -780,6 +872,15 @@ func _unhandled_input(event: InputEvent) -> void:
 					set_editing(false)
 			KEY_F8: set_editing(false)
 			KEY_DELETE: _delete_selected()
+			KEY_D:
+				if event.ctrl_pressed:
+					_duplicate_selection()
+			KEY_G:
+				if event.ctrl_pressed:
+					if event.shift_pressed:
+						_ungroup_selection()
+					else:
+						_group_selection()
 			KEY_F:
 				if is_instance_valid(selected_node):
 					orbit_center = selected_node.global_position
@@ -808,11 +909,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif dragging and is_instance_valid(selected_node):
 			var point := _map_point(event.position) + drag_offset
 			if _valid_point(point.x, point.y):
-				var next: Vector3 = terrain.position_at(point) - Vector3.UP * 0.04
-				if layout.objects[selected_index].has("world_y"):
-					next.y = selected_node.position.y
-				selected_node.position = next
-				_sync_position()
+				var shift := (point - drag_start) * Valley.CELL
+				_preview_translation(_bound_translation(Vector3(shift.x, 0.0, shift.y)))
 		return
 	if not event is InputEventMouseButton:
 		return
@@ -827,7 +925,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if not event.pressed:
 			_end_drag()
 		elif not Input.is_physical_key_pressed(KEY_SPACE):
-			_click_map(event.position)
+			_click_map(event.position, event.shift_pressed)
 
 func _ray(screen: Vector2, mask: int) -> Dictionary:
 	var start := camera.project_ray_origin(screen)
@@ -844,11 +942,11 @@ func _map_point(screen: Vector2) -> Vector2:
 func _valid_point(x: Variant, y: Variant) -> bool:
 	return (x is float or x is int) and (y is float or y is int) and float(x) >= 0.0 and float(y) >= 0.0 and float(x) < WIDTH and float(y) < HEIGHT
 
-func _click_map(screen: Vector2) -> void:
+func _click_map(screen: Vector2, additive := false) -> void:
 	if environment_panel.visible:
 		return
 	var tool := _tool()
-	if tool == 3 and _grab_axis(screen):
+	if tool == 3 and not additive and _grab_axis(screen):
 		return
 	var point := _map_point(screen)
 	if _is_brush() or tool == Sculpt.CLIFF:
@@ -868,8 +966,8 @@ func _click_map(screen: Vector2) -> void:
 	if tool in [3, 4] or (tool == 0 and index >= 0):
 		if tool == 0:
 			mode.select(mode.get_item_index(3))
-		_select_object(index)
-		if index < 0:
+		_select_object(index, additive)
+		if index < 0 or additive:
 			return
 		if tool == 4:
 			_delete_selected()
@@ -877,6 +975,7 @@ func _click_map(screen: Vector2) -> void:
 			dragging = true
 			drag_start = _object_point(layout.objects[index])
 			drag_offset = drag_start - point
+			_capture_origins()
 	elif _valid_point(point.x, point.y):
 		_edit_cell(Vector2i(point.floor()), point)
 
@@ -884,27 +983,55 @@ func _object_point(object: Dictionary) -> Vector2:
 	return Vector2(float(object.get("x", float(object.c) + 0.5)), float(object.get("y", float(object.r) + 0.5)))
 
 func _clear_selection() -> void:
-	if active_axis >= 0 and is_instance_valid(selected_node):
-		selected_node.position = axis_origin
+	if active_axis >= 0:
+		_preview_translation(Vector3.ZERO)
+		movement_origins.clear()
 	active_axis = -1
 	lasso_overlay.queue_redraw()
 	_end_drag()
 	selected_index = -1
+	selected_indices.clear()
 	selected_node = null
 	_clear_wire()
 	position_panel.hide()
 	rotation_panel.hide()
 	object_scroll.custom_minimum_size.y = 94
 
-func _select_object(index: int) -> void:
+func _select_object(index: int, additive := false, retain := false) -> void:
+	if additive and index < 0:
+		return
+	if not retain:
+		if not additive and not selected_indices.has(index):
+			selected_indices.clear()
+		if index < 0 or not terrain.workshop_nodes.has(index):
+			selected_indices.clear()
+		else:
+			var group := str(layout.objects[index].get("group_id", ""))
+			var members: Array[int] = [index]
+			if not group.is_empty():
+				members.clear()
+				for i in range(layout.objects.size()):
+					if layout.objects[i].get("group_id", "") == group and terrain.workshop_nodes.has(i):
+						var node: Node3D = terrain.workshop_nodes[i]
+						if node.visible and not node.get_meta("workshop_pick_blocked", false):
+							members.append(i)
+			var remove := additive and selected_indices.has(index)
+			for member in members:
+				if remove:
+					selected_indices.erase(member)
+				elif not selected_indices.has(member):
+					selected_indices.append(member)
+	_select_primary(index)
+
+func _select_primary(index: int) -> void:
 	_clear_wire()
-	selected_index = index
-	selected_node = terrain.workshop_nodes.get(index)
+	selected_index = index if selected_indices.has(index) else (-1 if selected_indices.is_empty() else selected_indices[-1])
+	selected_node = terrain.workshop_nodes.get(selected_index)
 	position_panel.visible = is_instance_valid(selected_node)
 	rotation_panel.visible = position_panel.visible
-
-	if not position_panel.visible or index < 0 or index >= layout.objects.size():
+	if not position_panel.visible:
 		return
+	index = selected_index
 	var object: Dictionary = layout.objects[index]
 	syncing_properties = true
 	angle.set_value_no_signal(float(object.get("rot", 0)))
@@ -914,7 +1041,7 @@ func _select_object(index: int) -> void:
 	syncing_properties = false
 	_sync_position()
 	_draw_selection_wire()
-	note.text = "Выбрано: %s · перетащите или измените параметры" % object.get("model", object.kind)
+	note.text = "Выбрано: %d · Shift добавляет и снимает выделение." % selected_indices.size()
 
 func _axis_projection(axis: int) -> Vector2:
 	var direction := Vector3.ZERO
@@ -957,62 +1084,109 @@ func _grab_axis(screen: Vector2) -> bool:
 		return false
 	axis_mouse = screen
 	axis_origin = selected_node.position
+	_capture_origins()
 	return true
 
 func _drag_axis(screen: Vector2) -> void:
 	if not is_instance_valid(selected_node):
 		return
-	var next := axis_origin
-	next[active_axis] += (screen - axis_mouse).dot(axis_screen) * metres_per_pixel
-	next = next.clamp(Vector3(0.0, -64.0, 0.0), Vector3(WIDTH * Valley.CELL - 0.01, 64.0, HEIGHT * Valley.CELL - 0.01))
-	selected_node.position = next
-	_sync_position()
+	var delta := Vector3.ZERO
+	delta[active_axis] = (screen - axis_mouse).dot(axis_screen) * metres_per_pixel
+	_preview_translation(_bound_translation(delta))
 
 func _finish_axis() -> void:
-	var axis := active_axis
 	active_axis = -1
-	if is_instance_valid(selected_node) and not selected_node.position.is_equal_approx(axis_origin):
-		_move_axis(axis, selected_node.position[axis])
+	if is_instance_valid(selected_node):
+		_commit_translation(selected_node.position - axis_origin)
+	movement_origins.clear()
 
 func _clear_wire() -> void:
-	for wire in selection_wires:
-		if is_instance_valid(wire):
-			wire.hide()
-			wire.queue_free()
-	selection_wires.clear()
+	selection_shapes.clear()
+	lasso_overlay.queue_redraw()
 
 func _draw_selection_wire() -> void:
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.no_depth_test = true
-	material.albedo_color = Color("#ffd477")
-	for collider: CollisionShape3D in selected_node.find_children("*", "CollisionShape3D", true, false):
-		if not collider.shape or collider.disabled:
+	for index in selected_indices:
+		var node: Node3D = terrain.workshop_nodes.get(index)
+		if not is_instance_valid(node):
 			continue
-		var wire := MeshInstance3D.new()
-		wire.mesh = SelectionWire.mesh_for(collider.shape)
-		wire.material_override = material
-		wire.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		collider.add_child(wire)
-		selection_wires.append(wire)
+		for collider: CollisionShape3D in node.find_children("*", "CollisionShape3D", true, false):
+			if not collider.shape or collider.disabled:
+				continue
+			var mesh := collider.shape.get_debug_mesh()
+			if not mesh or mesh.get_surface_count() == 0:
+				continue
+			var vertices: PackedVector3Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+			var unique := {}
+			for vertex in vertices:
+				unique[vertex.snapped(Vector3.ONE * 0.0001)] = true
+			selection_shapes.append({"collider": collider, "vertices": PackedVector3Array(unique.keys())})
+	lasso_overlay.queue_redraw()
+
+func _draw_selection_contour() -> void:
+	if not active:
+		return
+	for entry in selection_shapes:
+		var collider: CollisionShape3D = entry.collider
+		if not is_instance_valid(collider):
+			continue
+		var points := PackedVector2Array()
+		for vertex: Vector3 in entry.vertices:
+			var point := collider.global_transform * vertex
+			if not camera.is_position_behind(point):
+				points.append(camera.unproject_position(point))
+		if points.size() >= 3:
+			var outline := Geometry2D.convex_hull(points)
+			lasso_overlay.draw_polyline(outline, Color("#261e12"), 4.0, true)
+			lasso_overlay.draw_polyline(outline, Color("#ffd477"), 2.0, true)
 
 func _sync_position() -> void:
 	for axis in range(3):
 		position_fields[axis].set_value_no_signal(selected_node.position[axis])
 
+func _capture_origins() -> void:
+	movement_origins.clear()
+	for index in selected_indices:
+		movement_origins[index] = terrain.workshop_nodes[index].position
+
+func _bound_translation(delta: Vector3) -> Vector3:
+	const LIMIT := Vector3(WIDTH * Valley.CELL - 0.01, 64.0, HEIGHT * Valley.CELL - 0.01)
+	var low := Vector3(-INF, -INF, -INF)
+	var high := Vector3(INF, INF, INF)
+	for index in selected_indices:
+		var node: Node3D = terrain.workshop_nodes[index]
+		var at: Vector3 = movement_origins.get(index, node.position)
+		low = low.max(Vector3(0.0, -64.0, 0.0) - at)
+		high = high.min(LIMIT - at)
+	return delta.clamp(low, high)
+
+func _preview_translation(delta: Vector3) -> void:
+	for index: int in movement_origins:
+		if terrain.workshop_nodes.has(index):
+			terrain.workshop_nodes[index].position = movement_origins[index] + delta
+	if is_instance_valid(selected_node):
+		_sync_position()
+
 func _move_axis(axis: int, value: float) -> void:
-	if not is_instance_valid(selected_node) or selected_index < 0:
+	if not is_instance_valid(selected_node):
 		return
-	var object: Dictionary = layout.objects[selected_index]
+	var delta := Vector3.ZERO
+	delta[axis] = value - selected_node.position[axis]
+	_commit_translation(_bound_translation(delta))
+
+func _commit_translation(delta: Vector3) -> void:
+	if delta.is_zero_approx():
+		return
 	_remember()
-	if axis == 1:
-		object.world_y = value
-	else:
-		var point := _object_point(object)
-		point[0 if axis == 0 else 1] = value / Valley.CELL
-		_set_object_point(object, point)
-	layout_changed.emit(layout)
-	_select_object(selected_index)
+	for index in selected_indices:
+		var object: Dictionary = layout.objects[index]
+		if not is_zero_approx(delta.x) or not is_zero_approx(delta.z):
+			_set_object_point(object, _object_point(object) + Vector2(delta.x, delta.z) / Valley.CELL)
+		if not is_zero_approx(delta.y):
+			var node: Node3D = terrain.workshop_nodes[index]
+			var base: Vector3 = movement_origins.get(index, node.position)
+			object.world_y = clampf(base.y + delta.y, -64.0, 64.0)
+	_objects_edited()
+	_select_primary(selected_index)
 
 func _set_object_point(object: Dictionary, point: Vector2) -> void:
 	object.x = point.x
@@ -1025,16 +1199,9 @@ func _end_drag() -> void:
 	if not dragging:
 		return
 	dragging = false
-	if not is_instance_valid(selected_node):
-		return
-	var point := Vector2(selected_node.position.x, selected_node.position.z) / Valley.CELL
-	if point.distance_squared_to(drag_start) < 0.000001:
-		return
-	_remember()
-	var object: Dictionary = layout.objects[selected_index]
-	_set_object_point(object, point)
-	layout_changed.emit(layout)
-	_select_object(selected_index)
+	if is_instance_valid(selected_node) and movement_origins.has(selected_index):
+		_commit_translation(selected_node.position - movement_origins[selected_index])
+	movement_origins.clear()
 
 func _remember() -> void:
 	redo.clear()
@@ -1042,15 +1209,70 @@ func _remember() -> void:
 	if undo.size() > 32:
 		undo.pop_front()
 
+func _group_selection() -> void:
+	if selected_indices.size() < 2:
+		return
+	_remember()
+	var id := _new_id()
+	for index in selected_indices:
+		layout.objects[index].group_id = id
+	_objects_edited()
+	_select_primary(selected_index)
+	note.text = "Группа создана · объектов: %d." % selected_indices.size()
+
+func _ungroup_selection() -> void:
+	if selected_indices.is_empty():
+		return
+	var groups := {}
+	for index in selected_indices:
+		var group := str(layout.objects[index].get("group_id", ""))
+		if not group.is_empty():
+			groups[group] = true
+	if groups.is_empty():
+		return
+	_remember()
+	for object in layout.objects:
+		if groups.has(object.get("group_id", "")):
+			object.erase("group_id")
+	_objects_edited()
+	_select_primary(selected_index)
+	note.text = "Группа разобрана."
+
+func _duplicate_selection() -> void:
+	if selected_indices.is_empty() or layout.objects.size() + selected_indices.size() > WIDTH * HEIGHT:
+		return
+	_remember()
+	var copies: Array[int] = []
+	var groups := {}
+	for index in selected_indices:
+		var object: Dictionary = layout.objects[index].duplicate(true)
+		object.editor_id = _new_id()
+		var old_group := str(object.get("group_id", ""))
+		if not old_group.is_empty():
+			if not groups.has(old_group):
+				groups[old_group] = _new_id()
+			object.group_id = groups[old_group]
+		var point := (_object_point(object) + Vector2(0.35, 0.35)).clamp(Vector2.ZERO, Vector2(WIDTH, HEIGHT) - Vector2.ONE * 0.005)
+		_set_object_point(object, point)
+		copies.append(layout.objects.size())
+		layout.objects.append(object)
+	selected_indices = copies
+	_objects_edited()
+	_select_primary(copies[-1])
+
 func _delete_selected() -> void:
-	if selected_index < 0:
+	if selected_indices.is_empty():
 		return
 	_end_drag()
 	_remember()
-	layout.objects.remove_at(selected_index)
+	var indexes := selected_indices.duplicate()
+	indexes.sort()
+	indexes.reverse()
 	_clear_selection()
-	layout_changed.emit(layout)
-	note.text = "Объект удалён."
+	for index in indexes:
+		layout.objects.remove_at(index)
+	_objects_edited()
+	note.text = "Удалено объектов: %d." % indexes.size()
 
 func _apply_properties() -> void:
 	if syncing_properties or selected_index < 0:
@@ -1060,8 +1282,8 @@ func _apply_properties() -> void:
 	layout.objects[selected_index].rot = angle.value
 	layout.objects[selected_index].pitch = pitch_angle.value
 	layout.objects[selected_index].roll = roll_angle.value
-	layout_changed.emit(layout)
-	_select_object(selected_index)
+	_objects_edited()
+	_select_object(selected_index, false, true)
 
 func _edit_cell(cell: Vector2i, point := Vector2(-1, -1)) -> void:
 	var tool := _tool()
@@ -1088,10 +1310,11 @@ func _edit_cell(cell: Vector2i, point := Vector2(-1, -1)) -> void:
 		11: layout.paths[key] = true
 		12: layout.paths.erase(key)
 		9: layout.spawns = [{"c": cell.x, "r": cell.y}]
-	layout_changed.emit(layout)
 	if tool == 0:
+		_objects_edited()
 		_select_object(layout.objects.size() - 1)
 	else:
+		layout_changed.emit(layout)
 		note.text = "Клетка %d, %d. Сохраните карту перед выходом." % [cell.x + 1, cell.y + 1]
 
 func _undo() -> void:
@@ -1102,21 +1325,23 @@ func _undo() -> void:
 	if undo.is_empty():
 		note.text = "Отменять пока нечего."
 		return
+	var previous := layout
 	redo.append(layout.duplicate(true))
+	_clear_selection()
 	layout = undo.pop_back()
 	_sync_environment()
-	_clear_selection()
-	layout_changed.emit(layout)
+	_emit_history(previous)
 	note.text = "Последнее действие отменено."
 
 func _redo() -> void:
 	if redo.is_empty() or stroke_active or dragging:
 		return
+	var previous := layout
 	undo.append(layout.duplicate(true))
-	layout = redo.pop_back()
 	_clear_selection()
+	layout = redo.pop_back()
 	_sync_environment()
-	layout_changed.emit(layout)
+	_emit_history(previous)
 	note.text = "Действие повторено."
 
 func _restore_recovery() -> void:
@@ -1125,6 +1350,7 @@ func _restore_recovery() -> void:
 		_clear_selection()
 		_remember()
 		layout = recovered
+		_normalize_ids(layout)
 		_sync_environment()
 		layout_changed.emit(layout)
 		note.text = "Черновик восстановлен."
