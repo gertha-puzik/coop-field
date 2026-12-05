@@ -1,8 +1,11 @@
 extends CanvasLayer
 
+signal environment_changed(style: Dictionary, restart_clock: bool)
 signal layout_changed(layout: Dictionary)
 signal editing_changed(enabled: bool)
 
+const PerformanceTools := preload("res://workshop_performance.gd")
+const EnvironmentTools := preload("res://workshop_environment.gd")
 const StageThree := preload("res://workshop_stage_three.gd")
 const Physics := preload("res://workshop_physics.gd")
 const ZONE_TOOL := 27
@@ -58,6 +61,8 @@ var selected_model := "CommonTree_1"
 var dialog := FileDialog.new()
 var importing := false
 var importing_pack := false
+var performance_tools := PerformanceTools.new()
+var environment_tools := EnvironmentTools.new()
 var environment_panel := VBoxContainer.new()
 var environment_inputs: Dictionary = {}
 var mode := OptionButton.new()
@@ -231,6 +236,7 @@ func _ready() -> void:
 			library.visible = show_palette
 			brushes.show()
 			environment_panel.hide()
+			performance_tools.panel.hide()
 			mode.clear()
 			for index in indexes:
 				mode.add_item("Выбрать и переместить" if index == 3 else ("Разместить модель" if index == 0 else TOOLS[index]), index)
@@ -241,7 +247,18 @@ func _ready() -> void:
 		_cancel_stroke()
 		library.hide()
 		brushes.hide()
-		environment_panel.show())
+		environment_panel.show()
+		performance_tools.panel.hide())
+	performance_tools.build(self, list)
+	_category(tabs, "Производительность", func() -> void:
+		_clear_selection()
+		_cancel_lasso()
+		_cancel_stroke()
+		brushes.hide()
+		library.hide()
+		environment_panel.hide()
+		performance_tools.panel.show())
+	category_buttons[-1].add_theme_font_size_override("font_size", 12)
 	_environment_choices()
 	category_buttons[0].set_pressed_no_signal(true)
 	for index in sections["Объекты"]:
@@ -540,7 +557,20 @@ func _environment_choices() -> void:
 		dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 		dialog.filters = PackedStringArray(["*.zip ; Архив окружения"])
 		dialog.popup_centered_ratio(0.68))
+	environment_tools.build(self, environment_panel)
 	_sync_environment()
+
+func _apply_environment(style: Dictionary, restart_clock := false) -> void:
+	var previous: Dictionary = layout.environment
+	if previous != style:
+		_remember()
+		layout.environment = style
+		_sync_environment()
+		recovery_clock.start()
+		if previous.get("grass", 0) != style.get("grass", 0) or previous.get("water", 0) != style.get("water", 0):
+			layout_changed.emit(layout)
+	environment_changed.emit(style, restart_clock)
+	note.text = "Окружение применено."
 
 func _style_picker(key: String, caption: String, names: Array) -> void:
 	var label := Label.new()
@@ -552,24 +582,18 @@ func _style_picker(key: String, caption: String, names: Array) -> void:
 	environment_panel.add_child(choice)
 	environment_inputs[key] = choice
 	choice.item_selected.connect(func(index: int) -> void:
-		_remember()
-		layout.environment[key] = index
+		var style: Dictionary = environment_tools._read_controls()
+		style[key] = index
 		if key == "rain" and index == 1:
-			layout.environment.weather = 2
-			_sync_environment()
-		layout_changed.emit(layout)
-		if key == "rain" and index == 1 and not FileAccess.file_exists(Packs.DIRECTORY.path_join("rain.gdshader")):
-			note.text = "Идёт обычный дождь. Подключите Emberset ZIP для его оформления."
-		elif key == "sky" and index == 1 and not FileAccess.file_exists(Packs.DIRECTORY.path_join("sky.gdshader")):
-			note.text = "Включено встроенное небо. Подключите SourceCode ZIP для авторского шейдера."
-		else:
-			note.text = "Оформление применено.")
+			style.weather = 2
+		_apply_environment(style, key in ["phase", "weather"]))
 
 func _sync_environment() -> void:
 	_sync_size()
 	_load_layer_preferences()
 	for key in environment_inputs:
 		environment_inputs[key].select(int(layout.environment.get(key, 1 if key == "phase" else 0)))
+	environment_tools.sync(layout.environment)
 
 func _read_layout(path: String) -> Dictionary:
 	var file := FileAccess.open(path, FileAccess.READ)
@@ -675,18 +699,7 @@ func _read_layout(path: String) -> Dictionary:
 		if not (offset is int or offset is float) or not is_finite(float(offset)) or offset < -2.0 or offset > 0.061:
 			return {}
 	data.pond_levels = levels
-	var style := {}
-	var raw_style: Variant = data.get("environment", {})
-	if raw_style is Dictionary:
-		for key in ["grass", "water", "rain", "sky", "cloud", "weather", "phase"]:
-			var value: Variant = raw_style.get(key, 0)
-			if value is int or value is float:
-				var limit: int = {"cloud": 6, "weather": 2, "phase": 3}.get(key, 1)
-				style[key] = clampi(int(value), 0, limit)
-	for key in ["weather", "phase"]:
-		if not raw_style is Dictionary or not raw_style.has(key):
-			style.erase(key)
-	data.environment = style
+	data.environment = EnvironmentTools.sanitize(data.get("environment", {}))
 	var presets: Variant = data.get("physics_models", {})
 	data.physics_models = {}
 	if presets is Dictionary and presets.size() <= 512:
@@ -983,6 +996,7 @@ func _apply_stroke(delta: float) -> void:
 			var point := first.lerp(stroke_point, float(i) / count)
 			var batch := scatter.sample(terrain, point, layout.objects + scatter_items, scatter.seed_value)
 			for object in batch:
+				object.scatter = true
 				if layout.objects.size() + scatter_items.size() >= MAX_OBJECTS:
 					break
 				scatter_items.append(object)
@@ -1208,7 +1222,7 @@ func _valid_point(x: Variant, y: Variant, size := Vector2i.ZERO) -> bool:
 	return (x is float or x is int) and (y is float or y is int) and float(x) >= 0.0 and float(y) >= 0.0 and float(x) < bounds.x and float(y) < bounds.y
 
 func _click_map(screen: Vector2, additive := false) -> void:
-	if environment_panel.visible:
+	if environment_panel.visible or performance_tools.panel.visible:
 		return
 	var tool := _tool()
 	if tool == 3 and not additive and _grab_axis(screen):

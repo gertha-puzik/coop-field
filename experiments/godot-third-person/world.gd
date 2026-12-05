@@ -17,6 +17,7 @@ const WeatherHud = preload("res://weather_hud.gd")
 @export var player_model: PackedScene
 
 var terrain: Node3D
+var stream_elapsed := 0.0
 var zone_wind := AudioStreamPlayer.new()
 var player_stats := PlayerStats.new()
 var stats_hud := PlayerStatsHud.new()
@@ -71,6 +72,7 @@ func _ready() -> void:
 	room.map_received.connect(_online)
 	add_child(room)
 	workshop.layout_changed.connect(_rebuild_workshop)
+	workshop.environment_changed.connect(_apply_workshop_environment)
 	workshop.editing_changed.connect(_editing_changed)
 	add_child(workshop)
 	_offline(false)
@@ -162,6 +164,7 @@ func _exit_tree() -> void:
 	Input.set_custom_mouse_cursor(null, Input.CURSOR_POINTING_HAND)
 
 func _replace_map(next: Node3D) -> void:
+	get_viewport().use_occlusion_culling = false
 	if terrain:
 		remove_child(terrain)
 		terrain.queue_free()
@@ -256,7 +259,14 @@ func _build_water_status(layer: CanvasLayer) -> void:
 	panel.hide()
 
 func _process(delta: float) -> void:
-	var wind := maxf(0.0, float(player.zone_effects.get("sound", 0.0))) if in_workshop and not workshop.active else 0.0
+	workshop.performance_tools.tick(delta, in_workshop and not workshop.active and not pause_menu.overlay.visible and not entry_menu.visible)
+	stream_elapsed += delta
+	if in_workshop and not workshop.active and stream_elapsed >= 0.2 and terrain is Valley:
+		stream_elapsed = 0.0
+		terrain.update_scatter_streaming(player.global_position)
+	var wind := 0.0
+	if in_workshop and not workshop.active:
+		wind = maxf(float(workshop.layout.environment.get("wind_audio", 0.0)), float(player.zone_effects.get("sound", 0.0)))
 	if wind > 0.0 and not zone_wind.playing:
 		zone_wind.play()
 	zone_wind.volume_db = lerpf(zone_wind.volume_db, -60.0 if wind == 0.0 else -23.0 + wind * 4.0, 1.0 - exp(-5.0 * delta))
@@ -295,6 +305,13 @@ func _rebuild_workshop(layout: Dictionary) -> void:
 	location.text = "Грибное святилище · локальная карта"
 	weather_hud.set_place("Грибное святилище")
 
+func _apply_workshop_environment(style: Dictionary, restart_clock: bool) -> void:
+	atmosphere.set_workshop_style(style)
+	if restart_clock:
+		atmosphere.set_preview(int(style.get("phase", floori(atmosphere.clock / atmosphere.phase_duration))), int(style.get("weather", atmosphere.weather)))
+	if terrain is Valley:
+		terrain.apply_water_style(style)
+
 func _editing_changed(enabled: bool) -> void:
 	weather_hud.visible = not enabled
 	player.input_blocked = enabled
@@ -304,6 +321,12 @@ func _editing_changed(enabled: bool) -> void:
 	if not enabled:
 		player.camera.make_current()
 		player.relocate(workshop_spawn, true)
+	if terrain is Valley and in_workshop:
+		var optimized := not enabled and workshop.performance_tools.optimization.button_pressed
+		terrain.set_scatter_streaming(optimized)
+		get_viewport().use_occlusion_culling = optimized and not terrain.find_children("CliffOccluder", "OccluderInstance3D", true, false).is_empty()
+		if not enabled:
+			terrain.update_scatter_streaming(player.global_position)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if enabled else Input.MOUSE_MODE_CAPTURED
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -323,6 +346,8 @@ func _teleport_center() -> void:
 				if distance < nearest and terrain.supports(cell):
 					nearest = distance
 					point = terrain.position_at(cell)
+	if terrain is Valley:
+		terrain.update_scatter_streaming(point)
 	player.relocate(point, true)
 
 func _hud(weather_label: Label) -> void:

@@ -99,8 +99,6 @@ func _ready() -> void:
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	center.offset_left = 350
-	center.offset_top = 72
 	center.add_child(page_frame)
 	page_frame.custom_minimum_size.x = 540
 	page_frame.add_theme_stylebox_override("panel", Olive.box(Color("#292b1df5"), Olive.GOLD, 22, 25))

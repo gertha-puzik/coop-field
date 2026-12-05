@@ -8,6 +8,7 @@ const Packs = preload("res://workshop_packs.gd")
 const RIVERBED := preload("res://assets/renka/forest_riverbed.gdshader")
 const RENKA := preload("res://assets/renka/toon_realist_water.gdshader")
 const Sculpt = preload("res://terrain_sculpt.gd")
+const ScatterChunks := preload("res://scatter_chunks.gd")
 const Physics = preload("res://workshop_physics.gd")
 const Kit = preload("res://kit_catalog.gd")
 const DEFAULT_MODELS := {"tree": "CommonTree_1", "stone": "Rock_Medium_1", "plant": "Fern_1", "grass": "Grass_Common_Short"}
@@ -17,9 +18,16 @@ const WATER_INSET := 0.08
 const CELL := 1.75
 const LIFT := 0.48
 const SUBDIVISIONS := 5
+const TERRAIN_CHUNK_CELLS := 14
+const GROUND_LOAD_RANGE := 44.0
+const GROUND_UNLOAD_RANGE := 57.0
 
 var decorative_assets := false
 var workshop_nodes: Dictionary = {}
+var scatter_chunks := ScatterChunks.new()
+var stream_scatter := false
+var ground_chunks: Array[Dictionary] = []
+var bed_material: ShaderMaterial
 var gameplay_volumes: Array[Node3D] = []
 var zone_preview := false
 var _object_cache := {}
@@ -38,6 +46,7 @@ var water: Dictionary = {}
 var water_detail: Dictionary = {}
 var _shore_vertices := {}
 var _pond_levels := {}
+var pond_material: Material
 var water_floor := INF
 var _shore_tiles := {}
 var _shore_outer := {}
@@ -89,6 +98,7 @@ func build(source: Dictionary = {}) -> Vector3:
 func sync_objects(source: Dictionary) -> void:
 	map = source
 	var retained := {}
+	scatter_chunks.clear()
 	workshop_nodes.clear()
 	gameplay_volumes.clear()
 	var objects: Array = source.get("objects", [])
@@ -103,6 +113,12 @@ func sync_objects(source: Dictionary) -> void:
 		var model := str(object.get("model", DEFAULT_MODELS.get(object.get("kind"), object.get("kind", ""))))
 		var physics := Physics.profile(source, object, model)
 		properties["_physics"] = physics
+		if stream_scatter and ScatterChunks.accepts(model, physics):
+			var point := Vector2(float(object.get("x", float(object.c) + 0.5)), float(object.get("y", float(object.r) + 0.5)))
+			var angles := Vector3(deg_to_rad(float(object.get("pitch", 0))), 0.0, deg_to_rad(float(object.get("roll", 0))))
+			var basis := Basis.from_euler(angles) * Basis(Vector3.UP, deg_to_rad(float(object.get("rot", 0))))
+			scatter_chunks.add(model, _point(point, float(object.get("world_y", ground_height(point)))), basis, float(object.get("s", 1.0)), physics.shadow)
+			continue
 		if not is_instance_valid(placed) or cached.get("data") != properties:
 			_remove_workshop_object(placed)
 			_add_object(object)
@@ -133,6 +149,31 @@ func sync_objects(source: Dictionary) -> void:
 		if not retained.has(id):
 			_remove_workshop_object(_object_cache[id].node)
 	_object_cache = retained
+
+func set_scatter_streaming(enabled: bool) -> void:
+	if stream_scatter == enabled:
+		return
+	stream_scatter = enabled
+	sync_objects(map)
+	if not enabled:
+		for chunk: Dictionary in ground_chunks:
+			if not chunk.body.get_parent():
+				chunk.surface.add_child(chunk.body)
+
+func update_scatter_streaming(point: Vector3) -> void:
+	if not stream_scatter:
+		return
+	var at := Vector2(point.x, point.z)
+	for chunk: Dictionary in ground_chunks:
+		var area: Rect2 = chunk.area
+		var distance := at.distance_to(at.clamp(area.position, area.end))
+		var body: StaticBody3D = chunk.body
+		if body.get_parent():
+			if distance > GROUND_UNLOAD_RANGE:
+				chunk.surface.remove_child(body)
+		elif distance <= GROUND_LOAD_RANGE:
+			chunk.surface.add_child(body)
+	scatter_chunks.update(point, self, MODEL_HEIGHTS)
 
 func set_zone_preview(enabled: bool) -> void:
 	zone_preview = enabled
@@ -406,27 +447,45 @@ func _point(point: Vector2, height: float) -> Vector3:
 	return Vector3(point.x * CELL, height, point.y * CELL)
 
 func _build_terrain() -> void:
-	var terrain := SurfaceTool.new()
-	terrain.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var pond := SurfaceTool.new()
-	pond.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var bed := SurfaceTool.new()
-	bed.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var stylized_water := decorative_assets and int(map.get("environment", {}).get("water", 0)) == 1
 	var width := cols * SUBDIVISIONS
 	var height := rows * SUBDIVISIONS
 	var heights := PackedFloat32Array()
 	heights.resize(width * height)
 	heights.fill(-INF)
-	var water_count := 0
 	var step := 1.0 / SUBDIVISIONS
 	for row in range(height):
 		for column in range(width):
 			var center := Vector2(column + 0.5, row + 0.5) * step
 			if _has_ground(center):
 				heights[row * width + column] = _bed_height(center)
-	for row in range(height):
-		for column in range(width):
+	var material := ShaderMaterial.new()
+	material.shader = TERRAIN_SHADER
+	material.set_shader_parameter("painted", paint != null)
+	material.set_shader_parameter("grass", GRASS)
+	if paint != null:
+		paint.generate_mipmaps()
+		material.set_shader_parameter("map_paint", ImageTexture.create_from_image(paint))
+	_ground_material = material
+	apply_surface_samples(map.get("surface_samples", {}))
+	var span := TERRAIN_CHUNK_CELLS * SUBDIVISIONS if decorative_assets and (cols > 30 or rows > 30) else maxi(width, height)
+	for row in range(0, height, span):
+		for column in range(0, width, span):
+			var area := Rect2i(column, row, mini(span, width - column), mini(span, height - row))
+			_build_ground_chunk(area, heights, width, height)
+
+func _build_ground_chunk(region: Rect2i, heights: PackedFloat32Array, width: int, height: int) -> void:
+	var terrain := SurfaceTool.new()
+	terrain.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var pond := SurfaceTool.new()
+	pond.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bed := SurfaceTool.new()
+	bed.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var style: Dictionary = map.get("environment", {})
+	var stylized_water := decorative_assets and int(style.get("water", 0)) == 1
+	var water_count := 0
+	var step := 1.0 / SUBDIVISIONS
+	for row in range(region.position.y, region.end.y):
+		for column in range(region.position.x, region.end.x):
 			var h := heights[row * width + column]
 			if is_inf(h):
 				continue
@@ -483,36 +542,37 @@ func _build_terrain() -> void:
 						Vector3(offset.x, 0, offset.y), tint.darkened(0.35), 1.0)
 
 	var mesh := terrain.commit()
-	if mesh == null:
+	if not mesh:
 		return
-	var surface := MeshInstance3D.new()
-	surface.mesh = mesh
-	var material := ShaderMaterial.new()
-	material.shader = TERRAIN_SHADER
-	material.set_shader_parameter("painted", paint != null)
-	material.set_shader_parameter("grass", GRASS)
-	if paint != null:
-		paint.generate_mipmaps()
-		material.set_shader_parameter("map_paint", ImageTexture.create_from_image(paint))
-	surface.material_override = material
-	_ground_material = material
-	apply_surface_samples(map.get("surface_samples", {}))
-	add_child(surface)
+	var surface := _mesh(self, mesh, Vector3.ZERO, _ground_material)
 	surface.create_trimesh_collision()
-	if decorative_assets:
+	if decorative_assets and surface.get_child_count() > 0:
 		var ground_body := surface.get_child(0) as StaticBody3D
 		ground_body.collision_layer |= 16
-	if water_count > 0:
-		var pond_mesh := pond.commit()
-		if not pond_mesh or pond_mesh.get_surface_count() == 0:
-			return
-		if stylized_water:
-			var bottom := ShaderMaterial.new()
-			bottom.shader = RIVERBED
-			bottom.set_shader_parameter("noise_tex", _water_noise(false))
-			bottom.set_shader_parameter("normal_tex", _water_noise(true))
-			_mesh(self, bed.commit(), Vector3.ZERO, bottom)
-		_mesh(self, pond_mesh, Vector3.ZERO, _water_material())
+		var meters := CELL / SUBDIVISIONS
+		ground_chunks.append({"surface": surface, "body": ground_body,
+			"area": Rect2(Vector2(region.position) * meters, Vector2(region.size) * meters)})
+	if water_count <= 0:
+		return
+	var pond_mesh := pond.commit()
+	if not pond_mesh or pond_mesh.get_surface_count() == 0:
+		return
+	if stylized_water:
+		if not bed_material:
+			bed_material = ShaderMaterial.new()
+			bed_material.shader = RIVERBED
+			bed_material.set_shader_parameter("noise_tex", _water_noise(false))
+			bed_material.set_shader_parameter("normal_tex", _water_noise(true))
+		_mesh(self, bed.commit(), Vector3.ZERO, bed_material)
+	if not pond_material:
+		pond_material = _water_material()
+		apply_water_style(style)
+	_mesh(self, pond_mesh, Vector3.ZERO, pond_material)
+
+func _exit_tree() -> void:
+	for chunk: Dictionary in ground_chunks:
+		if is_instance_valid(chunk.body) and not chunk.body.get_parent():
+			chunk.body.free()
 
 func apply_surface_samples(samples: Dictionary) -> void:
 	if not _ground_material:
@@ -569,6 +629,16 @@ func _water_material() -> Material:
 	material.roughness = 0.22
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	return material
+
+func apply_water_style(style: Dictionary) -> void:
+	var tint := Color(style.get("water_tint", "#ffffff"))
+	if pond_material is ShaderMaterial:
+		pond_material.set_shader_parameter("shallow_color", Color(0.20, 0.47, 0.48, 0.42) * tint)
+		pond_material.set_shader_parameter("deep_color", Color(0.06, 0.19, 0.16, 0.92) * tint)
+		pond_material.set_shader_parameter("normal_strength", 0.55 * float(style.get("wave_scale", 1.0)))
+		pond_material.set_shader_parameter("wave_speed", Vector2(0.025, 0.018) * (0.75 + float(style.get("wind", 0.45)) * 0.55))
+	elif pond_material is StandardMaterial3D:
+		pond_material.albedo_color = Color("#497690") * tint
 
 func _water_noise(normal: bool) -> NoiseTexture2D:
 	var texture := NoiseTexture2D.new()
@@ -833,7 +903,10 @@ func _shelter_stone(size: Vector3, salt: int) -> ArrayMesh:
 	return builder.commit()
 
 func _add_cliff(object: Dictionary, point: Vector2) -> void:
-	var outline := Sculpt.cliff_outline(float(object.get("width", 5.0)) * float(object.get("s", 1.0)))
+	var scale_factor := float(object.get("s", 1.0))
+	var width := float(object.get("width", 5.0)) * scale_factor
+	var cliff_height := float(object.get("height", 1.8)) * scale_factor
+	var outline := Sculpt.cliff_outline(width)
 	var angle := deg_to_rad(float(object.get("rot", 0.0)))
 	var foundation := ground_height(point)
 	var bottom := foundation
@@ -845,7 +918,7 @@ func _add_cliff(object: Dictionary, point: Vector2) -> void:
 	# Anchor legacy stamps to the terrain once, before any later sculpting.
 	var anchor := float(object.get("cliff_base", foundation))
 	object.cliff_base = anchor
-	var top := anchor + float(object.get("height", 1.8)) * float(object.get("s", 1.0))
+	var top := anchor + cliff_height
 	bottom = minf(anchor, bottom) - 0.25
 	var placement := float(object.get("world_y", anchor))
 	top += placement - anchor
@@ -873,6 +946,16 @@ func _add_cliff(object: Dictionary, point: Vector2) -> void:
 	host.add_child(collision)
 	collision.position = surface.position
 	workshop_nodes[_object_index] = host
+	if width >= 6.0 and cliff_height >= 2.2:
+		var occluder := OccluderInstance3D.new()
+		occluder.name = "CliffOccluder"
+		var box := BoxOccluder3D.new()
+		# This box fits inside the bevelled plateau and stays below its top.
+		box.size = Vector3(width * 0.66, cliff_height * 0.9, width * 0.60)
+		occluder.occluder = box
+		host.add_child(occluder)
+		occluder.position.y = cliff_height * 0.5
+		occluder.rotation.y = angle
 
 func _add_kit_model(model_id: String, at: Vector3, size: float, angle: float) -> void:
 	var group: String = Kit.MODELS[model_id]

@@ -1,5 +1,7 @@
 extends RefCounted
 
+const Kit := preload("res://kit_catalog.gd")
+
 const COLLISIONS := ["auto", "none", "box", "capsule", "convex", "mesh"]
 const ZONES := ["shelter", "comfort", "rest", "blocked", "sound", "camera"]
 const ZONE_LABELS := ["Укрытие", "Комфорт", "Отдых", "Запретная", "Звук · ветер", "Камера"]
@@ -32,6 +34,8 @@ static func clean_zone(raw: Variant) -> Dictionary:
 
 static func profile(layout: Dictionary, object: Dictionary, model: String) -> Dictionary:
 	var settings := {"collision": "auto", "jump": true, "shadow": true, "shelter": false}
+	if object.get("scatter", false) == true and Kit.MODELS.get(model) == "Камни":
+		settings.collision = "convex"
 	settings.merge(clean_profile(layout.get("physics_models", {}).get(model)), true)
 	settings.merge(clean_profile(object.get("physics")), true)
 	return settings
