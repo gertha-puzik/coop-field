@@ -82,4 +82,4 @@ jobs:
           gh release create "wanderpaws-preview-v$version" "$RUNNER_TEMP"/wanderpaws/*.zip \
             --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Wanderpaws · тестовая сборка v$version" \
-            --notes "Этап 4: пресеты окружения, вкладка производительности, чанки и MultiMesh для декора. Окна меню выровнены по центру экрана."
+            --notes "Отдельное окно Scatter Brush с живым 3D-предпросмотром. Пробел больше не активирует последнюю кнопку интерфейса."

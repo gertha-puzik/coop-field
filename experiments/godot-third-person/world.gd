@@ -38,6 +38,10 @@ var hud := PanelContainer.new()
 var weather_hud := WeatherHud.new()
 
 func _ready() -> void:
+	for action in [&"ui_accept", &"ui_select"]:
+		for binding in InputMap.action_get_events(action):
+			if binding is InputEventKey and KEY_SPACE in [binding.keycode, binding.physical_keycode]:
+				InputMap.action_erase_event(action, binding)
 	add_child(zone_wind)
 	zone_wind.stream = preload("res://assets/workshop-wind.wav")
 	zone_wind.volume_db = -60.0

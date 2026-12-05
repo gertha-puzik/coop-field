@@ -1,5 +1,7 @@
 extends VBoxContainer
 
+signal preview_changed
+
 const Kit = preload("res://kit_catalog.gd")
 const PATH := "user://scatter-patterns.json"
 const TOOL := 20
@@ -27,7 +29,7 @@ func _ready() -> void:
 	pattern_name.placeholder_text = "Название паттерна"
 	add_child(pattern_name)
 	_button("Сохранить паттерн", _save)
-	entries.custom_minimum_size.y = 70
+	entries.custom_minimum_size.y = 92
 	add_child(entries)
 	entries.item_selected.connect(_choose_model)
 	var keys := Kit.MODELS.keys()
@@ -38,6 +40,19 @@ func _ready() -> void:
 	add_child(models)
 	_number("Вес модели", weight, 1, 100, 1, 1)
 	_number("Расстояние в категории, м", spacing, 0.05, 20, 0.05, 0.75)
+	radius.tooltip_text = "Радиус круга вокруг точки мазка."
+	density.tooltip_text = "Число попыток размещения. Фильтры могут отклонить часть попыток."
+	slope.tooltip_text = "Объекты можно ставить на поверхностях с таким или меньшим уклоном."
+	above_water.tooltip_text = "Минимальная высота суши относительно глади. Вода исключена и при нуле."
+	weight.tooltip_text = "Вероятность выбора равна весу модели, делённому на сумму весов всех моделей."
+	spacing.tooltip_text = "Минимальное расстояние до объектов той же категории."
+	for field in [radius, density, slope, above_water, weight, spacing]:
+		field.get_parent().tooltip_text = field.tooltip_text
+	for field in [radius, density, slope, above_water]:
+		field.value_changed.connect(func(_value: float) -> void: preview_changed.emit())
+	for field in [weight, spacing]:
+		field.value_changed.connect(func(_value: float) -> void: _update_existing_model())
+	models.item_selected.connect(func(index: int) -> void: _load_model_controls(models.get_item_metadata(index)))
 	_button("Добавить или обновить модель", _add_model)
 	_button("Убрать модель из паттерна", _remove_model)
 	patterns = {"test1": {"radius": 4.0, "density": 40, "slope": 30, "water": 0.0,
@@ -54,14 +69,18 @@ func _ready() -> void:
 	_choose_pattern(picker.selected)
 
 func _number(caption: String, item: SpinBox, low: float, high: float, step: float, initial: float) -> void:
+	var row := HBoxContainer.new()
+	add_child(row)
 	var label := Label.new()
 	label.text = caption
-	add_child(label)
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(label)
+	item.custom_minimum_size.x = 78
 	item.min_value = low
 	item.max_value = high
 	item.step = step
 	item.value = initial
-	add_child(item)
+	row.add_child(item)
 
 func _button(caption: String, action: Callable) -> void:
 	var button := Button.new()
@@ -90,12 +109,20 @@ func _choose_pattern(index: int) -> void:
 		if Kit.MODELS.has(id) and rule is Array and rule.size() == 2 and (rule[0] is int or rule[0] is float) and (rule[1] is int or rule[1] is float):
 			mix[id] = [clampf(float(rule[0]), 1, 100), clampf(float(rule[1]), 0.05, 20)]
 	_refresh_entries()
+	if models.selected >= 0:
+		_load_model_controls(models.get_item_metadata(models.selected))
 
 func _refresh_entries() -> void:
 	entries.clear()
+	var total := 0.0
+	for rule in mix.values():
+		total += rule[0]
 	for id: String in mix:
-		entries.add_item("%s · вес %d" % [Kit.caption(id), mix[id][0]])
+		entries.add_item("%s · вес %d · %.0f%%" % [Kit.caption(id), mix[id][0], 100.0 * mix[id][0] / total])
 		entries.set_item_metadata(entries.item_count - 1, id)
+		if models.selected >= 0 and models.get_item_metadata(models.selected) == id:
+			entries.select(entries.item_count - 1)
+	preview_changed.emit()
 
 func _choose_model(index: int) -> void:
 	var id: String = entries.get_item_metadata(index)
@@ -103,8 +130,20 @@ func _choose_model(index: int) -> void:
 		if models.get_item_metadata(i) == id:
 			models.select(i)
 			break
-	weight.value = mix[id][0]
-	spacing.value = mix[id][1]
+	_load_model_controls(id)
+
+func _load_model_controls(id: String) -> void:
+	var rule: Array = mix.get(id, [1, 0.75])
+	weight.set_value_no_signal(rule[0])
+	spacing.set_value_no_signal(rule[1])
+
+func _update_existing_model() -> void:
+	if models.selected < 0:
+		return
+	var id: String = models.get_item_metadata(models.selected)
+	if mix.has(id):
+		mix[id] = [weight.value, spacing.value]
+		_refresh_entries()
 
 func _add_model() -> void:
 	if models.selected >= 0:

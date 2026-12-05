@@ -14,6 +14,7 @@ const Preview = preload("res://kit_preview.gd")
 const Kit = preload("res://kit_catalog.gd")
 const TerrainPreview = preload("res://terrain_preview.gd")
 const Sculpt = preload("res://terrain_sculpt.gd")
+const ScatterWindow := preload("res://scatter_window.gd")
 const ScatterBrush = preload("res://scatter_brush.gd")
 const SurfaceBrush = preload("res://surface_brush.gd")
 const WATER_LEVEL := 24
@@ -89,6 +90,8 @@ var surface_channel := OptionButton.new()
 var auto_stone := CheckButton.new()
 var water_level := SpinBox.new()
 var scatter := ScatterBrush.new()
+var scatter_window := ScatterWindow.new()
+var scatter_button := Button.new()
 var scatter_items: Array = []
 var scatter_preview: Array = []
 var scatter_last := Vector2.INF
@@ -300,8 +303,16 @@ func _ready() -> void:
 		terrain.apply_surface_samples(layout.get("surface_samples", {}))
 		recovery_clock.start())
 	_number(water_controls, "Смещение глади, м", water_level, -2.0, 0.06, 0.01, 0.0)
-	brushes.add_child(scatter)
-	scatter.hide()
+	scatter_button.text = "Настройка и предпросмотр кисти"
+	scatter_button.pressed.connect(_open_scatter_window)
+	brushes.add_child(scatter_button)
+	scatter_button.hide()
+	scatter_window.build(self, scatter)
+	add_child(scatter_window)
+	camera.cull_mask &= ~ScatterWindow.OVERLAY_LAYER
+	scatter_window.popup_hide.connect(func() -> void:
+		terrain_cursor = scatter_window.center
+		_refresh_scatter_ghost())
 	sculpt_controls.hide()
 	brushes.add_child(cliff_controls)
 	_number(cliff_controls, "Ширина уступа, м", cliff_width, 2.0, 14.0, 0.25, 5.0)
@@ -434,12 +445,16 @@ func _select_mode() -> void:
 	_cancel_lasso()
 	_cancel_stroke()
 	sculpt_controls.visible = _is_brush() and _tool() != ScatterBrush.TOOL
-	scatter.visible = _tool() == ScatterBrush.TOOL
+	scatter_button.visible = _tool() == ScatterBrush.TOOL
+	if not scatter_button.visible:
+		scatter_window.hide()
 	surface_channel.visible = _tool() == SurfaceBrush.TOOL
 	auto_stone.visible = surface_channel.visible
 	auto_stone.set_pressed_no_signal(bool(layout.get("auto_stone", false)))
-	if scatter.visible:
-		note.text = "Выберите паттерн и проведите кистью. Цветные точки показывают допустимые места."
+	if scatter_button.visible:
+		note.text = "Откройте настройки и предпросмотр или проведите кистью по карте."
+		if active:
+			_open_scatter_window()
 	cliff_controls.visible = _tool() == Sculpt.CLIFF
 	if sculpt_controls.visible:
 		note.text = "Зажмите ЛКМ и ведите кисть. Отпустите кнопку, чтобы завершить мазок."
@@ -453,6 +468,18 @@ func _select_mode() -> void:
 	elif water_controls.visible:
 		note.text = "Выберите глубину и обведите участок удерживая ЛКМ. Глубина 0 убирает воду."
 	_clear_selection()
+
+func _open_scatter_window() -> void:
+	if not active or not is_instance_valid(terrain):
+		return
+	var point := terrain_cursor if _valid_point(terrain_cursor.x, terrain_cursor.y) else Vector2(orbit_center.x, orbit_center.z) / Valley.CELL
+	scatter_window.open_at(point)
+
+func _refresh_scatter_ghost() -> void:
+	if not active or _tool() != ScatterBrush.TOOL or not is_instance_valid(terrain):
+		return
+	scatter_preview = scatter.sample(terrain, terrain_cursor, layout.objects, scatter.seed_value) if _valid_point(terrain_cursor.x, terrain_cursor.y) else []
+	lasso_overlay.queue_redraw()
 
 func _tool() -> int:
 	return mode.get_selected_id()
@@ -489,7 +516,7 @@ func _refresh_palette() -> void:
 			preview_queue.append([tile, model_id])
 
 func _process(delta: float) -> void:
-	if active and not stroke_active and not dragging and active_axis < 0 and not dialog.visible:
+	if active and not stroke_active and not dragging and active_axis < 0 and not dialog.visible and not scatter_window.visible:
 		var focus := get_viewport().gui_get_focus_owner()
 		if not focus is LineEdit and not focus is TextEdit:
 			var motion := Vector2(
@@ -820,6 +847,8 @@ func _button(list: Container, caption: String, action: Callable) -> void:
 
 func set_editing(enabled: bool) -> void:
 	active = enabled
+	if not enabled:
+		scatter_window.hide()
 	_cancel_lasso()
 	_cancel_stroke()
 	_clear_selection()
@@ -1135,7 +1164,7 @@ func _cancel_lasso() -> void:
 	lasso_overlay.queue_redraw()
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not active:
+	if not active or scatter_window.visible:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
@@ -1175,7 +1204,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _is_brush() or _tool() == Sculpt.CLIFF:
 			terrain_cursor = _map_point(event.position)
 			if _tool() == ScatterBrush.TOOL:
-				scatter_preview = scatter.sample(terrain, terrain_cursor, layout.objects, scatter.seed_value) if _valid_point(terrain_cursor.x, terrain_cursor.y) else []
+				_refresh_scatter_ghost()
 		if event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
 			orbit_yaw -= event.relative.x * 0.006
 			orbit_pitch = clampf(orbit_pitch - event.relative.y * 0.006, -PI / 2.0, -0.18)
