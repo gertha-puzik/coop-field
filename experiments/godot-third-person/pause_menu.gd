@@ -151,6 +151,7 @@ func _ready() -> void:
 	_button(settings, "Назад", _back_from_settings)
 	add_child(coat_editor)
 	coat_editor.closed.connect(func() -> void:
+		stats_hud.visible = not entry_active
 		if entry_active:
 			overlay.hide()
 		else:
@@ -268,7 +269,6 @@ func _resume() -> void:
 
 func _show_main() -> void:
 	_page("")
-	stats_button.visible = player.local_respawn
 	main_menu.show()
 	blur.show()
 	main_visibility_changed.emit(false)
@@ -279,7 +279,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			_open_stats()
 
 func _open_stats() -> void:
-	if not player.local_respawn:
+	if entry_active or workshop.active or coat_editor.active or (room.connected and room.inventory.panel.visible):
 		return
 	stats_from_menu = overlay.visible
 	player.jump_requested = false
@@ -315,6 +315,7 @@ func _open_settings() -> void:
 	resolution.grab_focus()
 
 func _open_coat() -> void:
+	stats_hud.hide()
 	overlay.hide()
 	main_visibility_changed.emit(false)
 	coat_editor.open(player.cat_visual)

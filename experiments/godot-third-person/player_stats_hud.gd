@@ -8,6 +8,16 @@ const INK := Color("#fae8c9")
 const GOLD := Color("#ffe3aa")
 
 var stats: Stats
+var room: CanvasLayer
+var online_stats := {}
+var identity := ""
+var fetch := HTTPRequest.new()
+var history_fetch := HTTPRequest.new()
+var poll := Timer.new()
+var history := Label.new()
+var history_loaded := false
+var history_pending := false
+var fetch_pending := false
 var details_page := VBoxContainer.new()
 
 var energy_text := Label.new()
@@ -28,6 +38,17 @@ func _ready() -> void:
 	_label(notice, "", Vector2(0, -27), Vector2(366, 24), 14)
 	notice.add_theme_color_override("font_shadow_color", Color("#241d2e"))
 	notice.add_theme_constant_override("shadow_offset_y", 2)
+	for request in [fetch, history_fetch]:
+		request.max_redirects = 0
+		request.timeout = 5
+		request.body_size_limit = 256 * 1024
+		add_child(request)
+	fetch.request_completed.connect(_stats_response)
+	history_fetch.request_completed.connect(_history_response)
+	add_child(poll)
+	poll.wait_time = 2.0
+	poll.timeout.connect(_refresh_online)
+	poll.start()
 	add_child(notice_timer)
 	notice_timer.one_shot = true
 	notice_timer.timeout.connect(func() -> void: notice.text = "")
@@ -72,34 +93,105 @@ func _style(background: Color, border: Color, radius: int) -> StyleBoxFlat:
 func _format(value: float) -> String:
 	return str(snappedf(value, 0.01)).trim_suffix(".0").replace(".", ",")
 
+func _refresh_online() -> void:
+	if identity.is_empty():
+		return
+	var query := "?characterId=%s&catId=%s" % [room.inventory.character.uri_encode(), room.own_id]
+	if not fetch_pending:
+		fetch_pending = room.session.inventory_request(fetch, "/cfg/inventory/stats" + query) == OK
+	if details_page.is_visible_in_tree() and not history_pending:
+		history_pending = room.session.inventory_request(history_fetch, "/cfg/inventory/history" + query) == OK
+
+func _stats_response(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	fetch_pending = false
+	if result != HTTPRequest.RESULT_SUCCESS or code != 200 or identity.is_empty():
+		return
+	var packet: Variant = JSON.parse_string(body.get_string_from_utf8())
+	if packet is Dictionary and packet.get("stats") is Dictionary:
+		online_stats = packet.stats
+
+func _history_response(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	history_pending = false
+	if result != HTTPRequest.RESULT_SUCCESS or code != 200 or identity.is_empty():
+		return
+	var packet: Variant = JSON.parse_string(body.get_string_from_utf8())
+	if not packet is Dictionary or not packet.get("entries") is Array:
+		return
+	history_loaded = true
+	var rows := PackedStringArray()
+	for item: Dictionary in packet.entries.slice(0, 5):
+		var effects := PackedStringArray()
+		if float(item.get("energy", 0)) > 0:
+			effects.append("+" + _format(item.energy) + " энергии")
+		if float(item.get("comfort", 0)) > 0:
+			effects.append("+" + _format(item.comfort) + " п. п. комфорта")
+		rows.append("%s  ·  %s" % [item.get("name", "Предмет"), ", ".join(effects)])
+	history.text = "Предметы ещё не использованы." if rows.is_empty() else "\n".join(rows)
+
 func _process(_delta: float) -> void:
+	var online := is_instance_valid(room) and bool(room.connected)
+	var current := "%s:%s" % [room.own_id, room.inventory.character] if online and not room.inventory.character.is_empty() else ""
+	if current != identity:
+		fetch.cancel_request()
+		history_fetch.cancel_request()
+		fetch_pending = false
+		history_pending = false
+		history_loaded = false
+		identity = current
+		online_stats.clear()
+		_refresh_online()
 	if not is_visible_in_tree():
 		return
-	energy_text.text = "%d / %d" % [floori(stats.energy), Stats.MAX_ENERGY]
-	comfort_text.text = "%s%%" % _format(stats.comfort)
+	var ready := not online or not online_stats.is_empty()
+	var energy := float(online_stats.get("energy", 0.0)) if online else stats.energy
+	var maximum := float(online_stats.get("maxEnergy", Stats.MAX_ENERGY))
+	var comfort := float(online_stats.get("comfort", 0.0)) if online else stats.comfort
+	energy_text.text = "%d / %d" % [floori(energy), roundi(maximum)] if ready else "…"
+	comfort_text.text = "%s%%" % _format(comfort) if ready else "…"
 	if details_page.is_visible_in_tree():
-		detail_energy.text = "%s\nВосстанавливается в AFK и офлайн. Сейчас 1 пункт за %s сек.\nПереход между локациями −%d ед.\nПрыжок −%d ед.\nБег с Shift −%d ед. за %d сек." % [
-			energy_text.text, _format(Stats.REGEN_SECONDS / (1.0 + stats.bonus() / 100.0)),
-			Stats.TRAVEL_COST, Stats.JUMP_COST, Stats.SPRINT_COST, Stats.SPRINT_SECONDS]
-		if stats.recovering and stats.energy < Stats.MAX_ENERGY:
-			detail_energy.text += "\nЭнергия восстанавливается."
-		detail_comfort.text = "%s\nПредметы повышают комфорт. Выше %d%% он снижается на %s п. п. за %d мин.\nТекущий бонус к восстановлению энергии +%s%%." % [
-			comfort_text.text, Stats.COMFORT_FLOOR, _format(Stats.COMFORT_LOSS),
-			Stats.COMFORT_SECONDS / 60.0, _format(stats.bonus())]
+		if not online:
+			history.text = "Предметы ещё не использованы."
+		elif not history_loaded:
+			history.text = "Загрузка истории…"
+		_update_details(online, ready, energy, maximum)
 	queue_redraw()
+
+func _update_details(online: bool, ready: bool, energy: float, maximum: float) -> void:
+	if not ready:
+		detail_energy.text = "Загрузка с сервера…"
+		detail_comfort.text = "Загрузка с сервера…"
+		return
+	var rules: Dictionary = online_stats.get("rules", {})
+	var bonus := float(online_stats.get("bonus", 0.0)) if online else stats.bonus()
+	detail_energy.text = "%s\nВосстанавливается в AFK и офлайн. Сейчас 1 пункт за %s сек.\nПереход между локациями −%s ед.\nБег с Shift −%s ед. за %s сек." % [
+		energy_text.text, _format(float(rules.get("regenSeconds", Stats.REGEN_SECONDS)) / (1.0 + bonus / 100.0)),
+		_format(rules.get("travelCost", Stats.TRAVEL_COST)), _format(rules.get("sprintCost", Stats.SPRINT_COST)),
+		_format(rules.get("sprintSeconds", Stats.SPRINT_SECONDS))]
+	detail_energy.text += "\nПрыжок −%s ед." % _format(Stats.JUMP_COST)
+	if (online_stats.get("recovering", false) if online else stats.recovering) and energy < maximum:
+		detail_energy.text += "\nЭнергия восстанавливается."
+	detail_comfort.text = "%s\nПредметы повышают комфорт. Выше %s%% он снижается на %s п. п. за %s мин.\nТекущий бонус к восстановлению энергии +%s%%." % [
+		comfort_text.text, _format(rules.get("comfortFloor", Stats.COMFORT_FLOOR)),
+		_format(rules.get("comfortLoss", Stats.COMFORT_LOSS)),
+		_format(rules.get("comfortMinutes", Stats.COMFORT_SECONDS / 60.0)), _format(bonus)]
 
 func _draw() -> void:
 	if not stats:
 		return
 	draw_texture(PLATE, Vector2.ZERO)
-	var filled := (stats.energy / Stats.MAX_ENERGY) * 155.0
+	var online := is_instance_valid(room) and bool(room.connected)
+	var energy := float(online_stats.get("energy", 0.0)) if online else stats.energy
+	var maximum := float(online_stats.get("maxEnergy", Stats.MAX_ENERGY))
+	var filled := clampf(energy / maxf(1.0, maximum), 0.0, 1.0) * 155.0
 	if filled > 0.0:
 		for row in range(10):
 			var color := Color("#ffe480").lerp(Color("#ffcc3b"), row / 9.0)
 			draw_line(Vector2(29, 124 + row), Vector2(29 + filled, 124 + row), color)
-	var center := Vector2(311.5, 140.0 - stats.comfort * 0.85)
-	draw_arc(center, 11.0, 0, TAU, 40, Color("#ffe0a1"), 2.0, true)
-	_paw(center, 0.55)
+	if not online or not online_stats.is_empty():
+		var comfort := float(online_stats.get("comfort", 0.0)) if online else stats.comfort
+		var center := Vector2(311.5, 140.0 - comfort * 0.85)
+		draw_arc(center, 11.0, 0, TAU, 40, Color("#ffe0a1"), 2.0, true)
+		_paw(center, 0.55)
 	_paw(Vector2(311.5, 21), 0.78)
 
 func _paw(center: Vector2, scale_factor: float) -> void:
@@ -155,6 +247,5 @@ func build_details(close: Callable) -> void:
 	contents.add_child(tiles)
 	_tile(tiles, "⚡ Энергия", detail_energy, 270)
 	_tile(tiles, "Комфорт", detail_comfort, 270)
-	var history := Label.new()
 	history.text = "Предметы ещё не использованы."
 	_tile(contents, "Использованные предметы", history, 0)

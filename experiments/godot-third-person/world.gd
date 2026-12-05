@@ -70,7 +70,11 @@ func _ready() -> void:
 	weather_hud.atmosphere = atmosphere
 	weather_layer.add_child(weather_hud)
 	stats_hud.stats = player_stats
-	weather_layer.add_child(stats_hud)
+	stats_hud.room = room
+	var stats_layer := CanvasLayer.new()
+	stats_layer.layer = 12
+	add_child(stats_layer)
+	stats_layer.add_child(stats_hud)
 	_build_water_status(weather_layer)
 	room.name = "Room"
 	room.player = player
@@ -98,7 +102,6 @@ func _ready() -> void:
 	pause_menu.overlay.visibility_changed.connect(func() -> void:
 		var alpha := 0.0 if pause_menu.overlay.visible and not pause_menu.entry_active else 1.0
 		weather_hud.modulate.a = alpha
-		stats_hud.modulate.a = alpha
 		(water_status.get_parent() as Control).modulate.a = alpha)
 	add_child(entry_menu)
 	entry_menu.enter_requested.connect(_enter_location)
@@ -126,6 +129,7 @@ func _ready() -> void:
 	_show_entry()
 
 func _show_entry() -> void:
+	stats_hud.hide()
 	pause_menu.overlay.hide()
 	pause_menu.entry_active = true
 	entry_menu.set_open(true)
@@ -237,7 +241,7 @@ func _process(delta: float) -> void:
 	zone_wind.volume_db = lerpf(zone_wind.volume_db, -60.0 if wind == 0.0 else -23.0 + wind * 4.0, 1.0 - exp(-5.0 * delta))
 	if wind == 0.0 and zone_wind.playing and zone_wind.volume_db < -55.0:
 		zone_wind.stop()
-	stats_hud.visible = player.local_respawn and not workshop.active
+	stats_hud.visible = not workshop.active and not pause_menu.coat_editor.active and not entry_menu.visible
 	var active := not workshop.active and player.water_depth > 0
 	var water_panel := water_status.get_parent() as Control
 	water_panel.offset_top = -284 if stats_hud.visible else -70
