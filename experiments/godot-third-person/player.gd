@@ -39,7 +39,7 @@ var home := Vector3.ZERO
 var input_blocked := false
 var _cursor_released_by_alt := false
 var local_respawn := true
-var target_zoom := 4.9
+var target_zoom := 3.35
 var terrain_step := 0.0
 var footprints: MultiMeshInstance3D
 var water_map: Valley
@@ -76,13 +76,13 @@ func _ready() -> void:
 	visual.add_child(cat_visual)
 	if cat_visual.has_method("load_player_poses"):
 		cat_visual.load_player_poses()
-	yaw.position = Vector3(0, 1.19, 0)
+	yaw.position = Vector3(0, 0.32, 0)
 	add_child(yaw)
 	yaw.rotation.y = spawn_yaw
 	facing = spawn_yaw
 	visual.rotation.y = facing
 	yaw.add_child(pitch)
-	pitch.rotation.x = deg_to_rad(-14)
+	pitch.rotation.x = deg_to_rad(-10)
 	pitch.add_child(arm)
 	arm.spring_length = target_zoom
 	arm.margin = 0.12

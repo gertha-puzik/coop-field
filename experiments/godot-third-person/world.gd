@@ -29,7 +29,8 @@ var atmosphere := Atmosphere.new()
 var room := Room.new()
 var workshop := Workshop.new()
 var entry_menu := EntryMenu.new()
-var joining_valley := false
+var joining_location := false
+var pending_location := 1
 var pause_menu := PauseMenu.new()
 var in_workshop := false
 var workshop_spawn := Vector3.ZERO
@@ -88,7 +89,7 @@ func _ready() -> void:
 	pause_menu.atmosphere = atmosphere
 	pause_menu.center_requested.connect(_teleport_center)
 	pause_menu.workshop = workshop
-	pause_menu.workshop_requested.connect(_open_workshop)
+	pause_menu.workshop_requested.connect(func() -> void: _enter_location(1))
 	pause_menu.editor_requested.connect(_open_editor)
 	pause_menu.entry_requested.connect(_show_entry)
 	pause_menu.valley_requested.connect(func() -> void: _enter_location(0))
@@ -101,17 +102,17 @@ func _ready() -> void:
 		(water_status.get_parent() as Control).modulate.a = alpha)
 	add_child(entry_menu)
 	entry_menu.enter_requested.connect(_enter_location)
-	entry_menu.cancel_requested.connect(_cancel_valley)
+	entry_menu.cancel_requested.connect(_cancel_location)
 	room.location_menu_requested.connect(_show_entry)
 	room.connection_status.connect(func(message: String, pending: bool) -> void:
-		if joining_valley:
+		if joining_location:
 			entry_menu.set_connection(message, pending))
 	room.connection_interrupted.connect(func() -> void:
-		joining_valley = true
+		joining_location = true
 		_show_entry()
-		entry_menu._select(0))
+		entry_menu._select(pending_location))
 	room.joined.connect(func() -> void:
-		if joining_valley:
+		if joining_location:
 			_hide_entry()
 			room._update_input())
 	entry_menu.editor_requested.connect(func() -> void:
@@ -135,28 +136,27 @@ func _show_entry() -> void:
 
 func _hide_entry() -> void:
 	pause_menu.overlay.hide()
-	joining_valley = false
+	joining_location = false
 	entry_menu.set_connection("", false)
 	entry_menu.set_open(false)
 	pause_menu.entry_active = false
 	get_tree().paused = false
 
 func _enter_location(selection: int) -> void:
-	if selection == 0 and not room.connected:
-		_show_entry()
-		entry_menu._select(0)
-		joining_valley = true
-		entry_menu.set_connection("Подключение к Долине…", true)
-		room._login()
-		return
-	_hide_entry()
-	if selection == 1:
-		_open_workshop()
-	else:
+	var code: String = Room.Session.SANCTUARY_ROOM if selection == 1 else Room.Session.VALLEY_ROOM
+	if room.connected and room.session.room_code == code:
+		_hide_entry()
 		room._update_input()
+		return
+	pending_location = selection
+	_show_entry()
+	entry_menu._select(selection)
+	joining_location = true
+	entry_menu.set_connection("Подключение к Грибному святилищу…" if selection == 1 else "Подключение к Долине…", true)
+	room._login(code)
 
-func _cancel_valley() -> void:
-	joining_valley = false
+func _cancel_location() -> void:
+	joining_location = false
 	room.session.disconnect_room()
 	entry_menu.set_connection("", false)
 
@@ -191,14 +191,17 @@ func _show_offline_valley() -> void:
 	weather_hud.set_place("Долина")
 
 func _online(map: Dictionary, caption: String) -> void:
-	atmosphere.set_workshop_style({})
+	var sanctuary: bool = map.get("sanctuary", false)
+	atmosphere.set_workshop_style(map.get("environment", {}) if sanctuary else {})
 	in_workshop = false
 	var valley := Valley.new()
 	_replace_map(valley)
+	valley.decorative_assets = sanctuary
+	valley.stream_scatter = sanctuary
 	player.terrain_step = Valley.LIFT
 	player.relocate(valley.build(map), false)
 	room.terrain = valley
-	location.text = caption + " · общая комната"
+	location.text = caption + " · онлайн"
 	weather_hud.set_place(caption)
 
 func _build_water_status(layer: CanvasLayer) -> void:
@@ -223,12 +226,12 @@ func _build_water_status(layer: CanvasLayer) -> void:
 func _process(delta: float) -> void:
 	workshop.performance_tools.tick(delta, in_workshop and not workshop.active and not pause_menu.overlay.visible and not entry_menu.visible)
 	stream_elapsed += delta
-	if in_workshop and not workshop.active and stream_elapsed >= 0.2 and terrain is Valley:
+	if not workshop.active and stream_elapsed >= 0.2 and terrain is Valley and terrain.stream_scatter:
 		stream_elapsed = 0.0
 		terrain.update_scatter_streaming(player.global_position)
 	var wind := 0.0
-	if in_workshop and not workshop.active:
-		wind = maxf(float(workshop.layout.environment.get("wind_audio", 0.0)), float(player.zone_effects.get("sound", 0.0)))
+	if not workshop.active and terrain is Valley and (in_workshop or terrain.map.get("sanctuary", false)):
+		wind = maxf(float(terrain.map.get("environment", {}).get("wind_audio", 0.0)), float(player.zone_effects.get("sound", 0.0)))
 	if wind > 0.0 and not zone_wind.playing:
 		zone_wind.play()
 	zone_wind.volume_db = lerpf(zone_wind.volume_db, -60.0 if wind == 0.0 else -23.0 + wind * 4.0, 1.0 - exp(-5.0 * delta))

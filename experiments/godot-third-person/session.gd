@@ -3,9 +3,12 @@ extends Node
 signal received(event: String, payload: Variant)
 signal status_changed(message: String)
 
+const VALLEY_ROOM := "test"
+const SANCTUARY_ROOM := "test-loc-9000"
 const SERVER := "https://phainonsmilk.ru"
 const ACCOUNT_PATH := "Wanderpaws/account-session.cfg"
 var server_origin := SERVER
+var room_code := VALLEY_ROOM
 var _socket: WebSocketPeer
 var _origin := ""
 var _cookie := ""
@@ -42,7 +45,7 @@ func _open() -> void:
 	_received_field = false
 	_socket_deadline = Time.get_ticks_msec() + 20000
 	_socket = WebSocketPeer.new()
-	_socket.handshake_headers = PackedStringArray(["Cookie: " + _cookie, "Origin: " + _origin])
+	_socket.handshake_headers = PackedStringArray(["Cookie: " + _cookie, "Origin: " + _origin, "X-Wanderpaws-Client: godot"])
 	_socket.inbound_buffer_size = 32 * 1024 * 1024
 	var scheme := "wss" if _origin.begins_with("https") else "ws"
 	var error := _socket.connect_to_url(scheme + _origin.substr(_origin.find(":")) + "/ws")
@@ -86,7 +89,7 @@ func _process(_delta: float) -> void:
 		WebSocketPeer.STATE_OPEN:
 			if not _joined:
 				_joined = true
-				send_event("join", {"room": "test"})
+				send_event("join", {"room": room_code})
 			while _socket and _socket.get_available_packet_count() > 0:
 				var packet := _socket.get_packet()
 				if not _socket.was_string_packet():

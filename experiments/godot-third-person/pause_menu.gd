@@ -114,7 +114,7 @@ func _ready() -> void:
 	_location_card("Долина", "Онлайн · общая комната", preload("res://assets/entry-valley.webp"), func() -> void:
 		_resume()
 		valley_requested.emit())
-	_location_card("Грибное святилище", "Офлайн · локальная карта", preload("res://assets/entry-sanctuary.webp"), func() -> void:
+	_location_card("Грибное святилище", "Онлайн · 3D-клиент", preload("res://assets/entry-sanctuary.webp"), func() -> void:
 		_resume()
 		workshop_requested.emit())
 	var editor_button := _button(overlay, "Редактор локаций", func() -> void:
@@ -406,7 +406,7 @@ func _open_pose(pose: CatVisual.Pose) -> void:
 func _load_display() -> void:
 	var config := ConfigFile.new()
 	config.load(SETTINGS_PATH)
-	resolution.select(clampi(int(config.get_value("display", "resolution", 0)), 0, RESOLUTIONS.size() - 1))
+	resolution.select(clampi(int(config.get_value("display", "resolution", RESOLUTIONS.size() - 1)), 0, RESOLUTIONS.size() - 1))
 	fullscreen.set_pressed_no_signal(bool(config.get_value("display", "fullscreen", false)))
 
 func _apply_display() -> void:

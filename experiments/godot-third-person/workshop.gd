@@ -27,6 +27,7 @@ const WIDTH := 26
 const MAX_SIZE := 56
 const MIN_SIZE := 8
 const MAX_OBJECTS := 4096
+const SANCTUARY_PATH := "res://assets/sanctuary.json"
 const HEIGHT := 20
 const WATER_LASSO := 14
 const TOOLS := ["Дерево", "Камень", "Растение", "Переместить", "Удалить", "Поднять землю", "Опустить землю", "Вода", "Убрать воду", "Точка появления", "Пучок травы", "Нарисовать тропу", "Вернуть траву", "Изменить размер и поворот", "Вода · лассо", "Насыпь", "Выемка", "Сгладить", "Выровнять", "Скальный уступ", "Scatter Brush", "Шум", "Установить высоту", "Кисть поверхностей", "Уровень водоёма", "Пещера", "Каменный навес", "Разместить зону"]
@@ -1760,11 +1761,8 @@ func _load_layout() -> Dictionary:
 	var stored := _read_layout(SAVE_PATH)
 	if not stored.is_empty():
 		return stored
-	var sample := _empty_layout()
-	sample.elev = {"12,8": 1, "13,8": 1, "14,8": 2}
-	sample.objects = [{"kind": "tree", "c": 10, "r": 9}, {"kind": "tree", "c": 16, "r": 8},
-		{"kind": "stone", "c": 15, "r": 11}, {"kind": "plant", "c": 11, "r": 11}]
-	return sample
+	var bundled := _read_layout(SANCTUARY_PATH)
+	return bundled if not bundled.is_empty() else _empty_layout()
 
 func _empty_layout(size := Vector2i(WIDTH, HEIGHT)) -> Dictionary:
 	return {

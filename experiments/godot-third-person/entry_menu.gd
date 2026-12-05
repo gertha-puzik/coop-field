@@ -14,7 +14,7 @@ const TEXT := Color("#fff0e1")
 const MUTED := Color("#c7c09b")
 const LOCATIONS := [
 	["Долина", "●  Онлайн · общая комната", "res://assets/entry-valley.webp"],
-	["Грибное святилище", "●  Офлайн · локальная карта", "res://assets/entry-sanctuary.webp"],
+	["Грибное святилище", "●  Онлайн · 3D-клиент", "res://assets/entry-sanctuary.webp"],
 ]
 
 var selected := 1
@@ -211,11 +211,10 @@ func set_connection(message: String, pending: bool) -> void:
 	_refresh_connection()
 
 func _refresh_connection() -> void:
-	var online := selected == 0
-	connection.visible = online and not connection.text.is_empty()
-	enter.disabled = online and waiting
+	connection.visible = not connection.text.is_empty()
+	enter.disabled = waiting
 	enter.text = "Подключение…" if enter.disabled else "Войти в игру"
-	cancel.visible = online and waiting
+	cancel.visible = waiting
 
 func set_open(open: bool) -> void:
 	visible = open

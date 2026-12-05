@@ -6,6 +6,7 @@ signal connection_interrupted
 signal joined
 signal location_menu_requested
 
+const Workshop = preload("res://workshop.gd")
 const Inventory = preload("res://room_inventory.gd")
 const Session = preload("res://session.gd")
 const Valley = preload("res://valley.gd")
@@ -85,7 +86,10 @@ func _update_input() -> void:
 	if not get_tree().paused:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if player.input_blocked else Input.MOUSE_MODE_CAPTURED
 
-func _login() -> void:
+func _login(code := Session.VALLEY_ROOM) -> void:
+	if connected:
+		leave_room()
+	session.room_code = code
 	if not session.connect_saved():
 		connection_status.emit("Войдите во вкладке «Аккаунт» лаунчера и повторите попытку.", false)
 
@@ -152,7 +156,11 @@ func _on_frame(event: String, data: Variant) -> void:
 		"chat":
 			_append_chat(data)
 		"noplace":
-			_join_failed("Вход в комнату отклонён (%s)." % data.get("reason", "нет места"))
+			var reason := str(data.get("reason", "нет места"))
+			if session.room_code == Session.SANCTUARY_ROOM and reason == "unknown_location":
+				_join_failed("Онлайн-Святилище ещё не открыто на сервере.")
+			else:
+				_join_failed("Вход в комнату отклонён (%s)." % reason)
 		"refuse":
 			if connected:
 				_add_line(str(data.get("text", "Сервер отклонил действие.")))
@@ -162,6 +170,18 @@ func _join(data: Dictionary) -> void:
 	if not map is Dictionary or not map.has("cols") or not map.has("rows"):
 		_join_failed("Сервер не прислал карту Долины.")
 		return
+	var sanctuary := str(data.get("room", "")) == Session.SANCTUARY_ROOM
+	if sanctuary:
+		var signature := "sanctuary-" + FileAccess.get_sha256(Workshop.SANCTUARY_PATH).left(16)
+		if map.get("seed") != signature:
+			_join_failed("Версия карты Святилища отличается от серверной. Проверь обновления игры.")
+			return
+		var detailed: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(Workshop.SANCTUARY_PATH))
+		if int(detailed.get("cols", 0)) != int(map.cols) or int(detailed.get("rows", 0)) != int(map.rows):
+			_join_failed("Не удалось сверить размеры карты Святилища.")
+			return
+		detailed.sanctuary = true
+		map = detailed
 	var cats: Array = data.get("cats", [])
 	var own: Dictionary = {}
 	for cat in cats:
@@ -174,7 +194,7 @@ func _join(data: Dictionary) -> void:
 	var identity := own_id
 	_clear_room()
 	own_id = identity
-	var caption := str(data.get("location", {}).get("name", "Долина"))
+	var caption := str(data.get("location", {}).get("name", "Грибное святилище" if sanctuary else "Долина"))
 	var place: Variant = map.get("place", {})
 	if place is Dictionary and not str(place.get("zoneName", "")).is_empty():
 		caption = "%s — %s" % [place.zoneName, place.get("name", caption)]
@@ -225,6 +245,7 @@ func _update_cat(cat: Dictionary) -> void:
 		var cat_model := Cat.instantiate()
 		cat_model.name = "CatModel"
 		actor.add_child(cat_model)
+		cat_model.load_player_poses(false)
 		var label := Label3D.new()
 		label.name = "Nameplate"
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED

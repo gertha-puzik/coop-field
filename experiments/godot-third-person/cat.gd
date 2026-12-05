@@ -14,6 +14,7 @@ enum Pose { IDLE, WALK, RUN, SIT, STATIC, TAKEOFF, AIR, LAND }
 const POSE_FILES := ["idle", "walk", "run", "sit", "static"]
 const POSE_DIR := "user://character-poses"
 const BUNDLED_POSES := "res://assets/calico"
+static var bundled_scenes := {}
 
 @export var coat: Material
 @onready var walk_rig: Node3D = $Rig
@@ -236,10 +237,10 @@ func _compatible_clip(source: AnimationPlayer, clip: Animation, target_root: Nod
 			return false
 	return clip.get_track_count() > 0
 
-func load_player_poses() -> void:
+func load_player_poses(include_local := true) -> void:
 	for pose: Pose in [Pose.IDLE, Pose.WALK, Pose.RUN, Pose.SIT, Pose.STATIC]:
 		var local_path := _pose_path(pose)
-		if FileAccess.file_exists(local_path) and _replace_pose(local_path, pose, false).is_empty():
+		if include_local and FileAccess.file_exists(local_path) and _replace_pose(local_path, pose, false).is_empty():
 			continue
 		var bundled := BUNDLED_POSES.path_join(POSE_FILES[pose] + ".bin")
 		if FileAccess.file_exists(bundled):
@@ -262,19 +263,29 @@ func import_pose(path: String, pose: Pose) -> String:
 	return "Файл применён и сохранён на этом устройстве."
 
 func _replace_pose(path: String, pose: Pose, save: bool) -> String:
-	var file := FileAccess.open(path, FileAccess.READ)
-	if file == null:
-		return "Не удалось открыть файл GLB."
-	if file.get_length() > POSE_LIMIT:
-		return "Размер GLB %.1f МиБ. Предел импорта — %d МиБ." % [file.get_length() / 1048576.0, POSE_LIMIT_MIB]
-	var document := GLTFDocument.new()
-	var state := GLTFState.new()
-	var bytes := file.get_buffer(file.get_length())
-	if document.append_from_buffer(bytes, "", state) != OK:
-		return "Godot не смог открыть GLB."
-	var model := document.generate_scene(state) as Node3D
-	if model == null:
-		return "В GLB нет сцены."
+	var bundled := not save and path.begins_with(BUNDLED_POSES + "/")
+	var model: Node3D
+	var bytes := PackedByteArray()
+	if bundled_scenes.has(path) and bundled:
+		model = bundled_scenes[path].instantiate()
+	else:
+		var file := FileAccess.open(path, FileAccess.READ)
+		if file == null:
+			return "Не удалось открыть файл GLB."
+		if file.get_length() > POSE_LIMIT:
+			return "Размер GLB %.1f МиБ. Предел импорта — %d МиБ." % [file.get_length() / 1048576.0, POSE_LIMIT_MIB]
+		var document := GLTFDocument.new()
+		var state := GLTFState.new()
+		bytes = file.get_buffer(file.get_length())
+		if document.append_from_buffer(bytes, "", state) != OK:
+			return "Godot не смог открыть GLB."
+		model = document.generate_scene(state) as Node3D
+		if model == null:
+			return "В GLB нет сцены."
+		if bundled:
+			var packed := PackedScene.new()
+			if packed.pack(model) == OK:
+				bundled_scenes[path] = packed
 	add_child(model)
 	var bounds := AABB()
 	for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
