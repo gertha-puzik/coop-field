@@ -76,6 +76,7 @@ func _ready() -> void:
 	room.atmosphere = atmosphere
 	room.map_received.connect(_online)
 	add_child(room)
+	room.inventory.opened_changed.connect(func(open: bool) -> void: weather_layer.visible = not open)
 	workshop.layout_changed.connect(_rebuild_workshop)
 	workshop.environment_changed.connect(_apply_workshop_environment)
 	workshop.editing_changed.connect(_editing_changed)

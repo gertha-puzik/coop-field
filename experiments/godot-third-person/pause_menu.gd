@@ -21,6 +21,8 @@ var room: Node
 var atmosphere: Node
 var coat_editor := CoatEditor.new()
 var admin := VBoxContainer.new()
+var admin_tabs := TabBar.new()
+var admin_world := VBoxContainer.new()
 var character_poses := VBoxContainer.new()
 var pose_status := Label.new()
 var admin_status := Label.new()
@@ -86,7 +88,6 @@ func _ready() -> void:
 	screen_button = _nav("settings", "Настройки", _open_settings)
 	_nav("coat", "Редактор окраса", _open_coat)
 	_nav("admin", "Админ-панель", _open_admin)
-	_nav("character", "Персонаж", func() -> void: _page("character"))
 	stats_button = _nav("stats", "Характеристики", _open_stats)
 	main_menu.add_child(HSeparator.new())
 	_button(main_menu, "Выйти в главное меню", func() -> void:
@@ -103,7 +104,7 @@ func _ready() -> void:
 	page_frame.add_theme_stylebox_override("panel", Olive.box(Color("#292b1df5"), Olive.GOLD, 22, 25))
 	var pages := VBoxContainer.new()
 	page_frame.add_child(pages)
-	for page in [maps, settings, admin, character_poses]:
+	for page in [maps, settings, admin]:
 		pages.add_child(page)
 		page.add_theme_constant_override("separation", 10)
 	stats_hud.build_details(_close_stats)
@@ -198,7 +199,6 @@ func _page(id: String) -> void:
 	maps.visible = id == "servers"
 	settings.visible = id == "settings"
 	admin.visible = id == "admin"
-	character_poses.visible = id == "character"
 	stats_hud.details_page.visible = id == "stats"
 	for key: String in tabs:
 		var button: Button = tabs[key]
@@ -331,15 +331,28 @@ func _apply_coat(texture: Texture2D) -> void:
 
 func _build_admin() -> void:
 	_title(admin, "Админ-панель")
+	admin.add_child(admin_tabs)
+	admin_tabs.add_theme_stylebox_override("tab_selected", Olive.box(Color("#69643c"), Olive.GOLD, 10, 10))
+	admin_tabs.add_theme_stylebox_override("tab_unselected", Olive.box(Color("#343522"), Olive.BORDER, 10, 10))
+	admin_tabs.add_theme_stylebox_override("tab_hovered", Olive.box(Color("#525033"), Olive.GOLD, 10, 10))
+	for state in ["font_selected_color", "font_unselected_color", "font_hovered_color"]:
+		admin_tabs.add_theme_color_override(state, Olive.GOLD)
+	admin_tabs.add_tab("Мир")
+	admin_tabs.add_tab("Персонаж")
+	admin_tabs.tab_changed.connect(_admin_section)
+	admin.add_child(admin_world)
+	admin.add_child(character_poses)
+	for section in [admin_world, character_poses]:
+		section.add_theme_constant_override("separation", 10)
 	var phase := OptionButton.new()
 	var weather := OptionButton.new()
 	for name_text in ["Утро", "День", "Вечер", "Ночь"]:
 		phase.add_item(name_text)
 	for name_text in ["Солнечно", "Облачно", "Дождь"]:
 		weather.add_item(name_text)
-	admin.add_child(phase)
-	admin.add_child(weather)
-	_button(admin, "Применить время и погоду", func() -> void:
+	admin_world.add_child(phase)
+	admin_world.add_child(weather)
+	_button(admin_world, "Применить время и погоду", func() -> void:
 		if room.connected:
 			room.session.send_event("atmo", {"dp": ["morning", "day", "evening", "night"][phase.selected],
 				"w": ["clear", "cloudy", "rain"][weather.selected]})
@@ -347,7 +360,7 @@ func _build_admin() -> void:
 		else:
 			atmosphere.set_preview(phase.selected, weather.selected)
 			admin_status.text = "Время и погода применены.")
-	_button(admin, "Телепорт в центр локации", func() -> void:
+	_button(admin_world, "Телепорт в центр локации", func() -> void:
 		if room.connected:
 			admin_status.text = "Телепорт доступен в локальной игре."
 		else:
@@ -355,12 +368,16 @@ func _build_admin() -> void:
 			_resume())
 	admin_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	admin_status.custom_minimum_size.x = 300
-	admin.add_child(admin_status)
-	_button(admin, "Назад", _show_main)
+	admin_world.add_child(admin_status)
 	_build_character_poses()
+	_button(admin, "Назад", _show_main)
+	_admin_section(0)
+
+func _admin_section(index: int) -> void:
+	admin_world.visible = index == 0
+	character_poses.visible = index == 1
 
 func _build_character_poses() -> void:
-	_title(character_poses, "Персонаж")
 	_button(character_poses, "Загрузить статичную модель · GLB", func() -> void: _open_pose(CatVisual.Pose.STATIC))
 	_button(character_poses, "Загрузить позу покоя · GLB", func() -> void: _open_pose(CatVisual.Pose.IDLE))
 	_button(character_poses, "Загрузить позу ходьбы · GLB", func() -> void: _open_pose(CatVisual.Pose.WALK))
@@ -369,7 +386,6 @@ func _build_character_poses() -> void:
 	pose_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	pose_status.custom_minimum_size.x = 300
 	character_poses.add_child(pose_status)
-	_button(character_poses, "Назад", _show_main)
 	add_child(pose_picker)
 	pose_picker.access = FileDialog.ACCESS_FILESYSTEM
 	pose_picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE

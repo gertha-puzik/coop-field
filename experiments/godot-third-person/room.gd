@@ -44,6 +44,7 @@ func _ready() -> void:
 	_build_ui()
 	add_child(inventory)
 	inventory.build(self)
+	inventory.opened_changed.connect(func(open: bool) -> void: chat_panel.visible = connected and not open)
 
 func _build_ui() -> void:
 	add_child(chat_panel)
@@ -71,6 +72,8 @@ func _input(event: InputEvent) -> void:
 	if connected and not message.has_focus() and inventory.handle_key(event.physical_keycode):
 		get_viewport().set_input_as_handled()
 	elif event.physical_keycode == KEY_F2:
+		if inventory.panel.visible:
+			inventory.toggle(false)
 		location_menu_requested.emit()
 		get_viewport().set_input_as_handled()
 	elif event.physical_keycode == KEY_ENTER and connected and not message.has_focus() and not inventory.panel.visible:
