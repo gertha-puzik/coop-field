@@ -27,6 +27,28 @@ var sit_clip: StringName
 var static_rig: Node3D
 var active_pose := Pose.IDLE
 var coat_key := ""
+var blend_player: AnimationPlayer
+var shared_clips: Dictionary = {}
+var blend_time := 0.0
+var blend_duration := 0.0
+var blend_skeleton: Skeleton3D
+var blend_from: Array[Transform3D] = []
+var walk_rate := 1.0
+
+func _process(delta: float) -> void:
+	if not is_instance_valid(blend_player) or not shared_clips.has(active_pose):
+		return
+	blend_player.advance(delta)
+	if blend_time >= blend_duration:
+		return
+	blend_time = minf(blend_time + delta, blend_duration)
+	var weight := smoothstep(0.0, blend_duration, blend_time)
+	for i in blend_from.size():
+		var start := blend_from[i]
+		var target := blend_skeleton.get_bone_pose(i)
+		blend_skeleton.set_bone_pose_position(i, start.origin.lerp(target.origin, weight))
+		blend_skeleton.set_bone_pose_rotation(i, start.basis.get_rotation_quaternion().slerp(target.basis.get_rotation_quaternion(), weight))
+		blend_skeleton.set_bone_pose_scale(i, start.basis.get_scale().lerp(target.basis.get_scale(), weight))
 
 func _ready() -> void:
 	for rig in [walk_rig, idle_rig]:
@@ -56,31 +78,136 @@ func set_walk_speed(speed: float, sprinting := false, sitting := false) -> void:
 	var next := Pose.SIT if sitting and has_sit_pose() else Pose.IDLE
 	if walking and next != Pose.SIT:
 		next = Pose.RUN if sprinting and run_player != null else Pose.WALK
-		var moving_player := run_player if next == Pose.RUN else walk_player
-		moving_player.speed_scale = clampf(speed / 3.2, 0.55, 1.7) if next == Pose.WALK else 1.0
+		if next == Pose.WALK:
+			walk_rate = clampf(speed / 3.2, 0.55, 1.7)
+			walk_player.speed_scale = walk_rate
+	if is_instance_valid(blend_player) and next == active_pose:
+		blend_player.speed_scale = walk_rate if next == Pose.WALK else 1.0
 	if next == active_pose:
 		return
+	var previous := active_pose
 	active_pose = next
-	_show_pose()
+	_show_pose(previous)
 
 func has_sit_pose() -> bool:
 	return is_instance_valid(sit_player)
 
-func _show_pose() -> void:
+func _show_pose(previous := -1) -> void:
 	var rigs := [idle_rig, walk_rig, run_rig, sit_rig]
 	var players := [idle_player, walk_player, run_player, sit_player]
 	var clips := [idle_clip, walk_clip, run_clip, sit_clip]
+	var shared := shared_clips.has(active_pose)
+	if is_instance_valid(blend_player) and not shared:
+		blend_player.stop(true)
 	for i in rigs.size():
 		if rigs[i]:
-			rigs[i].visible = i == active_pose
+			rigs[i].visible = i == (Pose.IDLE if shared else active_pose)
 		if players[i] == null:
 			continue
-		if i == active_pose:
+		if i == active_pose and not shared:
 			if not players[i].is_playing():
 				players[i].play(clips[i])
 				players[i].advance(0.0)
 		else:
-			players[i].stop()
+			players[i].stop(true)
+
+	if shared:
+		_play_shared(previous)
+
+func _play_shared(previous: int) -> void:
+	var same_rig := shared_clips.has(previous)
+	var phase := 0.0
+	if same_rig and previous in [Pose.WALK, Pose.RUN] and active_pose in [Pose.WALK, Pose.RUN]:
+		phase = fposmod(blend_player.current_animation_position / blend_player.current_animation_length, 1.0)
+	blend_from.clear()
+	blend_time = 0.0
+	blend_duration = 0.0
+	if same_rig:
+		blend_duration = 0.3 if previous == Pose.SIT or active_pose == Pose.SIT else 0.2
+		for i in blend_skeleton.get_bone_count():
+			blend_from.append(blend_skeleton.get_bone_pose(i))
+	blend_player.speed_scale = walk_rate if active_pose == Pose.WALK else 1.0
+	blend_player.play(shared_clips[active_pose])
+	if phase > 0.0:
+		blend_player.seek(phase * blend_player.current_animation_length)
+	# Sample the current pose without moving past the phase on the first frame.
+	if not same_rig:
+		blend_player.advance(0.0)
+
+func _build_shared_poses() -> void:
+	if is_instance_valid(blend_player):
+		blend_player.stop(true)
+		remove_child(blend_player)
+		blend_player.queue_free()
+		blend_player = null
+	shared_clips.clear()
+	blend_duration = 0.0
+	blend_from.clear()
+	if idle_player == null:
+		return
+	var root := idle_player.get_node_or_null(idle_player.root_node)
+	if root == null:
+		return
+	var skeletons := idle_rig.find_children("*", "Skeleton3D", true, false)
+	if skeletons.size() != 1:
+		return
+	blend_skeleton = skeletons[0]
+	var library := AnimationLibrary.new()
+	var players := [idle_player, walk_player, run_player, sit_player]
+	var clips := [idle_clip, walk_clip, run_clip, sit_clip]
+	for i in players.size():
+		var source: AnimationPlayer = players[i]
+		if not source:
+			continue
+		var clip := source.get_animation(clips[i])
+		if clip and _compatible_clip(source, clip, root) and (i == Pose.IDLE or _matching_model([walk_rig, run_rig, sit_rig][i - 1])):
+			var key: StringName = POSE_FILES[i]
+			library.add_animation(key, clip)
+			shared_clips[i] = key
+	if not shared_clips.has(Pose.IDLE) or shared_clips.size() < 2:
+		shared_clips.clear()
+		return
+	blend_player = AnimationPlayer.new()
+	blend_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	blend_player.root_node = NodePath("../" + str(get_path_to(root)))
+	blend_player.add_animation_library(&"", library)
+	add_child(blend_player)
+
+func _matching_model(rig: Node3D) -> bool:
+	var base := idle_rig.find_children("*", "MeshInstance3D", true, false)
+	var other := rig.find_children("*", "MeshInstance3D", true, false)
+	if base.size() != other.size():
+		return false
+	for i in base.size():
+		var first: Mesh = base[i].mesh
+		var second: Mesh = other[i].mesh
+		if first == null or second == null or first.get_surface_count() != second.get_surface_count():
+			return false
+		for surface in first.get_surface_count():
+			var a := first.surface_get_arrays(surface)
+			var b := second.surface_get_arrays(surface)
+			if a[Mesh.ARRAY_VERTEX] != b[Mesh.ARRAY_VERTEX] or a[Mesh.ARRAY_INDEX] != b[Mesh.ARRAY_INDEX]:
+				return false
+	return true
+
+func _compatible_clip(source: AnimationPlayer, clip: Animation, target_root: Node) -> bool:
+	var source_root := source.get_node_or_null(source.root_node)
+	if source_root == null:
+		return false
+	for i in clip.get_track_count():
+		if clip.track_get_type(i) not in [Animation.TYPE_POSITION_3D, Animation.TYPE_ROTATION_3D, Animation.TYPE_SCALE_3D]:
+			return false
+		var path := clip.track_get_path(i)
+		var target := target_root.get_node_or_null(NodePath(path.get_concatenated_names()))
+		var origin := source_root.get_node_or_null(NodePath(path.get_concatenated_names())) as Skeleton3D
+		if target != blend_skeleton or origin == null or path.get_subname_count() != 1:
+			return false
+		var name := path.get_subname(0)
+		var target_bone := blend_skeleton.find_bone(name)
+		var origin_bone := origin.find_bone(name)
+		if target_bone < 0 or origin_bone < 0 or not blend_skeleton.get_bone_rest(target_bone).is_equal_approx(origin.get_bone_rest(origin_bone)):
+			return false
+	return clip.get_track_count() > 0
 
 func load_player_poses() -> void:
 	for pose: Pose in [Pose.IDLE, Pose.WALK, Pose.RUN, Pose.SIT, Pose.STATIC]:
@@ -93,12 +220,19 @@ func load_player_poses() -> void:
 			if not error.is_empty():
 				push_warning(error)
 
+	_build_shared_poses()
+	_show_pose()
+
 func _pose_path(pose: Pose) -> String:
 	return POSE_DIR.path_join(POSE_FILES[pose] + ".glb")
 
 func import_pose(path: String, pose: Pose) -> String:
 	var error := _replace_pose(path, pose, true)
-	return error if not error.is_empty() else "Файл применён и сохранён на этом устройстве."
+	if not error.is_empty():
+		return error
+	_build_shared_poses()
+	_show_pose()
+	return "Файл применён и сохранён на этом устройстве."
 
 func _replace_pose(path: String, pose: Pose, save: bool) -> String:
 	var file := FileAccess.open(path, FileAccess.READ)
@@ -187,7 +321,7 @@ func _replace_pose(path: String, pose: Pose, save: bool) -> String:
 			static_rig.hide()
 	if animation and pose != Pose.STATIC:
 		animation.get_animation(key).loop_mode = Animation.LOOP_NONE if pose == Pose.SIT else Animation.LOOP_LINEAR
-	_show_pose()
+	model.hide()
 	return ""
 
 func _save_pose(bytes: PackedByteArray, pose: Pose) -> Error:
