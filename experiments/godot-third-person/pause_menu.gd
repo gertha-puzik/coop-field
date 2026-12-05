@@ -17,6 +17,7 @@ const SETTINGS_PATH := "user://display.cfg"
 var player: Player
 var stats_hud: StatsHud
 var stats_button: Button
+var skills_shortcut := Button.new()
 var admin_button: Button
 var skills_page := preload("res://skills_hud.gd").new()
 var pobeda := CheckButton.new()
@@ -58,6 +59,13 @@ var screen_button: Button
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	layer = 10
+	skills_shortcut.text = "Навыки [T]"
+	skills_shortcut.theme = Olive.create()
+	skills_shortcut.focus_mode = Control.FOCUS_NONE
+	skills_shortcut.tooltip_text = "Навыки · удерживай Alt для курсора"
+	skills_shortcut.pressed.connect(_open_skills)
+	add_child(skills_shortcut)
+	skills_shortcut.hide()
 	add_child(overlay)
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	overlay.theme = Olive.create()
@@ -167,7 +175,7 @@ func _ready() -> void:
 	settings.add_child(fullscreen)
 	pobeda.text = "Шрифт «Победа»"
 	settings.add_child(pobeda)
-	original_font = ThemeDB.fallback_font
+	original_font = ThemeDB.get_default_theme().default_font
 	var font_config := ConfigFile.new()
 	font_config.load(OS.get_data_dir().path_join(FONT_SETTINGS))
 	pobeda.set_pressed_no_signal(font_config.get_value("font", "pobeda", false))
@@ -488,12 +496,12 @@ func _save_display() -> void:
 	display_status.text = "Настройки сохранены" if error == OK else "Не удалось сохранить настройки (%s)" % error_string(error)
 
 func _apply_font(enabled: bool) -> void:
+	var active_font := original_font
 	if enabled:
-		var font: Font = POBEDA.duplicate()
-		font.fallbacks = [original_font] if original_font else []
-		ThemeDB.fallback_font = font
-	else:
-		ThemeDB.fallback_font = original_font
+		var pobeda_font: Font = POBEDA.duplicate()
+		pobeda_font.fallbacks = [original_font] if original_font else []
+		active_font = pobeda_font
+	ThemeDB.get_default_theme().default_font = active_font
 	room.inventory.set_pobeda_enabled(enabled)
 
 func _save_font(enabled: bool) -> void:

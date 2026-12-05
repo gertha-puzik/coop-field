@@ -27,6 +27,7 @@ var character := ""
 var source := {}
 var slots := {"bag": [], "hotbar": []}
 var hotbar := HBoxContainer.new()
+var hotbar_frame := PanelContainer.new()
 var panel := PanelContainer.new()
 var weight := Label.new()
 var hotbar_weight := Label.new()
@@ -121,12 +122,11 @@ func _build_hotbar() -> void:
 	dock.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	dock.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	dock.offset_bottom = -14
-	var frame := PanelContainer.new()
-	frame.add_theme_stylebox_override("panel", _frame(Color("#2d2f1af5"), Color("#a29250"), 21, 10))
-	dock.add_child(frame)
+	hotbar_frame.add_theme_stylebox_override("panel", _frame(Color("#2d2f1af5"), Color("#a29250"), 21, 10))
+	dock.add_child(hotbar_frame)
 	var contents := VBoxContainer.new()
 	contents.add_theme_constant_override("separation", 6)
-	frame.add_child(contents)
+	hotbar_frame.add_child(contents)
 	for label in [hint, notice]:
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		label.add_theme_font_size_override("font_size", 13)
@@ -212,7 +212,7 @@ func _build_panel() -> void:
 
 func set_pobeda_enabled(enabled: bool) -> void:
 	if is_instance_valid(heading):
-		heading.add_theme_font_override("font", ThemeDB.fallback_font if enabled else heading_font)
+		heading.add_theme_font_override("font", ThemeDB.get_default_theme().default_font if enabled else heading_font)
 
 func _draw_panel_leaves() -> void:
 	_draw_branch(Vector2(6, panel.size.y - 9), Vector2(0.66, -1.0))

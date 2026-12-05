@@ -253,6 +253,22 @@ func _build_water_status(layer: CanvasLayer) -> void:
 	water_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	panel.hide()
 
+func _update_skills_shortcut() -> void:
+	var shortcut := pause_menu.skills_shortcut
+	shortcut.visible = stats_hud.visible and not pause_menu.overlay.visible and not room.inventory.panel.visible
+	if not shortcut.visible:
+		return
+	var viewport_size := get_viewport().get_visible_rect().size
+	var hotbar := room.inventory.hotbar_frame.get_global_rect()
+	var hotbar_left := hotbar.position.x if room.inventory.visible else viewport_size.x / 2.0
+	var chat_right: float = room.chat_panel.get_global_rect().end.x
+	var left := maxf(18.0, (chat_right + hotbar_left - shortcut.size.x) / 2.0)
+	var top := viewport_size.y - shortcut.size.y - 18.0
+	if hotbar_left - chat_right < shortcut.size.x + 16.0:
+		left = chat_right + 8.0
+		top = hotbar.position.y - shortcut.size.y - 8.0 if room.inventory.visible else top
+	shortcut.position = Vector2(left, top).round()
+
 func _process(delta: float) -> void:
 	workshop.performance_tools.tick(delta, in_workshop and not workshop.active and not pause_menu.overlay.visible and not entry_menu.visible)
 	stream_elapsed += delta
@@ -268,6 +284,7 @@ func _process(delta: float) -> void:
 	if wind == 0.0 and zone_wind.playing and zone_wind.volume_db < -55.0:
 		zone_wind.stop()
 	stats_hud.visible = not workshop.active and not pause_menu.coat_editor.active and not entry_menu.visible
+	_update_skills_shortcut()
 	var active := not workshop.active and player.water_depth > 0
 	var water_panel := water_status.get_parent() as Control
 	water_panel.offset_top = -284 if stats_hud.visible else -70

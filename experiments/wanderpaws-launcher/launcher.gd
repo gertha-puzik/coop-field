@@ -38,8 +38,10 @@ func _ready() -> void:
 	font_config.load(OS.get_data_dir().path_join("Wanderpaws/font.cfg"))
 	if font_config.get_value("font", "pobeda", false):
 		var font: Font = preload("res://assets/pobeda-bold.ttf").duplicate()
-		font.fallbacks = [ThemeDB.fallback_font] if ThemeDB.fallback_font else []
-		ThemeDB.fallback_font = font
+		var default_theme := ThemeDB.get_default_theme()
+		if default_theme.default_font:
+			font.fallbacks = [default_theme.default_font]
+		default_theme.default_font = font
 		heading_font = font
 	_build()
 	add_child(updater)

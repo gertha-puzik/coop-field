@@ -6,6 +6,9 @@ signal server_stats_changed
 const Stats = preload("res://player_stats.gd")
 const Olive := preload("res://olive_theme.gd")
 const INK := Color("#fae8c9")
+const PAW := preload("res://assets/footprint-paw.svg")
+const ENERGY_TRACK := Rect2(27, 122, 160, 14)
+const COMFORT_TRACK := Rect2(307, 47, 9, 94)
 const GOLD := Color("#ffe3aa")
 
 var stats: Stats
@@ -21,6 +24,8 @@ var history_pending := false
 var fetch_pending := false
 var details_page := VBoxContainer.new()
 
+var energy_fill := _gradient(PackedColorArray([Color("#ffe480"), Color("#ffcc3b")]))
+var comfort_fill := _gradient(PackedColorArray([Color("#648cf2"), Color("#63c7bd"), Color("#ecd165"), Color("#e6534b")]))
 var energy_text := Label.new()
 var comfort_text := Label.new()
 var detail_energy := Label.new()
@@ -57,7 +62,7 @@ func _ready() -> void:
 		notice.text = message
 		notice_timer.start(2.5))
 	var details := Button.new()
-	details.text = "▥  Подробнее  ⌃"
+	details.text = "Подробнее  ⌃"
 	details.tooltip_text = "Характеристики игрока"
 	details.position = Vector2(70, 49)
 	details.size = Vector2(135, 28)
@@ -69,7 +74,7 @@ func _ready() -> void:
 	add_child(details)
 	_label(Label.new(), "⚡ Энергия", Vector2(18, 80), Vector2(237, 29), 19)
 	_label(energy_text, "", Vector2(184, 115), Vector2(68, 28), 13)
-	_label(Label.new(), "Комфорт", Vector2(270, 30), Vector2(82, 20), 12)
+	_label(Label.new(), "Комфорт", Vector2(270, 23), Vector2(82, 20), 12)
 	_label(comfort_text, "", Vector2(270, 147), Vector2(82, 20), 12)
 
 func _label(label: Label, value: String, at: Vector2, extent: Vector2, font_size: int) -> void:
@@ -191,27 +196,37 @@ func _draw() -> void:
 		return
 	draw_style_box(Olive.box(Color("#2d301ce9"), Color("#b49d5b"), 20), Rect2(0, 38, 366, 138))
 	draw_style_box(Olive.box(Color("#363b22"), Color("#b49d5b"), 16), Rect2(266, 5, 91, 166))
-	draw_style_box(Olive.box(Color("#242819"), Color("#827641"), 6), Rect2(27, 122, 160, 14))
-	draw_style_box(Olive.box(Color("#262c18"), Color("#827641"), 7), Rect2(307, 47, 9, 94))
+	draw_style_box(Olive.box(Color("#242819"), Color("#827641"), 6), ENERGY_TRACK)
+	draw_style_box(Olive.box(Color("#262c18"), Color("#827641"), 7), COMFORT_TRACK)
 	var online := is_instance_valid(room) and bool(room.connected)
 	var energy := float(online_stats.get("energy", 0.0)) if online else stats.energy
 	var maximum := float(online_stats.get("maxEnergy", Stats.MAX_ENERGY))
-	var filled := clampf(energy / maxf(1.0, maximum), 0.0, 1.0) * 155.0
-	if filled > 0.0:
-		for row in range(10):
-			var color := Color("#ffe480").lerp(Color("#ffcc3b"), row / 9.0)
-			draw_line(Vector2(29, 124 + row), Vector2(29 + filled, 124 + row), color)
+	var inner := ENERGY_TRACK.grow(-2)
+	inner.size.x *= clampf(energy / maxf(1.0, maximum), 0.0, 1.0)
+	if inner.size.x > 0.0:
+		draw_texture_rect(energy_fill, inner, false)
+	var track := COMFORT_TRACK.grow(-2)
+	draw_texture_rect(comfort_fill, track, false)
 	if not online or not online_stats.is_empty():
 		var comfort := float(online_stats.get("comfort", 0.0)) if online else stats.comfort
-		var center := Vector2(311.5, 140.0 - comfort * 0.85)
-		draw_arc(center, 11.0, 0, TAU, 40, Color("#ffe0a1"), 2.0, true)
-		_paw(center, 0.55)
-	_paw(Vector2(311.5, 20), 0.78)
+		var center := Vector2(track.get_center().x, lerpf(track.end.y - 3.0, track.position.y + 3.0, clampf(comfort / 100.0, 0.0, 1.0)))
+		draw_circle(center, 11.0, Color("#363b22"), true, -1, true)
+		draw_arc(center, 11.0, 0, TAU, 40, GOLD, 1.0, true)
+		draw_texture_rect(PAW, Rect2(center - Vector2(9, 9), Vector2(18, 18)), false, GOLD)
 
-func _paw(center: Vector2, scale_factor: float) -> void:
-	for offset in [Vector2(-7, -2), Vector2(-3, -6), Vector2(3, -6), Vector2(7, -2)]:
-		draw_circle(center + offset * scale_factor, 2.4 * scale_factor, GOLD, true, -1, true)
-	draw_circle(center + Vector2(0, 4) * scale_factor, 5.0 * scale_factor, GOLD, true, -1, true)
+func _gradient(colors: PackedColorArray) -> GradientTexture2D:
+	var gradient := Gradient.new()
+	var offsets := PackedFloat32Array()
+	for index in colors.size():
+		offsets.append(float(index) / (colors.size() - 1))
+	gradient.offsets = offsets
+	gradient.colors = colors
+	var texture := GradientTexture2D.new()
+	texture.width = 1
+	texture.height = 96
+	texture.fill_to = Vector2.DOWN
+	texture.gradient = gradient
+	return texture
 
 func _tile(parent: Container, heading: String, label: Label, minimum_width: float) -> void:
 	var panel := PanelContainer.new()
