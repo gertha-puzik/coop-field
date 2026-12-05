@@ -34,6 +34,8 @@ var _sculpt_texture: ImageTexture
 var water: Dictionary = {}
 var water_detail: Dictionary = {}
 var _shore_vertices := {}
+var _pond_levels := {}
+var water_floor := INF
 var _shore_tiles := {}
 var _shore_outer := {}
 var paths: Dictionary = {}
@@ -60,6 +62,7 @@ func build(source: Dictionary = {}) -> Vector3:
 	paths = map.get("paths", {}) if decorative_assets else {}
 	_elevation_rects = _index_rects(elevation)
 	_water_rects = _index_rects(water)
+	_prepare_water_levels()
 	_prepare_rounded_shores()
 	_build_terrain()
 	if not map.get("bare", false):
@@ -197,6 +200,7 @@ func _prepare_rounded_shores() -> void:
 			var tile := Vector2i(column, row)
 			var center := (Vector2(tile) + Vector2(0.5, 0.5)) / SUBDIVISIONS
 			if _painted_depth(center) > 0 and _has_ground(center):
+				water_floor = minf(water_floor, water_height(center))
 				for offset: Vector2i in offsets:
 					var corner := tile + offset
 					wet_counts[corner] = int(wet_counts.get(corner, 0)) + 1
@@ -233,10 +237,58 @@ func _pond_rim(vertex: Vector2) -> float:
 
 func _bed_height(point: Vector2) -> float:
 	var depth := _painted_depth(point)
-	return _level(point, elevation) * LIFT - (WATER_INSET + WATER_DEPTHS[depth] if depth > 0 else 0.0)
+	return water_height(point) - WATER_DEPTHS[depth] if depth > 0 else _level(point, elevation) * LIFT
 
 func water_height(point: Vector2) -> float:
-	return _level(point, elevation) * LIFT - WATER_INSET
+	return _level(point, elevation) * LIFT - WATER_INSET + float(_pond_levels.get(Vector2i((point * SUBDIVISIONS).floor()), 0.0))
+
+func surface_gradient(point: Vector2) -> Vector2:
+	var step := 0.12
+	return Vector2(ground_height(point + Vector2.RIGHT * step) - ground_height(point - Vector2.RIGHT * step),
+		ground_height(point + Vector2.DOWN * step) - ground_height(point - Vector2.DOWN * step)) / (2.0 * step * CELL)
+
+func is_near_water(point: Vector2, radius: float) -> bool:
+	for index in range(8):
+		if depth_at(point + Vector2.from_angle(index * TAU / 8.0) * radius) > 0:
+			return true
+	return depth_at(point) > 0
+
+func pond_component(point: Vector2) -> Dictionary:
+	var start := Vector2i((point * SUBDIVISIONS).floor())
+	var result := {}
+	if _painted_depth(point) == 0:
+		return result
+	var queue: Array[Vector2i] = [start]
+	result[start] = true
+	var index := 0
+	while index < queue.size():
+		var tile := queue[index]
+		index += 1
+		for direction: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+			var next := tile + direction
+			var position := (Vector2(next) + Vector2(0.5, 0.5)) / SUBDIVISIONS
+			if not result.has(next) and _has_ground(position) and _painted_depth(position) > 0:
+				result[next] = true
+				queue.append(next)
+	return result
+
+func _prepare_water_levels() -> void:
+	var assigned := {}
+	for id: String in map.get("pond_levels", {}):
+		var parts := id.split(",")
+		var start := Vector2i(int(parts[0]), int(parts[1]))
+		if assigned.has(start):
+			continue
+		var point := (Vector2(start) + Vector2(0.5, 0.5)) / SUBDIVISIONS
+		var offset: float = map.pond_levels[id]
+		for tile: Vector2i in pond_component(point):
+			assigned[tile] = true
+			_pond_levels[tile] = offset
+			for around: Vector2i in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT,
+					Vector2i(-1, -1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(1, 1)]:
+				var neighbor := (Vector2(tile + around) + Vector2(0.5, 0.5)) / SUBDIVISIONS
+				if _painted_depth(neighbor) == 0:
+					_pond_levels[tile + around] = offset
 
 func depth_at(point: Vector2) -> int:
 	var depth := _painted_depth(point)
@@ -414,6 +466,7 @@ func _build_terrain() -> void:
 		material.set_shader_parameter("map_paint", ImageTexture.create_from_image(paint))
 	surface.material_override = material
 	_ground_material = material
+	apply_surface_samples(map.get("surface_samples", {}))
 	add_child(surface)
 	surface.create_trimesh_collision()
 	if decorative_assets:
@@ -430,6 +483,23 @@ func _build_terrain() -> void:
 			bottom.set_shader_parameter("normal_tex", _water_noise(true))
 			_mesh(self, bed.commit(), Vector3.ZERO, bottom)
 		_mesh(self, pond_mesh, Vector3.ZERO, _water_material())
+
+func apply_surface_samples(samples: Dictionary) -> void:
+	if not _ground_material:
+		return
+	_ground_material.set_shader_parameter("auto_stone", bool(map.get("auto_stone", false)))
+	_ground_material.set_shader_parameter("surface_painted", not samples.is_empty())
+	if samples.is_empty():
+		return
+	var size := Vector2i(cols, rows) * SUBDIVISIONS + Vector2i.ONE
+	var image := Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBA8)
+	image.fill(Color(0, 0, 0, 0))
+	for id: String in samples:
+		var parts := id.split(",")
+		var weights: Array = samples[id]
+		image.set_pixel(int(parts[0]), int(parts[1]), Color(weights[0], weights[1], weights[2], weights[3]))
+	_ground_material.set_shader_parameter("surface_masks", ImageTexture.create_from_image(image))
+	_ground_material.set_shader_parameter("surface_size", Vector2(size))
 
 func preview_sculpt(pending: Dictionary) -> void:
 	if pending.is_empty() or not _ground_material:
@@ -643,6 +713,8 @@ func _add_object(object: Dictionary) -> void:
 		_add_kit_model(model_id, at, size, float(object.get("rot", 0)))
 		return
 	match kind:
+		"cave", "rock_arch":
+			_add_rock_shelter(kind == "cave", at, size, float(object.get("rot", 0)))
 		"cliff":
 			_add_cliff(object, point)
 		"entry":
@@ -677,6 +749,52 @@ func _add_object(object: Dictionary) -> void:
 			sheet.size = Vector2(0.9, 1.2) * size
 			var front := _mesh(self, sheet, at + Vector3.UP * 0.6 * size, _material(Color("#71a7bd")))
 			front.rotation_degrees = Vector3(90, float(object.get("rot", 0)), 0)
+
+func _add_rock_shelter(cave: bool, at: Vector3, factor: float, angle: float) -> void:
+	var root := StaticBody3D.new()
+	root.collision_layer = 1 | 8
+	root.set_meta("workshop_index", _object_index)
+	add_child(root)
+	root.position = at
+	root.rotation_degrees.y = angle
+	workshop_nodes[_object_index] = root
+	var stones := [
+		[Vector3(-1.18, 0.94, 0), Vector3(1.05, 2.0, 2.4), 0.10],
+		[Vector3(1.18, 0.94, 0), Vector3(1.05, 2.0, 2.4), -0.10],
+		[Vector3(0, 2.07, 0), Vector3(3.3, 0.85, 2.55), -0.04],
+	]
+	if cave:
+		stones.append([Vector3(0, 0.92, 1.0), Vector3(1.8, 2.0, 0.7), 0.0])
+	for i in range(stones.size()):
+		var dimensions: Vector3 = stones[i][1] * factor
+		var rock := _shelter_stone(dimensions, i)
+		var node := _mesh(root, rock, stones[i][0] * factor, _material(Color("#726959").lightened(i * 0.035)))
+		node.rotation.z = stones[i][2]
+		var collider := CollisionShape3D.new()
+		collider.shape = rock.create_convex_shape()
+		root.add_child(collider)
+		collider.transform = node.transform
+
+func _shelter_stone(size: Vector3, salt: int) -> ArrayMesh:
+	var outline := Sculpt.cliff_outline(1.0)
+	var low: Array[Vector3] = []
+	var rim: Array[Vector3] = []
+	var crown: Array[Vector3] = []
+	for i in range(outline.size()):
+		var point := Vector3(outline[i].x * size.x, 0.0, outline[i].y * size.z / 0.68)
+		low.append(point * 0.83 - Vector3.UP * size.y * 0.5)
+		rim.append(point + Vector3.UP * size.y * (0.17 + 0.06 * sin(float(i + salt))))
+		crown.append(point * (0.69 + 0.12 * cos(float(i + salt))) + Vector3.UP * size.y * 0.5)
+	var builder := SurfaceTool.new()
+	builder.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(outline.size()):
+		var j := (i + 1) % outline.size()
+		_triangle(builder, [Vector3.UP * size.y * 0.5, crown[i], crown[j]], Color.WHITE, 1.0)
+		_triangle(builder, [Vector3.DOWN * size.y * 0.5, low[j], low[i]], Color.WHITE, 1.0)
+		for section in [[crown, rim], [rim, low]]:
+			_triangle(builder, [section[0][i], section[1][i], section[1][j]], Color.WHITE, 1.0)
+			_triangle(builder, [section[0][i], section[1][j], section[0][j]], Color.WHITE, 1.0)
+	return builder.commit()
 
 func _add_cliff(object: Dictionary, point: Vector2) -> void:
 	var outline := Sculpt.cliff_outline(float(object.get("width", 5.0)) * float(object.get("s", 1.0)))

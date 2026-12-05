@@ -70,3 +70,12 @@ const MODELS := {
 	"TwistedTree_4": "Деревья",
 	"TwistedTree_5": "Деревья",
 }
+
+static func caption(id: String) -> String:
+	if id == "Mushroom_Common":
+		return "Mushroom 01"
+	if id == "Mushroom_Laetiporus":
+		return "Mushroom 02"
+	if id.begins_with("Pebble_"):
+		return "Pebble %02d" % (int(id.get_slice("_", 2)) + (0 if id.begins_with("Pebble_Round") else 5))
+	return id.replace("_", " ")

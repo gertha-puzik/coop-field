@@ -7,6 +7,8 @@ const LOWER := 16
 const SMOOTH := 17
 const LEVEL := 18
 const CLIFF := 19
+const NOISE := 21
+const ABSOLUTE := 22
 const HEIGHT_LIMIT := 12.0
 
 static func key(pixel: Vector2i) -> String:
@@ -16,7 +18,7 @@ static func value(samples: Dictionary, pixel: Vector2i) -> float:
 	return float(samples.get(key(pixel), 0.0))
 
 static func apply(samples: Dictionary, point: Vector2, subdivisions: int, extent: Vector2i,
-		tool: int, radius: float, strength: float, delta: float, level: float, baseline: Callable, preview: Dictionary) -> bool:
+		tool: int, radius: float, strength: float, delta: float, level: float, baseline: Callable, preview: Dictionary, softness := 1.0) -> bool:
 	var first := Vector2i(((point - Vector2.ONE * radius) * subdivisions).floor()).max(Vector2i.ZERO)
 	var last := Vector2i(((point + Vector2.ONE * radius) * subdivisions).ceil()).min(extent * subdivisions)
 	var pending := {}
@@ -24,7 +26,7 @@ static func apply(samples: Dictionary, point: Vector2, subdivisions: int, extent
 		for x in range(first.x, last.x + 1):
 			var pixel := Vector2i(x, y)
 			var position := Vector2(pixel) / subdivisions
-			var falloff := 1.0 - smoothstep(0.0, radius, point.distance_to(position))
+			var falloff := 1.0 - smoothstep(radius * (1.0 - softness), radius, point.distance_to(position))
 			if falloff <= 0.0:
 				continue
 			var old := value(samples, pixel)
@@ -32,7 +34,10 @@ static func apply(samples: Dictionary, point: Vector2, subdivisions: int, extent
 			match tool:
 				RAISE, LOWER:
 					change += strength * delta * falloff * (1.0 if tool == RAISE else -1.0)
-				LEVEL:
+				NOISE:
+					var wave := sin(position.x * 76.7 + position.y * 41.3) * cos(position.y * 68.1 - position.x * 25.4)
+					change += strength * delta * falloff * wave
+				LEVEL, ABSOLUTE:
 					change = move_toward(old, level - float(baseline.call(position)), strength * delta * falloff)
 				SMOOTH:
 					var total := old

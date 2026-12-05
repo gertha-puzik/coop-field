@@ -8,15 +8,29 @@ const Preview = preload("res://kit_preview.gd")
 const Kit = preload("res://kit_catalog.gd")
 const TerrainPreview = preload("res://terrain_preview.gd")
 const Sculpt = preload("res://terrain_sculpt.gd")
+const ScatterBrush = preload("res://scatter_brush.gd")
+const SurfaceBrush = preload("res://surface_brush.gd")
+const WATER_LEVEL := 24
+const CAVE := 25
+const ARCH := 26
 const Olive = preload("res://olive_theme.gd")
 const Valley = preload("res://valley.gd")
 const SAVE_PATH := "user://workshop-map.json"
 const WIDTH := 26
+const MAX_SIZE := 56
+const MIN_SIZE := 8
+const MAX_OBJECTS := 4096
 const HEIGHT := 20
 const WATER_LASSO := 14
-const TOOLS := ["Дерево", "Камень", "Растение", "Переместить", "Удалить", "Поднять землю", "Опустить землю", "Вода", "Убрать воду", "Точка появления", "Пучок травы", "Нарисовать тропу", "Вернуть траву", "Изменить размер и поворот", "Вода · лассо", "Насыпь", "Выемка", "Сгладить", "Выровнять", "Скальный уступ"]
+const TOOLS := ["Дерево", "Камень", "Растение", "Переместить", "Удалить", "Поднять землю", "Опустить землю", "Вода", "Убрать воду", "Точка появления", "Пучок травы", "Нарисовать тропу", "Вернуть траву", "Изменить размер и поворот", "Вода · лассо", "Насыпь", "Выемка", "Сгладить", "Выровнять", "Скальный уступ", "Scatter Brush", "Шум", "Установить высоту", "Кисть поверхностей", "Уровень водоёма", "Пещера", "Каменный навес"]
 
 var layout: Dictionary
+var map_title := Label.new()
+var width_input := SpinBox.new()
+var height_input := SpinBox.new()
+var resize_confirm := ConfirmationDialog.new()
+var pending_size := Vector2i.ZERO
+var category_buttons: Array[Button] = []
 var undo: Array[Dictionary] = []
 var redo: Array[Dictionary] = []
 var recovery_clock := Timer.new()
@@ -59,6 +73,16 @@ var sculpt_controls := VBoxContainer.new()
 var cliff_controls := VBoxContainer.new()
 var brush_radius := SpinBox.new()
 var brush_strength := SpinBox.new()
+var brush_softness := SpinBox.new()
+var brush_speed := SpinBox.new()
+var absolute_height := SpinBox.new()
+var surface_channel := OptionButton.new()
+var auto_stone := CheckButton.new()
+var water_level := SpinBox.new()
+var scatter := ScatterBrush.new()
+var scatter_items: Array = []
+var scatter_preview: Array = []
+var scatter_last := Vector2.INF
 var cliff_width := SpinBox.new()
 var cliff_height := SpinBox.new()
 var terrain_cursor := Vector2.INF
@@ -96,7 +120,8 @@ func _ready() -> void:
 	layout = _load_layout()
 	_normalize_ids(layout)
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = HEIGHT * Valley.CELL * 1.7
+	camera.size = _map_size().y * Valley.CELL * 1.7
+	orbit_center = Vector3(_map_size().x, 0, _map_size().y) * Valley.CELL * 0.5
 	camera.h_offset = 3.5
 	camera.v_offset = -5.8
 	camera.environment = Environment.new()
@@ -121,10 +146,8 @@ func _ready() -> void:
 	var header := _bar(Control.PRESET_TOP_WIDE, Rect2(0, 0, 0, 55))
 	var tools := HBoxContainer.new()
 	header.add_child(tools)
-	var title := Label.new()
-	title.text = "Редактор локации   ·   %d × %d" % [WIDTH, HEIGHT]
-	tools.add_child(title)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tools.add_child(map_title)
+	map_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var views := OptionButton.new()
 	views.add_item("Вид сверху")
 	views.add_item("Перспектива")
@@ -160,10 +183,12 @@ func _ready() -> void:
 		layer_toggle.button_pressed = true
 		var layer_row := HBoxContainer.new()
 		layers.add_child(layer_row)
+		_green_button(layer_toggle)
 		layer_row.add_child(layer_toggle)
 		var lock := CheckBox.new()
 		lock.tooltip_text = "Заблокировать группу «%s»" % layer_name
 		lock.text = "🔒"
+		_green_button(lock)
 		layer_row.add_child(lock)
 		layer_controls[layer_name] = [layer_toggle, lock]
 		lock.toggled.connect(func(locked: bool) -> void:
@@ -194,11 +219,11 @@ func _ready() -> void:
 	list.add_child(brushes)
 	list.add_child(environment_panel)
 	environment_panel.hide()
-	var sections := {"Объекты": [3, 0, 4], "Поверхность": [WATER_LASSO, 7, 8, 11, 12], "Высоты": [Sculpt.RAISE, Sculpt.LOWER, Sculpt.SMOOTH, Sculpt.LEVEL, Sculpt.CLIFF], "Мир": [9]}
+	var sections := {"Объекты": [3, 0, ScatterBrush.TOOL, 4, CAVE, ARCH], "Поверхность": [SurfaceBrush.TOOL, WATER_LASSO, WATER_LEVEL, 7, 8, 11, 12], "Высоты": [Sculpt.RAISE, Sculpt.LOWER, Sculpt.SMOOTH, Sculpt.LEVEL, Sculpt.NOISE, Sculpt.ABSOLUTE, Sculpt.CLIFF], "Мир": [9]}
 	for caption in sections:
 		var indexes: Array = sections[caption]
 		var show_palette: bool = caption == "Объекты"
-		_button(tabs, caption, func() -> void:
+		_category(tabs, caption, func() -> void:
 			library.visible = show_palette
 			brushes.show()
 			environment_panel.hide()
@@ -206,7 +231,7 @@ func _ready() -> void:
 			for index in indexes:
 				mode.add_item("Выбрать и переместить" if index == 3 else ("Разместить модель" if index == 0 else TOOLS[index]), index)
 			_select_mode())
-	_button(tabs, "Окружение", func() -> void:
+	_category(tabs, "Окружение", func() -> void:
 		_clear_selection()
 		_cancel_lasso()
 		_cancel_stroke()
@@ -214,18 +239,48 @@ func _ready() -> void:
 		brushes.hide()
 		environment_panel.show())
 	_environment_choices()
+	category_buttons[0].set_pressed_no_signal(true)
 	for index in sections["Объекты"]:
 		mode.add_item(TOOLS[index], index)
 	mode.set_item_text(0, "Выбрать и переместить")
 	mode.set_item_text(1, "Разместить модель")
 	mode.item_selected.connect(func(_index: int) -> void: _select_mode())
 	brushes.add_child(mode)
+	var resize := VBoxContainer.new()
+	brushes.add_child(resize)
+	_number(resize, "Ширина карты", width_input, MIN_SIZE, MAX_SIZE, 1, WIDTH)
+	_number(resize, "Длина карты", height_input, MIN_SIZE, MAX_SIZE, 1, HEIGHT)
+	_button(resize, "Изменить размер", _resize_requested)
+	mode.item_selected.connect(func(_i: int) -> void: resize.visible = _tool() == 9)
+	for button in category_buttons:
+		button.pressed.connect(func() -> void: resize.visible = _tool() == 9 and not environment_panel.visible)
+	resize.hide()
+	add_child(resize_confirm)
+	resize_confirm.title = "Уменьшить локацию"
+	resize_confirm.confirmed.connect(func() -> void: _resize_map(pending_size))
+	_sync_size()
 	brushes.add_child(water_controls)
 	_number(water_controls, "Глубина воды · 0 — суша", water_depth, 0.0, 4.0, 1.0, 1.0)
 	water_controls.hide()
 	brushes.add_child(sculpt_controls)
 	_number(sculpt_controls, "Радиус, м", brush_radius, 0.35, 12.0, 0.05, 2.5)
 	_number(sculpt_controls, "Сила", brush_strength, 0.1, 6.0, 0.1, 1.6)
+	_number(sculpt_controls, "Мягкость края", brush_softness, 0.05, 1.0, 0.05, 1.0)
+	_number(sculpt_controls, "Скорость изменения", brush_speed, 0.1, 3.0, 0.1, 1.0)
+	_number(sculpt_controls, "Целевая высота, м", absolute_height, -12, 12, 0.1, 1.0)
+	for name_text in SurfaceBrush.COLORS:
+		surface_channel.add_item(name_text)
+	sculpt_controls.add_child(surface_channel)
+	auto_stone.text = "Камень на крутых склонах"
+	sculpt_controls.add_child(auto_stone)
+	auto_stone.toggled.connect(func(enabled: bool) -> void:
+		_remember()
+		layout.auto_stone = enabled
+		terrain.apply_surface_samples(layout.get("surface_samples", {}))
+		recovery_clock.start())
+	_number(water_controls, "Смещение глади, м", water_level, -2.0, 0.06, 0.01, 0.0)
+	brushes.add_child(scatter)
+	scatter.hide()
 	sculpt_controls.hide()
 	brushes.add_child(cliff_controls)
 	_number(cliff_controls, "Ширина уступа, м", cliff_width, 2.0, 14.0, 0.25, 5.0)
@@ -302,7 +357,7 @@ func _ready() -> void:
 		var field := SpinBox.new()
 		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		field.min_value = -64.0 if axis == 1 else 0.0
-		field.max_value = [WIDTH * Valley.CELL - 0.01, 64.0, HEIGHT * Valley.CELL - 0.01][axis]
+		field.max_value = [_map_size().x * Valley.CELL - 0.01, 64.0, _map_size().y * Valley.CELL - 0.01][axis]
 		field.step = 0.01
 		row.add_child(field)
 		position_fields.append(field)
@@ -354,14 +409,22 @@ func _bar(preset: Control.LayoutPreset, box: Rect2) -> PanelContainer:
 func _select_mode() -> void:
 	_cancel_lasso()
 	_cancel_stroke()
-	sculpt_controls.visible = _is_brush()
+	sculpt_controls.visible = _is_brush() and _tool() != ScatterBrush.TOOL
+	scatter.visible = _tool() == ScatterBrush.TOOL
+	surface_channel.visible = _tool() == SurfaceBrush.TOOL
+	auto_stone.visible = surface_channel.visible
+	auto_stone.set_pressed_no_signal(bool(layout.get("auto_stone", false)))
+	if scatter.visible:
+		note.text = "Выберите паттерн и проведите кистью. Цветные точки показывают допустимые места."
 	cliff_controls.visible = _tool() == Sculpt.CLIFF
 	if sculpt_controls.visible:
 		note.text = "Зажмите ЛКМ и ведите кисть. Отпустите кнопку, чтобы завершить мазок."
 	elif cliff_controls.visible:
 		note.text = "ЛКМ — поставить уступ. Ширину, высоту и поворот можно задать до установки."
-	water_controls.visible = _tool() == WATER_LASSO
-	if water_controls.visible:
+	water_controls.visible = _tool() in [WATER_LASSO, WATER_LEVEL]
+	if _tool() == WATER_LEVEL:
+		note.text = "Задайте смещение глади, затем щёлкните по нужному водоёму."
+	elif water_controls.visible:
 		note.text = "Выберите глубину и обведите участок удерживая ЛКМ. Глубина 0 убирает воду."
 	_clear_selection()
 
@@ -381,12 +444,12 @@ func _refresh_palette() -> void:
 	for model_id: String in models:
 		if category.selected > 0 and models[model_id] != group:
 			continue
-		var caption: String = Packs.EFFECTS[model_id][0] if Packs.EFFECTS.has(model_id) else model_id.replace("_", " ")
+		var caption: String = Packs.EFFECTS[model_id][0] if Packs.EFFECTS.has(model_id) else Kit.caption(model_id)
 		if not query.is_empty() and not caption.to_lower().contains(query):
 			continue
 		var tile := Button.new()
 		tile.text = caption
-		tile.custom_minimum_size = Vector2(138, 82)
+		tile.custom_minimum_size = Vector2(188, 82)
 		tile.add_theme_constant_override("icon_max_width", 52)
 		tile.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		tile.tooltip_text = caption
@@ -441,7 +504,7 @@ func _transfer_map(path: String) -> void:
 	if importing:
 		var imported := _read_layout(path)
 		if imported.is_empty():
-			note.text = "Файл не является картой Мастерской 26 × 20."
+			note.text = "Файл не является картой Мастерской."
 			return
 		_remember()
 		_clear_selection()
@@ -494,27 +557,33 @@ func _style_picker(key: String, caption: String, names: Array) -> void:
 			note.text = "Оформление применено.")
 
 func _sync_environment() -> void:
+	_sync_size()
 	_load_layer_preferences()
 	for key in environment_inputs:
 		environment_inputs[key].select(int(layout.environment.get(key, 1 if key == "phase" else 0)))
 
 func _read_layout(path: String) -> Dictionary:
 	var file := FileAccess.open(path, FileAccess.READ)
-	if file == null or file.get_length() > 1024 * 1024:
+	if file == null or file.get_length() > 12 * 1024 * 1024:
 		return {}
 	var data: Variant = JSON.parse_string(file.get_as_text())
-	if not data is Dictionary or data.get("cols") != WIDTH or data.get("rows") != HEIGHT:
+	if not data is Dictionary:
 		return {}
+	var cols: Variant = data.get("cols")
+	var rows: Variant = data.get("rows")
+	if not _whole_dimension(cols) or not _whole_dimension(rows):
+		return {}
+	var size := Vector2i(int(cols), int(rows))
 	for field in ["objects", "spawns"]:
 		var entries: Variant = data.get(field)
-		if not entries is Array or entries.size() > WIDTH * HEIGHT:
+		if not entries is Array or entries.size() > MAX_OBJECTS:
 			return {}
 		for entry in entries:
-			if not entry is Dictionary or not _valid_cell(entry.get("c"), entry.get("r")):
+			if not entry is Dictionary or not _valid_cell(entry.get("c"), entry.get("r"), size):
 				return {}
 			if field == "objects":
 				var model := str(entry.get("model", ""))
-				if not Kit.MODELS.has(model) and not Packs.EFFECTS.has(model) and (not model.is_empty() or entry.get("kind") not in ["tree", "stone", "plant", "grass", "cliff"]):
+				if not Kit.MODELS.has(model) and not Packs.EFFECTS.has(model) and (not model.is_empty() or entry.get("kind") not in ["tree", "stone", "plant", "grass", "cliff", "cave", "rock_arch"]):
 					return {}
 				for property in ["s", "rot", "pitch", "roll"]:
 					var value: Variant = entry.get(property, 1)
@@ -540,22 +609,22 @@ func _read_layout(path: String) -> Dictionary:
 						return {}
 				entry.s = clampf(float(entry.get("s", 1)), 0.25, 4.0)
 				if entry.has("x") or entry.has("y"):
-					if not _valid_point(entry.get("x"), entry.get("y")):
+					if not _valid_point(entry.get("x"), entry.get("y"), size):
 						return {}
 	data.paths = data.get("paths", {})
 	for field in ["paths", "elev", "water"]:
 		var cells: Variant = data.get(field)
-		if not cells is Dictionary or cells.size() > WIDTH * HEIGHT:
+		if not cells is Dictionary or cells.size() > size.x * size.y:
 			return {}
 		for key: String in cells:
 			var parts := key.split(",")
-			if parts.size() != 2 or not parts[0].is_valid_int() or not parts[1].is_valid_int() or not _valid_cell(int(parts[0]), int(parts[1])):
+			if parts.size() != 2 or not parts[0].is_valid_int() or not parts[1].is_valid_int() or not _valid_cell(int(parts[0]), int(parts[1]), size):
 				return {}
 			var value: Variant = cells[key]
 			if field != "paths" and (not (value is float or value is int) or not is_finite(float(value)) or float(value) < 0 or float(value) > 6):
 				return {}
 	var detail: Variant = data.get("water_detail", {})
-	if not detail is Dictionary or detail.size() > WIDTH * HEIGHT * Valley.SUBDIVISIONS ** 2:
+	if not detail is Dictionary or detail.size() > size.x * size.y * Valley.SUBDIVISIONS ** 2:
 		return {}
 	for key: String in detail:
 		var parts := key.split(",")
@@ -563,7 +632,7 @@ func _read_layout(path: String) -> Dictionary:
 		if parts.size() != 2 or not parts[0].is_valid_int() or not parts[1].is_valid_int():
 			return {}
 		var tile := Vector2i(int(parts[0]), int(parts[1]))
-		if not Rect2i(Vector2i.ZERO, Vector2i(WIDTH, HEIGHT) * Valley.SUBDIVISIONS).has_point(tile):
+		if not Rect2i(Vector2i.ZERO, size * Valley.SUBDIVISIONS).has_point(tile):
 			return {}
 		if not (depth is int or depth is float) or not is_finite(float(depth)) or depth < 0 or depth > 4 or float(depth) != int(depth):
 			return {}
@@ -571,10 +640,26 @@ func _read_layout(path: String) -> Dictionary:
 			return {}
 		detail[key] = int(depth)
 	data.water_detail = detail
-	var samples: Variant = Sculpt.import_samples(data.get("height_samples", {}), Vector2i(WIDTH, HEIGHT) * Valley.SUBDIVISIONS)
+	var samples: Variant = Sculpt.import_samples(data.get("height_samples", {}), size * Valley.SUBDIVISIONS)
 	if samples == null:
 		return {}
 	data.height_samples = samples
+	var textures: Variant = SurfaceBrush.validate(data.get("surface_samples", {}), size * Valley.SUBDIVISIONS)
+	if textures == null:
+		return {}
+	data.surface_samples = textures
+	data.auto_stone = data.get("auto_stone", false) == true
+	var levels: Variant = data.get("pond_levels", {})
+	if not levels is Dictionary or levels.size() > size.x * size.y:
+		return {}
+	for id: String in levels:
+		var parts := id.split(",")
+		var offset: Variant = levels[id]
+		if parts.size() != 2 or not parts[0].is_valid_int() or not parts[1].is_valid_int() or not Rect2i(Vector2i.ZERO, size * Valley.SUBDIVISIONS).has_point(Vector2i(int(parts[0]), int(parts[1]))):
+			return {}
+		if not (offset is int or offset is float) or not is_finite(float(offset)) or offset < -2.0 or offset > 0.061:
+			return {}
+	data.pond_levels = levels
 	var style := {}
 	var raw_style: Variant = data.get("environment", {})
 	if raw_style is Dictionary:
@@ -587,16 +672,102 @@ func _read_layout(path: String) -> Dictionary:
 		if not raw_style is Dictionary or not raw_style.has(key):
 			style.erase(key)
 	data.environment = style
-	data.zones = _ground_zones()
+	data.zones = _ground_zones(size)
 	data.bare = data.get("bare", false) == true
 	data.erase("paint")
 	return data
 
-func _valid_cell(x: Variant, y: Variant) -> bool:
-	return (x is float or x is int) and (y is float or y is int) and is_finite(float(x)) and is_finite(float(y)) and float(x) == int(x) and float(y) == int(y) and Rect2i(0, 0, WIDTH, HEIGHT).has_point(Vector2i(int(x), int(y)))
+func _valid_cell(x: Variant, y: Variant, size: Vector2i) -> bool:
+	return (x is float or x is int) and (y is float or y is int) and is_finite(float(x)) and is_finite(float(y)) and float(x) == int(x) and float(y) == int(y) and Rect2i(Vector2i.ZERO, size).has_point(Vector2i(int(x), int(y)))
 
-func _ground_zones() -> Array:
-	return [{"kind": "green", "c0": 0, "r0": 0, "c1": WIDTH - 1, "r1": HEIGHT - 1}]
+func _ground_zones(size := Vector2i(WIDTH, HEIGHT)) -> Array:
+	return [{"kind": "green", "c0": 0, "r0": 0, "c1": size.x - 1, "r1": size.y - 1}]
+
+func _whole_dimension(value: Variant) -> bool:
+	return (value is int or value is float) and is_finite(float(value)) and value >= MIN_SIZE and value <= MAX_SIZE and float(value) == int(value)
+
+func _map_size() -> Vector2i:
+	return Vector2i(int(layout.cols), int(layout.rows))
+
+func _sync_size() -> void:
+	var size := _map_size()
+	map_title.text = "Редактор локации   ·   %d × %d" % [size.x, size.y]
+	width_input.set_value_no_signal(size.x)
+	height_input.set_value_no_signal(size.y)
+	if position_fields.size() == 3:
+		position_fields[0].max_value = size.x * Valley.CELL - 0.01
+		position_fields[2].max_value = size.y * Valley.CELL - 0.01
+
+func _crop_map(source: Dictionary, size: Vector2i) -> Dictionary:
+	var next := source.duplicate(true)
+	next.cols = size.x
+	next.rows = size.y
+	next.zones = _ground_zones(size)
+	next.objects = next.objects.filter(func(object: Dictionary) -> bool:
+		var point := _object_point(object)
+		return _valid_point(point.x, point.y, size))
+	next.spawns = next.spawns.filter(func(spawn: Dictionary) -> bool: return _valid_cell(spawn.c, spawn.r, size))
+	if next.spawns.is_empty():
+		next.spawns = [{"c": size.x >> 1, "r": size.y >> 1}]
+	for field in ["paths", "elev", "water", "water_detail", "height_samples", "surface_samples", "pond_levels"]:
+		var limit := size if field in ["paths", "elev", "water"] else size * Valley.SUBDIVISIONS
+		if field in ["height_samples", "surface_samples"]:
+			limit += Vector2i.ONE
+		var values: Dictionary = next.get(field, {})
+		for key: String in values.keys():
+			var parts := key.split(",")
+			if not Rect2i(Vector2i.ZERO, limit).has_point(Vector2i(int(parts[0]), int(parts[1]))):
+				values.erase(key)
+	return next
+
+func _resize_requested() -> void:
+	pending_size = Vector2i(int(width_input.value), int(height_input.value))
+	if pending_size == _map_size():
+		return
+	if pending_size.x >= _map_size().x and pending_size.y >= _map_size().y:
+		_resize_map(pending_size)
+		return
+	var next := _crop_map(layout, pending_size)
+	var removed: int = layout.objects.size() - next.objects.size()
+	var details := 0
+	for field in ["paths", "elev", "water", "water_detail", "height_samples", "surface_samples", "pond_levels"]:
+		details += layout.get(field, {}).size() - next.get(field, {}).size()
+	var lost_names := PackedStringArray()
+	for object: Dictionary in layout.objects:
+		var point := _object_point(object)
+		if not _valid_point(point.x, point.y, pending_size) and lost_names.size() < 5:
+			lost_names.append(Kit.caption(str(object.get("model", object.kind))))
+	var names := "\n" + ", ".join(lost_names) if not lost_names.is_empty() else ""
+	resize_confirm.dialog_text = "За новой правой и нижней границей окажутся %d объектов и %d отметок рельефа, поверхности или воды.%s\nCtrl+Z восстановит карту." % [removed, details, names]
+	resize_confirm.popup_centered(Vector2i(500, 170))
+
+func _resize_map(size: Vector2i) -> void:
+	_clear_selection()
+	_remember()
+	layout = _crop_map(layout, size)
+	_sync_size()
+	layout_changed.emit(layout)
+
+func _green_button(button: BaseButton) -> void:
+	var idle := Olive.box(Color("#50573c"), Color("#7c8557"), 8, 5)
+	var bright := Olive.box(Color("#899662"), Color("#aab47c"), 8, 5)
+	for key in ["normal", "disabled"]:
+		button.add_theme_stylebox_override(key, idle)
+	for key in ["hover", "pressed", "hover_pressed"]:
+		button.add_theme_stylebox_override(key, bright)
+
+func _category(parent: Container, caption: String, action: Callable) -> void:
+	var button := Button.new()
+	button.text = caption
+	button.toggle_mode = true
+	button.custom_minimum_size.y = 37
+	_green_button(button)
+	parent.add_child(button)
+	category_buttons.append(button)
+	button.pressed.connect(func() -> void:
+		for item in category_buttons:
+			item.set_pressed_no_signal(item == button)
+		action.call())
 
 func _number(list: VBoxContainer, caption: String, input: SpinBox, low: float, high: float, step: float, value: float) -> void:
 	var label := Label.new()
@@ -755,14 +926,16 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _is_brush() -> bool:
-	return _tool() in [Sculpt.RAISE, Sculpt.LOWER, Sculpt.SMOOTH, Sculpt.LEVEL]
+	return _tool() in [Sculpt.RAISE, Sculpt.LOWER, Sculpt.SMOOTH, Sculpt.LEVEL, Sculpt.NOISE, Sculpt.ABSOLUTE, SurfaceBrush.TOOL, ScatterBrush.TOOL]
 
 func _begin_stroke(point: Vector2) -> void:
 	stroke_active = true
-	stroke_samples = layout.height_samples.duplicate()
+	stroke_samples = layout.get("surface_samples", {}).duplicate(true) if _tool() == SurfaceBrush.TOOL else layout.height_samples.duplicate()
+	scatter_items.clear()
+	scatter_last = Vector2.INF
 	stroke_point = point
 	stroke_previous = point
-	stroke_level = terrain.ground_height(point)
+	stroke_level = absolute_height.value if _tool() == Sculpt.ABSOLUTE else terrain.ground_height(point)
 	terrain_cursor = point
 	_apply_stroke(0.08)
 
@@ -776,29 +949,69 @@ func _set_stroke_point(screen: Vector2) -> void:
 func _apply_stroke(delta: float) -> void:
 	if stroke_point == Vector2.INF:
 		return
+	if _tool() == ScatterBrush.TOOL:
+		if scatter_last != Vector2.INF and scatter_last.distance_to(stroke_point) * Valley.CELL < scatter.radius.value * 0.22:
+			return
+		var first := scatter_last if scatter_last != Vector2.INF else stroke_point
+		var count := clampi(ceili(first.distance_to(stroke_point) * Valley.CELL / maxf(0.15, scatter.radius.value * 0.28)), 1, 12)
+		for i in range(1, count + 1):
+			var point := first.lerp(stroke_point, float(i) / count)
+			var batch := scatter.sample(terrain, point, layout.objects + scatter_items, scatter.seed_value)
+			for object in batch:
+				if layout.objects.size() + scatter_items.size() >= MAX_OBJECTS:
+					break
+				scatter_items.append(object)
+			scatter.seed_value += 1
+		scatter_last = stroke_point
+		scatter_preview = scatter_items
+		stroke_changed = not scatter_items.is_empty()
+		return
 	var radius := brush_radius.value / Valley.CELL
 	var start := stroke_previous if stroke_previous != Vector2.INF else stroke_point
 	var steps := clampi(ceili(start.distance_to(stroke_point) / maxf(0.08, radius * 0.25)), 1, 48)
 	var preview := {}
 	for index in range(1, steps + 1):
 		var at := start.lerp(stroke_point, float(index) / steps)
-		var changed := Sculpt.apply(stroke_samples, at, Valley.SUBDIVISIONS, Vector2i(WIDTH, HEIGHT),
-			_tool(), radius, brush_strength.value, minf(delta, 0.1) / steps, stroke_level, terrain.legacy_height, preview)
+		var strength := minf(delta, 0.1) * brush_speed.value / steps
+		var changed: bool
+		if _tool() == SurfaceBrush.TOOL:
+			changed = SurfaceBrush.paint(stroke_samples, at, Valley.SUBDIVISIONS, _map_size(),
+				surface_channel.selected, radius, brush_strength.value * strength, brush_softness.value)
+		else:
+			changed = Sculpt.apply(stroke_samples, at, Valley.SUBDIVISIONS, _map_size(),
+				_tool(), radius, brush_strength.value, strength, stroke_level, terrain.legacy_height, preview, brush_softness.value)
 		stroke_changed = stroke_changed or changed
-	terrain.preview_sculpt(preview)
+	if _tool() == SurfaceBrush.TOOL and stroke_changed:
+		terrain.apply_surface_samples(stroke_samples)
+	else:
+		terrain.preview_sculpt(preview)
 	stroke_previous = stroke_point
 
 func _finish_stroke() -> void:
 	if stroke_changed:
 		_remember()
-		layout.height_samples = stroke_samples
-		layout_changed.emit(layout)
-		note.text = "Рельеф обновлён. Ctrl+Z отменяет весь мазок."
+		match _tool():
+			ScatterBrush.TOOL:
+				layout.objects.append_array(scatter_items)
+				_objects_edited()
+				note.text = "Расставлено объектов: %d. Ctrl+Z отменяет мазок." % scatter_items.size()
+			SurfaceBrush.TOOL:
+				layout.surface_samples = stroke_samples
+				terrain.apply_surface_samples(stroke_samples)
+				recovery_clock.start()
+				note.text = "Поверхность обновлена. Ctrl+Z отменяет мазок."
+			_:
+				layout.height_samples = stroke_samples
+				layout_changed.emit(layout)
+				note.text = "Рельеф обновлён. Ctrl+Z отменяет весь мазок."
 	_cancel_stroke()
 
 func _cancel_stroke() -> void:
 	if stroke_active and is_instance_valid(terrain):
 		terrain.clear_sculpt_preview()
+		terrain.apply_surface_samples(layout.get("surface_samples", {}))
+	scatter_preview = []
+	scatter_items = []
 	stroke_active = false
 	stroke_changed = false
 	stroke_samples = {}
@@ -807,7 +1020,7 @@ func _cancel_stroke() -> void:
 	lasso_overlay.queue_redraw()
 
 func _place_cliff(point: Vector2) -> void:
-	if layout.objects.size() >= WIDTH * HEIGHT:
+	if layout.objects.size() >= MAX_OBJECTS:
 		note.text = "На карте достигнут предел количества объектов."
 		return
 	_remember()
@@ -821,9 +1034,33 @@ func _draw_terrain_tool() -> void:
 	if not active or not is_instance_valid(terrain) or environment_panel.visible:
 		return
 	if _valid_point(terrain_cursor.x, terrain_cursor.y) and (_is_brush() or _tool() == Sculpt.CLIFF):
-		TerrainPreview.draw(lasso_overlay, camera, terrain, terrain_cursor, Vector2(WIDTH, HEIGHT),
-			Valley.CELL, brush_radius.value, cliff_width.value, cliff_height.value,
+		TerrainPreview.draw(lasso_overlay, camera, terrain, terrain_cursor, Vector2(_map_size()),
+			Valley.CELL, scatter.radius.value if _tool() == ScatterBrush.TOOL else brush_radius.value, cliff_width.value, cliff_height.value,
 			deg_to_rad(angle.value), _tool() == Sculpt.CLIFF)
+		if _tool() == ScatterBrush.TOOL:
+			for object: Dictionary in scatter_preview:
+				var point := Vector2(object.x, object.y)
+				var marker: Vector3 = terrain.position_at(point)
+				lasso_overlay.draw_circle(camera.unproject_position(marker), 3.0, Color("#dce99a"))
+
+func _set_pond_level(point: Vector2) -> void:
+	if not _valid_point(point.x, point.y):
+		return
+	var component: Dictionary = terrain.pond_component(point)
+	if component.is_empty():
+		note.text = "Выберите точку внутри водоёма."
+		return
+	_remember()
+	var levels: Dictionary = layout.get("pond_levels", {})
+	for key: String in levels.keys():
+		var parts := key.split(",")
+		if component.has(Vector2i(int(parts[0]), int(parts[1]))):
+			levels.erase(key)
+	var tile := Vector2i((point * Valley.SUBDIVISIONS).floor())
+	levels["%d,%d" % [tile.x, tile.y]] = water_level.value
+	layout.pond_levels = levels
+	layout_changed.emit(layout)
+	note.text = "Уровень выбранного водоёма обновлён."
 
 func _extend_lasso(screen: Vector2) -> void:
 	if lasso_screen.size() >= 512 or (not lasso_screen.is_empty() and screen.distance_squared_to(lasso_screen[-1]) < 9):
@@ -843,7 +1080,7 @@ func _draw_lasso() -> void:
 
 func _finish_lasso() -> void:
 	var detail: Dictionary = layout.water_detail.duplicate()
-	if Valley.paint_water(detail, lasso_points, int(water_depth.value), Vector2i(WIDTH, HEIGHT)):
+	if Valley.paint_water(detail, lasso_points, int(water_depth.value), _map_size()):
 		_remember()
 		layout.water_detail = detail
 		layout_changed.emit(layout)
@@ -898,6 +1135,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		if _is_brush() or _tool() == Sculpt.CLIFF:
 			terrain_cursor = _map_point(event.position)
+			if _tool() == ScatterBrush.TOOL:
+				scatter_preview = scatter.sample(terrain, terrain_cursor, layout.objects, scatter.seed_value) if _valid_point(terrain_cursor.x, terrain_cursor.y) else []
 		if event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
 			orbit_yaw -= event.relative.x * 0.006
 			orbit_pitch = clampf(orbit_pitch - event.relative.y * 0.006, -PI / 2.0, -0.18)
@@ -939,8 +1178,9 @@ func _map_point(screen: Vector2) -> Vector2:
 	var step: Variant = Plane(Vector3.UP, 0.0).intersects_ray(camera.project_ray_origin(screen), camera.project_ray_normal(screen))
 	return Vector2(step.x, step.z) / Valley.CELL if step != null else Vector2(-100, -100)
 
-func _valid_point(x: Variant, y: Variant) -> bool:
-	return (x is float or x is int) and (y is float or y is int) and float(x) >= 0.0 and float(y) >= 0.0 and float(x) < WIDTH and float(y) < HEIGHT
+func _valid_point(x: Variant, y: Variant, size := Vector2i.ZERO) -> bool:
+	var bounds := _map_size() if size == Vector2i.ZERO else size
+	return (x is float or x is int) and (y is float or y is int) and float(x) >= 0.0 and float(y) >= 0.0 and float(x) < bounds.x and float(y) < bounds.y
 
 func _click_map(screen: Vector2, additive := false) -> void:
 	if environment_panel.visible:
@@ -955,6 +1195,15 @@ func _click_map(screen: Vector2, additive := false) -> void:
 				_place_cliff(point)
 			else:
 				_begin_stroke(point)
+		return
+	if tool == WATER_LEVEL:
+		_set_pond_level(point)
+		return
+	if tool in [CAVE, ARCH] and layout.objects.size() < MAX_OBJECTS and _valid_point(point.x, point.y):
+		_remember()
+		layout.objects.append({"kind": "cave" if tool == CAVE else "rock_arch", "c": floori(point.x), "r": floori(point.y), "x": point.x, "y": point.y, "s": scale_box.value, "rot": angle.value})
+		_objects_edited()
+		_select_object(layout.objects.size() - 1)
 		return
 	if tool == WATER_LASSO:
 		lasso_active = _valid_point(point.x, point.y)
@@ -1149,14 +1398,14 @@ func _capture_origins() -> void:
 		movement_origins[index] = terrain.workshop_nodes[index].position
 
 func _bound_translation(delta: Vector3) -> Vector3:
-	const LIMIT := Vector3(WIDTH * Valley.CELL - 0.01, 64.0, HEIGHT * Valley.CELL - 0.01)
+	var limit := Vector3(_map_size().x * Valley.CELL - 0.01, 64.0, _map_size().y * Valley.CELL - 0.01)
 	var low := Vector3(-INF, -INF, -INF)
 	var high := Vector3(INF, INF, INF)
 	for index in selected_indices:
 		var node: Node3D = terrain.workshop_nodes[index]
 		var at: Vector3 = movement_origins.get(index, node.position)
 		low = low.max(Vector3(0.0, -64.0, 0.0) - at)
-		high = high.min(LIMIT - at)
+		high = high.min(limit - at)
 	return delta.clamp(low, high)
 
 func _preview_translation(delta: Vector3) -> void:
@@ -1239,7 +1488,7 @@ func _ungroup_selection() -> void:
 	note.text = "Группа разобрана."
 
 func _duplicate_selection() -> void:
-	if selected_indices.is_empty() or layout.objects.size() + selected_indices.size() > WIDTH * HEIGHT:
+	if selected_indices.is_empty() or layout.objects.size() + selected_indices.size() > MAX_OBJECTS:
 		return
 	_remember()
 	var copies: Array[int] = []
@@ -1252,7 +1501,7 @@ func _duplicate_selection() -> void:
 			if not groups.has(old_group):
 				groups[old_group] = _new_id()
 			object.group_id = groups[old_group]
-		var point := (_object_point(object) + Vector2(0.35, 0.35)).clamp(Vector2.ZERO, Vector2(WIDTH, HEIGHT) - Vector2.ONE * 0.005)
+		var point := (_object_point(object) + Vector2(0.35, 0.35)).clamp(Vector2.ZERO, Vector2(_map_size()) - Vector2.ONE * 0.005)
 		_set_object_point(object, point)
 		copies.append(layout.objects.size())
 		layout.objects.append(object)
@@ -1287,6 +1536,8 @@ func _apply_properties() -> void:
 
 func _edit_cell(cell: Vector2i, point := Vector2(-1, -1)) -> void:
 	var tool := _tool()
+	if tool == 0 and layout.objects.size() >= MAX_OBJECTS:
+		return
 	_remember()
 	var key := "%d,%d" % [cell.x, cell.y]
 	match tool:
@@ -1360,7 +1611,7 @@ func _clear_location() -> void:
 	_cancel_stroke()
 	_clear_selection()
 	_remember()
-	layout = _empty_layout()
+	layout = _empty_layout(_map_size())
 	layout.bare = true
 	_sync_environment()
 	layout_changed.emit(layout)
@@ -1395,9 +1646,9 @@ func _load_layout() -> Dictionary:
 		{"kind": "stone", "c": 15, "r": 11}, {"kind": "plant", "c": 11, "r": 11}]
 	return sample
 
-func _empty_layout() -> Dictionary:
+func _empty_layout(size := Vector2i(WIDTH, HEIGHT)) -> Dictionary:
 	return {
-		"cols": WIDTH, "rows": HEIGHT, "zones": _ground_zones(), "spawns": [{"c": 13, "r": 13}],
+		"cols": size.x, "rows": size.y, "zones": _ground_zones(size), "spawns": [{"c": mini(13, size.x - 1), "r": mini(13, size.y - 1)}],
 		"elev": {}, "water": {}, "water_detail": {}, "height_samples": {}, "paths": {}, "environment": {},
 		"objects": [],
 	}

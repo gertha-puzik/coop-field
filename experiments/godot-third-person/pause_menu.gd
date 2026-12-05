@@ -59,7 +59,15 @@ func _ready() -> void:
 	overlay.add_child(blur)
 	blur.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var rail := PanelContainer.new()
-	rail.add_theme_stylebox_override("panel", Olive.box(Color("#222416d9"), Color("#77744b80"), 0, 24))
+	rail.add_theme_stylebox_override("panel", Olive.box(Color.TRANSPARENT, Color.TRANSPARENT, 0, 24))
+	var rail_shade := ColorRect.new()
+	var fade := ShaderMaterial.new()
+	fade.shader = preload("res://pause_rail.gdshader")
+	rail_shade.material = fade
+	rail_shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay.add_child(rail_shade)
+	rail_shade.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+	rail_shade.offset_right = 350
 	overlay.add_child(rail)
 	rail.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
 	rail.offset_right = 350
@@ -173,15 +181,23 @@ func _title(parent: Control, caption: String) -> void:
 func _button(parent: Control, caption: String, action: Callable) -> Button:
 	var button := Button.new()
 	button.text = caption
+	button.add_theme_stylebox_override("hover", _shine(Color("#595b36"), 0.32))
+	button.add_theme_stylebox_override("pressed", _shine(Color("#b9b170"), 0.54))
 	button.custom_minimum_size.y = 38
 	parent.add_child(button)
 	button.pressed.connect(action)
 	return button
 
+func _shine(base: Color, intensity: float) -> StyleBoxFlat:
+	var style := Olive.box(base, Olive.GOLD)
+	style.shadow_color = Color(0.92, 0.79, 0.38, intensity)
+	style.shadow_size = 7 if intensity < 0.45 else 11
+	return style
+
 func _nav(id: String, caption: String, action: Callable) -> Button:
 	var button := _button(main_menu, caption, action)
 	button.custom_minimum_size.y = 52
-	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	tabs[id] = button
 	return button
 
