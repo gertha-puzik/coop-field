@@ -17,6 +17,7 @@ const SENSITIVITY := 0.0026
 const CAMERA_MASK := 1
 const GRAVITY := 19.0
 const JUMP_SPEED := 5.8
+const FALL_ANIMATION_DELAY := 0.075
 const MIN_ZOOM := 2.2
 const MAX_ZOOM := 10.0
 const COLLIDER_CENTER := 0.56
@@ -51,6 +52,7 @@ var sheltered := false
 var zone_effects := {}
 var jump_phase := 0
 var jump_phase_left := 0.0
+var falling_seconds := 0.0
 var sitting := false
 var stats: PlayerStats
 
@@ -237,13 +239,21 @@ func _walk(input: Vector2, delta: float, run_requested := false) -> void:
 func _update_jump_pose(delta: float) -> void:
 	if swimming:
 		jump_phase = 0
+		jump_phase_left = 0.0
+		falling_seconds = 0.0
 		return
+	var grounded := is_on_floor()
+	var dropping := not grounded and velocity.y < 0.0
+	falling_seconds = falling_seconds + delta if dropping else 0.0
 	jump_phase_left = maxf(0.0, jump_phase_left - delta)
-	if jump_phase in [1, 2] and is_on_floor():
+	if jump_phase in [1, 2] and grounded:
 		jump_phase = 3
 		jump_phase_left = CatMotion.JUMP_CLIPS[2].length
 	elif jump_phase == 1 and is_zero_approx(jump_phase_left):
 		jump_phase = 2
+	elif jump_phase in [0, 3] and falling_seconds >= FALL_ANIMATION_DELAY:
+		jump_phase = 2
+		jump_phase_left = 0.0
 	elif jump_phase == 3 and is_zero_approx(jump_phase_left):
 		jump_phase = 0
 
@@ -283,6 +293,7 @@ func _respawn() -> void:
 	roll = 0.0
 	jump_phase = 0
 	jump_phase_left = 0.0
+	falling_seconds = 0.0
 	sitting = false
 	water_depth = 0
 	swimming = false
