@@ -8,6 +8,7 @@ const Packs = preload("res://workshop_packs.gd")
 const RIVERBED := preload("res://assets/renka/forest_riverbed.gdshader")
 const RENKA := preload("res://assets/renka/toon_realist_water.gdshader")
 const Sculpt = preload("res://terrain_sculpt.gd")
+const Physics = preload("res://workshop_physics.gd")
 const Kit = preload("res://kit_catalog.gd")
 const DEFAULT_MODELS := {"tree": "CommonTree_1", "stone": "Rock_Medium_1", "plant": "Fern_1", "grass": "Grass_Common_Short"}
 const MODEL_HEIGHTS := {"Деревья": 5.6, "Камни": 0.5, "Каменные тропы": 0.16, "Трава": 0.32, "Растения": 0.8, "Цветы": 0.45, "Грибы": 0.4}
@@ -19,6 +20,8 @@ const SUBDIVISIONS := 5
 
 var decorative_assets := false
 var workshop_nodes: Dictionary = {}
+var gameplay_volumes: Array[Node3D] = []
+var zone_preview := false
 var _object_cache := {}
 var _object_index := -1
 var map: Dictionary
@@ -87,6 +90,7 @@ func sync_objects(source: Dictionary) -> void:
 	map = source
 	var retained := {}
 	workshop_nodes.clear()
+	gameplay_volumes.clear()
 	var objects: Array = source.get("objects", [])
 	for index in range(objects.size()):
 		_object_index = index
@@ -96,6 +100,9 @@ func sync_objects(source: Dictionary) -> void:
 		var placed: Node3D = cached.get("node")
 		var properties := object.duplicate()
 		properties.erase("group_id")
+		var model := str(object.get("model", DEFAULT_MODELS.get(object.get("kind"), object.get("kind", ""))))
+		var physics := Physics.profile(source, object, model)
+		properties["_physics"] = physics
 		if not is_instance_valid(placed) or cached.get("data") != properties:
 			_remove_workshop_object(placed)
 			_add_object(object)
@@ -104,9 +111,9 @@ func sync_objects(source: Dictionary) -> void:
 				continue
 			placed.rotation_degrees.x = float(object.get("pitch", 0))
 			placed.rotation_degrees.z = float(object.get("roll", 0))
-			properties = object.duplicate(true)
-			properties.erase("group_id")
-			cached = {"node": placed, "data": properties, "index": index}
+			if decorative_assets and object.get("kind") != "gameplay_zone":
+				Physics.apply(placed, physics, index)
+			cached = {"node": placed, "data": properties.duplicate(true), "index": index}
 		elif cached.index != index:
 			var bodies := placed.find_children("*", "CollisionObject3D", true, false)
 			if placed is CollisionObject3D:
@@ -116,11 +123,34 @@ func sync_objects(source: Dictionary) -> void:
 					body.set_meta("workshop_index", index)
 			cached.index = index
 		workshop_nodes[index] = placed
+		if placed.has_meta("gameplay_zone"):
+			placed.get_node("ZonePreview").visible = zone_preview
+			gameplay_volumes.append(placed)
+		elif placed.has_meta("rain_shelter"):
+			gameplay_volumes.append(placed)
 		retained[id] = cached
 	for id in _object_cache:
 		if not retained.has(id):
 			_remove_workshop_object(_object_cache[id].node)
 	_object_cache = retained
+
+func set_zone_preview(enabled: bool) -> void:
+	zone_preview = enabled
+	for volume in gameplay_volumes:
+		if volume.has_node("ZonePreview"):
+			volume.get_node("ZonePreview").visible = enabled
+
+func gameplay_at(point: Vector3) -> Dictionary:
+	var result := {}
+	for volume in gameplay_volumes:
+		var local := volume.to_local(point)
+		if volume.has_meta("rain_shelter") and volume.get_meta("rain_shelter").has_point(local):
+			result.shelter = true
+		if not volume.has_meta("zone_bounds") or not volume.get_meta("zone_bounds").has_point(local):
+			continue
+		var zone: Dictionary = volume.get_meta("gameplay_zone")
+		result[zone.type] = zone.strength
+	return result
 
 func _remove_workshop_object(node: Node3D) -> void:
 	if is_instance_valid(node):
@@ -713,6 +743,12 @@ func _add_object(object: Dictionary) -> void:
 		_add_kit_model(model_id, at, size, float(object.get("rot", 0)))
 		return
 	match kind:
+		"gameplay_zone":
+			var zone := Physics.clean_zone(object.get("zone"))
+			if not zone.is_empty():
+				var volume := Physics.make_zone(self, zone, at, _object_index)
+				volume.rotation_degrees.y = float(object.get("rot", 0))
+				workshop_nodes[_object_index] = volume
 		"cave", "rock_arch":
 			_add_rock_shelter(kind == "cave", at, size, float(object.get("rot", 0)))
 		"cliff":

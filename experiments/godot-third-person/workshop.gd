@@ -3,6 +3,9 @@ extends CanvasLayer
 signal layout_changed(layout: Dictionary)
 signal editing_changed(enabled: bool)
 
+const StageThree := preload("res://workshop_stage_three.gd")
+const Physics := preload("res://workshop_physics.gd")
+const ZONE_TOOL := 27
 const Packs = preload("res://workshop_packs.gd")
 const Preview = preload("res://kit_preview.gd")
 const Kit = preload("res://kit_catalog.gd")
@@ -22,8 +25,9 @@ const MIN_SIZE := 8
 const MAX_OBJECTS := 4096
 const HEIGHT := 20
 const WATER_LASSO := 14
-const TOOLS := ["Дерево", "Камень", "Растение", "Переместить", "Удалить", "Поднять землю", "Опустить землю", "Вода", "Убрать воду", "Точка появления", "Пучок травы", "Нарисовать тропу", "Вернуть траву", "Изменить размер и поворот", "Вода · лассо", "Насыпь", "Выемка", "Сгладить", "Выровнять", "Скальный уступ", "Scatter Brush", "Шум", "Установить высоту", "Кисть поверхностей", "Уровень водоёма", "Пещера", "Каменный навес"]
+const TOOLS := ["Дерево", "Камень", "Растение", "Переместить", "Удалить", "Поднять землю", "Опустить землю", "Вода", "Убрать воду", "Точка появления", "Пучок травы", "Нарисовать тропу", "Вернуть траву", "Изменить размер и поворот", "Вода · лассо", "Насыпь", "Выемка", "Сгладить", "Выровнять", "Скальный уступ", "Scatter Brush", "Шум", "Установить высоту", "Кисть поверхностей", "Уровень водоёма", "Пещера", "Каменный навес", "Разместить зону"]
 
+var stage_three := StageThree.new()
 var layout: Dictionary
 var map_title := Label.new()
 var width_input := SpinBox.new()
@@ -219,7 +223,7 @@ func _ready() -> void:
 	list.add_child(brushes)
 	list.add_child(environment_panel)
 	environment_panel.hide()
-	var sections := {"Объекты": [3, 0, ScatterBrush.TOOL, 4, CAVE, ARCH], "Поверхность": [SurfaceBrush.TOOL, WATER_LASSO, WATER_LEVEL, 7, 8, 11, 12], "Высоты": [Sculpt.RAISE, Sculpt.LOWER, Sculpt.SMOOTH, Sculpt.LEVEL, Sculpt.NOISE, Sculpt.ABSOLUTE, Sculpt.CLIFF], "Мир": [9]}
+	var sections := {"Объекты": [3, 0, ScatterBrush.TOOL, 4, CAVE, ARCH], "Поверхность": [SurfaceBrush.TOOL, WATER_LASSO, WATER_LEVEL, 7, 8, 11, 12], "Высоты": [Sculpt.RAISE, Sculpt.LOWER, Sculpt.SMOOTH, Sculpt.LEVEL, Sculpt.NOISE, Sculpt.ABSOLUTE, Sculpt.CLIFF], "Мир": [9], "Зоны": [ZONE_TOOL, 3, 4, WATER_LASSO, WATER_LEVEL]}
 	for caption in sections:
 		var indexes: Array = sections[caption]
 		var show_palette: bool = caption == "Объекты"
@@ -344,6 +348,9 @@ func _ready() -> void:
 	_button(selection_tools, "Разгруппировать", _ungroup_selection)
 	_button(selection_tools, "Дублировать", _duplicate_selection)
 	_button(selection_tools, "Удалить", _delete_selected)
+	stage_three.build(self, brushes, brushes)
+	brushes.move_child(stage_three.model_controls, 1)
+	brushes.move_child(stage_three.zone_controls, 2)
 	brushes.add_child(position_panel)
 	var position_title := Label.new()
 	position_title.text = "Положение, м"
@@ -422,7 +429,9 @@ func _select_mode() -> void:
 	elif cliff_controls.visible:
 		note.text = "ЛКМ — поставить уступ. Ширину, высоту и поворот можно задать до установки."
 	water_controls.visible = _tool() in [WATER_LASSO, WATER_LEVEL]
-	if _tool() == WATER_LEVEL:
+	if _tool() == ZONE_TOOL:
+		note.text = "Выберите тип и размеры зоны. ЛКМ по карте — разместить."
+	elif _tool() == WATER_LEVEL:
 		note.text = "Задайте смещение глади, затем щёлкните по нужному водоёму."
 	elif water_controls.visible:
 		note.text = "Выберите глубину и обведите участок удерживая ЛКМ. Глубина 0 убирает воду."
@@ -583,8 +592,14 @@ func _read_layout(path: String) -> Dictionary:
 				return {}
 			if field == "objects":
 				var model := str(entry.get("model", ""))
-				if not Kit.MODELS.has(model) and not Packs.EFFECTS.has(model) and (not model.is_empty() or entry.get("kind") not in ["tree", "stone", "plant", "grass", "cliff", "cave", "rock_arch"]):
+				if not Kit.MODELS.has(model) and not Packs.EFFECTS.has(model) and (not model.is_empty() or entry.get("kind") not in ["tree", "stone", "plant", "grass", "cliff", "cave", "rock_arch", "gameplay_zone"]):
 					return {}
+				if entry.get("kind") == "gameplay_zone":
+					entry.zone = Physics.clean_zone(entry.get("zone"))
+					if entry.zone.is_empty():
+						return {}
+				if entry.has("physics"):
+					entry.physics = Physics.clean_profile(entry.physics)
 				for property in ["s", "rot", "pitch", "roll"]:
 					var value: Variant = entry.get(property, 1)
 					if not (value is float or value is int) or not is_finite(float(value)):
@@ -672,6 +687,11 @@ func _read_layout(path: String) -> Dictionary:
 		if not raw_style is Dictionary or not raw_style.has(key):
 			style.erase(key)
 	data.environment = style
+	var presets: Variant = data.get("physics_models", {})
+	data.physics_models = {}
+	if presets is Dictionary and presets.size() <= 512:
+		for key in presets:
+			data.physics_models[key] = Physics.clean_profile(presets[key])
 	data.zones = _ground_zones(size)
 	data.bare = data.get("bare", false) == true
 	data.erase("paint")
@@ -791,6 +811,10 @@ func set_editing(enabled: bool) -> void:
 	_cancel_stroke()
 	_clear_selection()
 	panel.visible = enabled
+	if is_instance_valid(terrain):
+		terrain.set_zone_preview(enabled)
+	if is_instance_valid(stage_three.navigation_preview):
+		stage_three.navigation_preview.visible = enabled
 	_sync_layers()
 	if enabled:
 		note.text = "ЛКМ — выбрать и переместить · ПКМ — вращать · Пробел + ЛКМ — панорама · Колесо — масштаб."
@@ -866,6 +890,7 @@ func _normalize_ids(data: Dictionary) -> void:
 			object.erase("group_id")
 
 func _objects_edited() -> void:
+	stage_three.invalidate_navigation()
 	_normalize_ids(layout)
 	terrain.sync_objects(layout)
 	recovery_clock.start()
@@ -1189,6 +1214,10 @@ func _click_map(screen: Vector2, additive := false) -> void:
 	if tool == 3 and not additive and _grab_axis(screen):
 		return
 	var point := _map_point(screen)
+	if tool == ZONE_TOOL:
+		if _valid_point(point.x, point.y):
+			stage_three.add_zone(point)
+		return
 	if _is_brush() or tool == Sculpt.CLIFF:
 		if _valid_point(point.x, point.y):
 			if tool == Sculpt.CLIFF:
@@ -1239,6 +1268,8 @@ func _clear_selection() -> void:
 	lasso_overlay.queue_redraw()
 	_end_drag()
 	selected_index = -1
+	if stage_three.editor:
+		stage_three.sync()
 	selected_indices.clear()
 	selected_node = null
 	_clear_wire()
@@ -1277,6 +1308,7 @@ func _select_primary(index: int) -> void:
 	selected_index = index if selected_indices.has(index) else (-1 if selected_indices.is_empty() else selected_indices[-1])
 	selected_node = terrain.workshop_nodes.get(selected_index)
 	position_panel.visible = is_instance_valid(selected_node)
+	stage_three.sync()
 	rotation_panel.visible = position_panel.visible
 	if not position_panel.visible:
 		return
@@ -1358,8 +1390,13 @@ func _draw_selection_wire() -> void:
 		var node: Node3D = terrain.workshop_nodes.get(index)
 		if not is_instance_valid(node):
 			continue
-		for collider: CollisionShape3D in node.find_children("*", "CollisionShape3D", true, false):
-			if not collider.shape or collider.disabled:
+		var colliders := node.find_children("*", "CollisionShape3D", true, false)
+		var physical := false
+		for collider: CollisionShape3D in colliders:
+			physical = physical or (collider.get_parent().collision_layer & 1) != 0
+		for collider: CollisionShape3D in colliders:
+			var layer: int = collider.get_parent().collision_layer
+			if not collider.shape or collider.disabled or layer == 0 or layer == Physics.JUMP_BARRIER or physical and (layer & 1) == 0:
 				continue
 			var mesh := collider.shape.get_debug_mesh()
 			if not mesh or mesh.get_surface_count() == 0:

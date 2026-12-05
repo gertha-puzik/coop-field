@@ -132,6 +132,14 @@ func can_run(delta: float) -> bool:
 	sprint_credit = maxf(0.0, sprint_credit - delta)
 	return true
 
+func tick_zone(delta: float, comfort_rate: float, rest_rate: float) -> void:
+	if not is_zero_approx(comfort_rate):
+		var next := clampf(comfort + comfort_rate * delta, 0.0, 100.0)
+		_dirty = _dirty or comfort != next
+		comfort = next
+	if rest_rate > 0.0:
+		set_energy(minf(MAX_ENERGY, energy + rest_rate * delta))
+
 func tick_water(delta: float, depth: int, rules: Dictionary) -> void:
 	if depth < int(rules.drainDepth):
 		water_seconds = 0.0

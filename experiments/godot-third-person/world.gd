@@ -17,6 +17,7 @@ const WeatherHud = preload("res://weather_hud.gd")
 @export var player_model: PackedScene
 
 var terrain: Node3D
+var zone_wind := AudioStreamPlayer.new()
 var player_stats := PlayerStats.new()
 var stats_hud := PlayerStatsHud.new()
 var water_rules := WaterRules.new()
@@ -36,6 +37,9 @@ var hud := PanelContainer.new()
 var weather_hud := WeatherHud.new()
 
 func _ready() -> void:
+	add_child(zone_wind)
+	zone_wind.stream = preload("res://assets/workshop-wind.wav")
+	zone_wind.volume_db = -60.0
 	get_window().title = "Wanderpaws"
 	Input.set_custom_mouse_cursor(preload("res://assets/paw-cursor.svg"), Input.CURSOR_ARROW, Vector2(10, 12))
 	Input.set_custom_mouse_cursor(preload("res://assets/paw-cursor.svg"), Input.CURSOR_POINTING_HAND, Vector2(10, 12))
@@ -251,7 +255,13 @@ func _build_water_status(layer: CanvasLayer) -> void:
 	water_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	panel.hide()
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	var wind := maxf(0.0, float(player.zone_effects.get("sound", 0.0))) if in_workshop and not workshop.active else 0.0
+	if wind > 0.0 and not zone_wind.playing:
+		zone_wind.play()
+	zone_wind.volume_db = lerpf(zone_wind.volume_db, -60.0 if wind == 0.0 else -23.0 + wind * 4.0, 1.0 - exp(-5.0 * delta))
+	if wind == 0.0 and zone_wind.playing and zone_wind.volume_db < -55.0:
+		zone_wind.stop()
 	stats_hud.visible = player.local_respawn and not workshop.active
 	var active := not workshop.active and (pond_test or player.water_depth > 0)
 	var water_panel := water_status.get_parent() as Control
@@ -273,11 +283,13 @@ func _open_workshop() -> void:
 	_editing_changed(false)
 
 func _rebuild_workshop(layout: Dictionary) -> void:
+	workshop.stage_three.invalidate_navigation()
 	var valley := Valley.new()
 	_replace_map(valley)
 	valley.decorative_assets = true
 	workshop_spawn = valley.build(layout)
 	workshop.terrain = valley
+	valley.set_zone_preview(workshop.active)
 	atmosphere.set_workshop_style(layout.get("environment", {}))
 	player.terrain_step = Valley.LIFT
 	location.text = "Грибное святилище · локальная карта"

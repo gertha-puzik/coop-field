@@ -71,6 +71,7 @@ func _process(delta: float) -> void:
 			cloud.position.x = wrapf(cloud.position.x + delta * (0.63 if weather == 2 else 0.37), -48, 114)
 	if is_instance_valid(player):
 		rain.global_position = player.global_position + Vector3.UP * 5.5
+		rain.visible = not player.sheltered
 
 func sync_room(anchor: Dictionary) -> void:
 	if not anchor.has("t") or not anchor.has("cs"):

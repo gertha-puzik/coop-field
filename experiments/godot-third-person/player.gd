@@ -12,6 +12,7 @@ const ACCELERATION := 17.0
 const BRAKING := 22.0
 const SPRINT_COAST_BRAKING := 11.0
 const TURN_LEAN := 0.14
+const RUN_TURN_LEAN := 0.35
 const SENSITIVITY := 0.0026
 const CAMERA_MASK := 1
 const GRAVITY := 19.0
@@ -46,6 +47,8 @@ var swimming := false
 var running := false
 var coasting := false
 var roll := 0.0
+var sheltered := false
+var zone_effects := {}
 var jump_phase := 0
 var jump_phase_left := 0.0
 var sitting := false
@@ -54,7 +57,7 @@ var stats: PlayerStats
 func _ready() -> void:
 	home = position
 	collision_layer = 2
-	collision_mask = CAMERA_MASK
+	collision_mask = CAMERA_MASK | 32
 	floor_snap_length = 0.26
 	floor_max_angle = deg_to_rad(46)
 	floor_constant_speed = true
@@ -139,7 +142,10 @@ func _controls() -> Vector2:
 	return Vector2(clampi(horizontal, -1, 1), clampi(vertical, -1, 1)).normalized()
 
 func _physics_process(delta: float) -> void:
-	arm.spring_length = lerpf(arm.spring_length, target_zoom, 1.0 - exp(-13.0 * delta))
+	zone_effects = water_map.gameplay_at(global_position + Vector3.UP * 0.2) if local_respawn and is_instance_valid(water_map) else {}
+	sheltered = zone_effects.has("shelter")
+	var zoom := target_zoom * clampf(1.0 + float(zone_effects.get("camera", 0.0)) * 0.2, 0.55, 1.5)
+	arm.spring_length = lerpf(arm.spring_length, zoom, 1.0 - exp(-13.0 * delta))
 	_update_alt_cursor(Input.is_physical_key_pressed(KEY_ALT))
 	var controlling := not input_blocked and (Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or _cursor_released_by_alt)
 	var input := _controls() if controlling else Vector2.ZERO
@@ -178,6 +184,8 @@ func _walk(input: Vector2, delta: float, run_requested := false) -> void:
 	var was_swimming := swimming
 	water_depth = current_depth if submerged else 0
 	swimming = water_rules != null and water_rules.can_swim(water_depth)
+	if local_stats:
+		local_stats.tick_zone(delta, float(zone_effects.get("comfort", 0.0)), float(zone_effects.get("rest", 0.0)) if not wants_motion and not swimming and is_on_floor() else 0.0)
 	if local_stats and water_rules:
 		local_stats.tick_water(delta, water_depth, water_rules.values)
 	var factor := movement_speed_factor(water_depth)
@@ -218,9 +226,12 @@ func _walk(input: Vector2, delta: float, run_requested := false) -> void:
 	if actual_speed > 0.15:
 		var target := atan2(-actual.x, -actual.z)
 		if is_on_floor() and not swimming:
-			lean_target = clampf(angle_difference(facing, target), -0.7, 0.7) / 0.7 * TURN_LEAN * minf(actual_speed / 1.8, 1.0)
+			var sprinting := running or coasting and actual_speed > BASE_SPEED * WALK_FACTOR
+			var limit := RUN_TURN_LEAN if sprinting else TURN_LEAN
+			var sensitivity := 0.46 if sprinting else 0.7
+			lean_target = clampf(angle_difference(facing, target) / sensitivity, -1.0, 1.0) * limit * minf(actual_speed / 1.8, 1.0)
 		facing = lerp_angle(facing, target, 1.0 - exp(-15.0 * delta))
-	roll = lerpf(roll, lean_target, 1.0 - exp(-11.0 * delta))
+	roll = lerpf(roll, lean_target, 1.0 - exp(-(16.0 if running and not is_zero_approx(lean_target) else 11.0) * delta))
 	visual.quaternion = Quaternion(Vector3.UP, support_normal) * Quaternion(Vector3.UP, facing) * Quaternion(Vector3.BACK, roll)
 
 func _update_jump_pose(delta: float) -> void:
