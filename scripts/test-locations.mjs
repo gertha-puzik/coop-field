@@ -35,8 +35,8 @@ async function start() {
     throw Error(logs);
 }
 async function login() { const r = await fetch(origin + '/auth/login', { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ login: 'worldadmin', pass: 'local-test-pass' }) }); assert.equal(r.status, 200); return r.headers.getSetCookie().map(s => s.split(';')[0]).join('; '); }
-async function client(cookie = '') {
-    const ws = new WebSocket(`ws://127.0.0.1:${port}`, { headers: { Origin: origin, ...(cookie ? { Cookie: cookie } : {}) } }), frames = [];
+async function client(cookie = '', extraHeaders = {}) {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}`, { headers: { Origin: origin, ...(cookie ? { Cookie: cookie } : {}), ...extraHeaders } }), frames = [];
     clients.push(ws);
     ws.on('message', raw => frames.push(JSON.parse(String(raw))));
     await once(ws, 'open');
@@ -53,6 +53,29 @@ try {
     const cookie = await login();
     const appearance = await fetch(origin + '/profiles/me', { method: 'PATCH', headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ scale: 67 }) });
     assert.equal(appearance.status, 200);
+    const sanctuary = 'test-loc-9000', nativeHeaders = { 'X-Wanderpaws-Client': 'godot' };
+    const browser = await client(cookie, { 'Sec-Fetch-Mode': 'websocket' });
+    browser.send('join', { room: sanctuary });
+    await browser.wait(f => f[0] === 'noplace' && f[1].reason === 'native_only');
+    const unmarked = await client(cookie);
+    unmarked.send('join', { room: sanctuary });
+    await unmarked.wait(f => f[0] === 'noplace' && f[1].reason === 'native_only');
+    const anonymousNative = await client('', nativeHeaders);
+    anonymousNative.send('join', { room: sanctuary });
+    await anonymousNative.wait(f => f[0] === 'noplace' && f[1].reason === 'auth_required');
+    const native = await client(cookie, nativeHeaders);
+    native.send('join', { room: sanctuary });
+    const shrine = await native.wait(f => f[0] === 'field');
+    assert.equal(shrine.room, sanctuary);
+    assert.equal(shrine.map.seed, 'sanctuary-a3b1acf1375101ab');
+    assert.deepEqual([shrine.width, shrine.height], [26, 26]);
+    assert.equal(shrine.locations.some(row => row.id === 9000), false);
+    const webResume = await client(cookie);
+    webResume.send('join', { room: 'test', resume: true });
+    assert.equal((await webResume.wait(f => f[0] === 'field')).room, 'test');
+    const adminSpawn = await (await fetch(origin + '/cfg/console/resource-spawn', { headers: { Cookie: cookie } })).json();
+    assert(adminSpawn.locations.some(row => row.id === 9000));
+    for (const peer of [browser, unmarked, anonymousNative, native, webResume]) peer.ws.close();
     const a = await client(cookie), b = await client(cookie), guest = await client();
     a.send('join', { room: 'test', login: 'World A' });
     const first = await a.wait(f => f[0] === 'field');
