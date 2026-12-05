@@ -157,7 +157,7 @@ export function actOnWorldItem(accountId, characterId, raw) {
       ? { ok: true }
       : transferMouth(offer.from, offer.to, offer);
   }
-  if (raw.action === "stash")
+  if (raw.action === "stash" || raw.action === "hold")
     return worldItemAction(accountId, characterId, self.room.code, raw);
   if (raw.action === "release")
     raw = { ...raw, action: "drop", from: "mouth", ...foot(self.cat) };

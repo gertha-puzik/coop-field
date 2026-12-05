@@ -1,31 +1,326 @@
 extends Node3D
 
+const PlayerStats = preload("res://player_stats.gd")
+const PlayerStatsHud = preload("res://player_stats_hud.gd")
+const WaterRules = preload("res://water_rules.gd")
 const Player = preload("res://player.gd")
-const Valley = preload("res://valley.gd")
+const PauseMenu = preload("res://pause_menu.gd")
 const Atmosphere = preload("res://atmosphere.gd")
+
+const Valley = preload("res://valley.gd")
+const Room = preload("res://room.gd")
+const EntryMenu = preload("res://entry_menu.gd")
+const Workshop = preload("res://workshop.gd")
+const WeatherHud = preload("res://weather_hud.gd")
 
 @export var player_model: PackedScene
 
+const Footprints := preload("res://footprints.gd")
+var footprints := Footprints.new()
+var terrain: Node3D
+var stream_elapsed := 0.0
+var zone_wind := AudioStreamPlayer.new()
+var player_stats := PlayerStats.new()
+var stats_hud := PlayerStatsHud.new()
+var water_rules := WaterRules.new()
+var water_status := Label.new()
+var player := Player.new()
+var atmosphere := Atmosphere.new()
+var room := Room.new()
+var workshop := Workshop.new()
+var entry_menu := EntryMenu.new()
+var joining_valley := false
+var pause_menu := PauseMenu.new()
+var in_workshop := false
+var workshop_spawn := Vector3.ZERO
+var location := Label.new()
+var hud := PanelContainer.new()
+var weather_hud := WeatherHud.new()
+
 func _ready() -> void:
-	var valley := Valley.new()
-	valley.name = "ValleySnapshot"
-	add_child(valley)
-	var player := Player.new()
+	for action in [&"ui_accept", &"ui_select"]:
+		for binding in InputMap.action_get_events(action):
+			if binding is InputEventKey and KEY_SPACE in [binding.keycode, binding.physical_keycode]:
+				InputMap.action_erase_event(action, binding)
+	add_child(footprints)
+	player.footprints = footprints
+	add_child(zone_wind)
+	zone_wind.stream = preload("res://assets/workshop-wind.wav")
+	zone_wind.volume_db = -60.0
+	get_window().title = "Wanderpaws"
+	Input.set_custom_mouse_cursor(preload("res://assets/paw-cursor.svg"), Input.CURSOR_ARROW, Vector2(10, 12))
+	Input.set_custom_mouse_cursor(preload("res://assets/paw-cursor.svg"), Input.CURSOR_POINTING_HAND, Vector2(10, 12))
+	add_child(water_rules)
+	water_rules.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(player_stats)
+	player.stats = player_stats
+	player.water_rules = water_rules
 	player.name = "CatPlayer"
 	player.player_model = player_model
-	player.position = valley.build()
 	player.spawn_yaw = PI
 	add_child(player)
-	var atmosphere := Atmosphere.new()
 	atmosphere.name = "Atmosphere"
 	atmosphere.player = player
 	add_child(atmosphere)
 	_hud(atmosphere.label)
+	var weather_layer := CanvasLayer.new()
+	weather_layer.layer = 2
+	add_child(weather_layer)
+	weather_hud.atmosphere = atmosphere
+	weather_layer.add_child(weather_hud)
+	stats_hud.stats = player_stats
+	weather_layer.add_child(stats_hud)
+	_build_water_status(weather_layer)
+	room.name = "Room"
+	room.player = player
+	room.atmosphere = atmosphere
+	room.map_received.connect(_online)
+	add_child(room)
+	room.inventory.opened_changed.connect(func(open: bool) -> void: weather_layer.visible = not open)
+	workshop.layout_changed.connect(_rebuild_workshop)
+	workshop.environment_changed.connect(_apply_workshop_environment)
+	workshop.editing_changed.connect(_editing_changed)
+	add_child(workshop)
+	_show_offline_valley()
+	pause_menu.player = player
+	pause_menu.room = room
+	pause_menu.stats_hud = stats_hud
+	pause_menu.atmosphere = atmosphere
+	pause_menu.center_requested.connect(_teleport_center)
+	pause_menu.workshop = workshop
+	pause_menu.workshop_requested.connect(_open_workshop)
+	pause_menu.editor_requested.connect(_open_editor)
+	pause_menu.entry_requested.connect(_show_entry)
+	pause_menu.valley_requested.connect(func() -> void: _enter_location(0))
+	pause_menu.main_visibility_changed.connect(func(open: bool) -> void: hud.visible = open)
+	add_child(pause_menu)
+	pause_menu.overlay.visibility_changed.connect(func() -> void:
+		var alpha := 0.0 if pause_menu.overlay.visible and not pause_menu.entry_active else 1.0
+		weather_hud.modulate.a = alpha
+		stats_hud.modulate.a = alpha
+		(water_status.get_parent() as Control).modulate.a = alpha)
+	add_child(entry_menu)
+	entry_menu.enter_requested.connect(_enter_location)
+	entry_menu.cancel_requested.connect(_cancel_valley)
+	room.location_menu_requested.connect(_show_entry)
+	room.connection_status.connect(func(message: String, pending: bool) -> void:
+		if joining_valley:
+			entry_menu.set_connection(message, pending))
+	room.connection_interrupted.connect(func() -> void:
+		joining_valley = true
+		_show_entry()
+		entry_menu._select(0))
+	room.joined.connect(func() -> void:
+		if joining_valley:
+			_hide_entry()
+			room._update_input())
+	entry_menu.editor_requested.connect(func() -> void:
+		_hide_entry()
+		_open_editor())
+	entry_menu.settings_requested.connect(pause_menu.open_entry_settings)
+	entry_menu.coat_requested.connect(pause_menu._open_coat)
+	pause_menu.coat_editor.closed.connect(func() -> void:
+		if entry_menu.visible:
+			entry_menu.refresh_character(player.cat_visual))
+	_show_entry()
+
+func _show_entry() -> void:
+	pause_menu.overlay.hide()
+	pause_menu.entry_active = true
+	entry_menu.set_open(true)
+	entry_menu.refresh_character(player.cat_visual)
+	player.jump_requested = false
+	get_tree().paused = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func _hide_entry() -> void:
+	pause_menu.overlay.hide()
+	joining_valley = false
+	entry_menu.set_connection("", false)
+	entry_menu.set_open(false)
+	pause_menu.entry_active = false
+	get_tree().paused = false
+
+func _enter_location(selection: int) -> void:
+	if selection == 0 and not room.connected:
+		_show_entry()
+		entry_menu._select(0)
+		joining_valley = true
+		entry_menu.set_connection("Подключение к Долине…", true)
+		room._login()
+		return
+	_hide_entry()
+	if selection == 1:
+		_open_workshop()
+	else:
+		room._update_input()
+
+func _cancel_valley() -> void:
+	joining_valley = false
+	room.session.disconnect_room()
+	entry_menu.set_connection("", false)
+
+func _open_editor() -> void:
+	_open_workshop()
+	workshop.set_editing(true)
+
+func _exit_tree() -> void:
+	Input.set_custom_mouse_cursor(null, Input.CURSOR_ARROW)
+	Input.set_custom_mouse_cursor(null, Input.CURSOR_POINTING_HAND)
+
+func _replace_map(next: Node3D) -> void:
+	footprints.reset()
+	get_viewport().use_occlusion_culling = false
+	if terrain:
+		remove_child(terrain)
+		terrain.queue_free()
+	terrain = next
+	add_child(terrain)
+	player.water_map = terrain as Valley
+
+func _show_offline_valley() -> void:
+	atmosphere.set_workshop_style({})
+	in_workshop = false
+	var valley := Valley.new()
+	_replace_map(valley)
+	player.spawn_yaw = PI
+	player.terrain_step = Valley.LIFT
+	player.relocate(valley.build(), true)
+	room.terrain = valley
+	location.text = "Долина · офлайн"
+	weather_hud.set_place("Долина")
+
+func _online(map: Dictionary, caption: String) -> void:
+	atmosphere.set_workshop_style({})
+	in_workshop = false
+	var valley := Valley.new()
+	_replace_map(valley)
+	player.terrain_step = Valley.LIFT
+	player.relocate(valley.build(map), false)
+	room.terrain = valley
+	location.text = caption + " · общая комната"
+	weather_hud.set_place(caption)
+
+func _build_water_status(layer: CanvasLayer) -> void:
+	var panel := PanelContainer.new()
+	layer.add_child(panel)
+	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	panel.offset_left = -460
+	panel.offset_right = -16
+	panel.offset_top = -70
+	panel.offset_bottom = -16
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#172733e8")
+	style.set_corner_radius_all(10)
+	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		style.set_content_margin(side, 10)
+	panel.add_theme_stylebox_override("panel", style)
+	panel.add_child(water_status)
+	water_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	panel.hide()
+
+func _process(delta: float) -> void:
+	workshop.performance_tools.tick(delta, in_workshop and not workshop.active and not pause_menu.overlay.visible and not entry_menu.visible)
+	stream_elapsed += delta
+	if in_workshop and not workshop.active and stream_elapsed >= 0.2 and terrain is Valley:
+		stream_elapsed = 0.0
+		terrain.update_scatter_streaming(player.global_position)
+	var wind := 0.0
+	if in_workshop and not workshop.active:
+		wind = maxf(float(workshop.layout.environment.get("wind_audio", 0.0)), float(player.zone_effects.get("sound", 0.0)))
+	if wind > 0.0 and not zone_wind.playing:
+		zone_wind.play()
+	zone_wind.volume_db = lerpf(zone_wind.volume_db, -60.0 if wind == 0.0 else -23.0 + wind * 4.0, 1.0 - exp(-5.0 * delta))
+	if wind == 0.0 and zone_wind.playing and zone_wind.volume_db < -55.0:
+		zone_wind.stop()
+	stats_hud.visible = player.local_respawn and not workshop.active
+	var active := not workshop.active and player.water_depth > 0
+	var water_panel := water_status.get_parent() as Control
+	water_panel.offset_top = -284 if stats_hud.visible else -70
+	water_panel.offset_bottom = -230 if stats_hud.visible else -16
+	water_panel.visible = active
+	if not active:
+		return
+	var depth := player.water_depth
+	var mode := "Плавание" if player.swimming else ("Мелководье" if depth > 0 else "Берег")
+	var speed := roundi(player.movement_speed_factor(depth) * 100.0)
+	var source := "Настройки с сайта · проверка каждые 5 с" if water_rules.connected else "Офлайн · последние правила воды"
+	water_status.text = "%s · глубина %d/4 · скорость %d%%\n%s" % [mode, depth, speed, source]
+
+func _open_workshop() -> void:
+	room.leave_room()
+	in_workshop = true
+	_rebuild_workshop(workshop.layout)
+	_editing_changed(false)
+
+func _rebuild_workshop(layout: Dictionary) -> void:
+	workshop.stage_three.invalidate_navigation()
+	var valley := Valley.new()
+	_replace_map(valley)
+	valley.decorative_assets = true
+	workshop_spawn = valley.build(layout)
+	workshop.terrain = valley
+	valley.set_zone_preview(workshop.active)
+	atmosphere.set_workshop_style(layout.get("environment", {}))
+	player.terrain_step = Valley.LIFT
+	location.text = "Грибное святилище · локальная карта"
+	weather_hud.set_place("Грибное святилище")
+
+func _apply_workshop_environment(style: Dictionary, restart_clock: bool) -> void:
+	atmosphere.set_workshop_style(style)
+	if restart_clock:
+		atmosphere.set_preview(int(style.get("phase", floori(atmosphere.clock / atmosphere.phase_duration))), int(style.get("weather", atmosphere.weather)))
+	if terrain is Valley:
+		terrain.apply_water_style(style)
+		terrain.ground_grass.apply_style(style)
+
+func _editing_changed(enabled: bool) -> void:
+	if enabled:
+		footprints.reset()
+	weather_hud.visible = not enabled
+	player.input_blocked = enabled
+	player.set_physics_process(not enabled)
+	room.set_process_unhandled_input(not enabled)
+	room.set_process_input(not enabled)
+	if not enabled:
+		player.camera.make_current()
+		player.relocate(workshop_spawn, true)
+	if terrain is Valley and in_workshop:
+		var optimized := not enabled and workshop.performance_tools.optimization.button_pressed
+		terrain.set_scatter_streaming(optimized)
+		get_viewport().use_occlusion_culling = optimized and not terrain.find_children("CliffOccluder", "OccluderInstance3D", true, false).is_empty()
+		if not enabled:
+			terrain.update_scatter_streaming(player.global_position)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if enabled else Input.MOUSE_MODE_CAPTURED
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if in_workshop and not workshop.active and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F8:
+		workshop.set_editing(true)
+		get_viewport().set_input_as_handled()
+
+func _teleport_center() -> void:
+	var point := Vector3(0, 0.05, 0)
+	if terrain is Valley:
+		var center := Vector2(terrain.cols, terrain.rows) * 0.5
+		var nearest := INF
+		for row in range(terrain.rows):
+			for column in range(terrain.cols):
+				var cell := Vector2(column + 0.5, row + 0.5)
+				var distance := center.distance_squared_to(cell)
+				if distance < nearest and terrain.supports(cell):
+					nearest = distance
+					point = terrain.position_at(cell)
+	if terrain is Valley:
+		terrain.update_scatter_streaming(point)
+	player.relocate(point, true)
 
 func _hud(weather_label: Label) -> void:
 	var overlay := CanvasLayer.new()
+	overlay.layer = 11
 	add_child(overlay)
-	var panel := PanelContainer.new()
+	var panel := hud
+	panel.hide()
 	panel.position = Vector2(18, 18)
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var background := StyleBoxFlat.new()
@@ -38,10 +333,11 @@ func _hud(weather_label: Label) -> void:
 	panel.add_theme_stylebox_override("panel", background)
 	overlay.add_child(panel)
 	var text := Label.new()
-	text.text = "Долина · WASD и Q/E/Z/X · Пробел — прыжок\nМышь — обзор · Alt — сохранить направление · R — к началу\nF6 — время суток · F7 — погода · Esc — отпустить курсор"
+	text.text = "WASD и Q/E/Z/X · Shift — бег · Пробел — прыжок\nМышь — обзор · Alt (удерж.) — курсор · R — сесть/встать · Home — к началу\nКолесо — масштаб · F3 — характеристики · Enter — чат · Esc — меню"
 	text.add_theme_font_size_override("font_size", 16)
 	var column := VBoxContainer.new()
 	panel.add_child(column)
+	column.add_child(location)
 	column.add_child(text)
 	column.add_child(weather_label)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
