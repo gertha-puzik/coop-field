@@ -10,3 +10,9 @@ export const SANCTUARY_MAP = {
   objects: [],
   passages: [],
 };
+
+// Gameplay zone in the bundled map, expressed in server grid coordinates.
+export const SANCTUARY_REST = {
+  x: 7.45406007766724, y: 25.0056819915771,
+  halfWidth: 3.5 / 3.5, halfLength: 5 / 3.5, rate: 1,
+};

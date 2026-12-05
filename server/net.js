@@ -1,3 +1,4 @@
+import { NATIVE_VIEW, NATIVE_VIEW_LIMIT, nativeRoomView, tickSanctuaryRest } from "./native-room-view.js";
 import { SANCTUARY_ID } from "./sanctuary.js";
 import { tickWaterEnergy } from "./water.js";
 import { checkpointStats, trainActiveSkills, flushSkillTraining } from './inventory-store.js';
@@ -119,6 +120,10 @@ function dispatchMessage(ws, raw) {
     return;
   }
   const event = Array.isArray(msg) ? msg[0] : msg && msg.event;
+  if (event === NATIVE_VIEW) {
+    if (bytes <= NATIVE_VIEW_LIMIT) nativeRoomView(ws, Array.isArray(msg) ? msg[1] : msg);
+    return;
+  }
   // Размерный лимит на НЕ-setmap кадры: имя события известно только после
   // парса (мягкая реализация), зато после проверки кадр до обработчиков не
   // доходит — как если бы его отбросили до JSON.parse. setmap — единственное
@@ -627,6 +632,7 @@ export function startServer() {
     if (now >= nextSkillFlush) {
       nextSkillFlush = now + 1000;
       flushSkillTraining(now,false);
+      tickSanctuaryRest(rooms, now);
     }
   }, 250).unref();
 
