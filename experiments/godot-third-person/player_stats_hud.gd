@@ -111,7 +111,7 @@ func _tile(parent: Container, heading: String, label: Label, minimum_width: floa
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size.x = minimum_width
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var style := _style(Color("#231627"), Color("#80586e"), 16)
+	var style := _style(Color("#323321"), Color("#81734e"), 16)
 	for side in [SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM]:
 		style.set_content_margin(side, 12)
 	panel.add_theme_stylebox_override("panel", style)
@@ -129,7 +129,7 @@ func _tile(parent: Container, heading: String, label: Label, minimum_width: floa
 func build_details(close: Callable) -> void:
 	details_page.add_theme_constant_override("separation", 12)
 	var frame := PanelContainer.new()
-	var style := _style(Color("#382638"), Color("#e8b98d"), 18)
+	var style := _style(Color("#30311f"), Color("#e8c891"), 18)
 	for side in [SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM]:
 		style.set_content_margin(side, 14)
 	frame.add_theme_stylebox_override("panel", style)

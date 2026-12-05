@@ -66,7 +66,12 @@ func build(source: Dictionary = {}) -> Vector3:
 	var objects: Array = map.get("objects", [])
 	for index in range(objects.size()):
 		_object_index = index
-		_add_object(objects[index])
+		var object: Dictionary = objects[index]
+		_add_object(object)
+		var placed: Node3D = workshop_nodes.get(index)
+		if placed:
+			placed.rotation_degrees.x = float(object.get("pitch", 0))
+			placed.rotation_degrees.z = float(object.get("roll", 0))
 	var spawns: Array = map.get("spawns", []).duplicate()
 	spawns.reverse() # Begin at the archived spawn nearest the raised terrain.
 	for spawn in spawns:

@@ -81,6 +81,11 @@ func _ready() -> void:
 	pause_menu.pond_requested.connect(_open_pond)
 	pause_menu.main_visibility_changed.connect(func(open: bool) -> void: hud.visible = open)
 	add_child(pause_menu)
+	pause_menu.overlay.visibility_changed.connect(func() -> void:
+		var alpha := 0.0 if pause_menu.overlay.visible and not pause_menu.entry_active else 1.0
+		weather_hud.modulate.a = alpha
+		stats_hud.modulate.a = alpha
+		(water_status.get_parent() as Control).modulate.a = alpha)
 	add_child(entry_menu)
 	entry_menu.enter_requested.connect(_enter_location)
 	entry_menu.editor_requested.connect(func() -> void:

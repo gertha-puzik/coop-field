@@ -94,7 +94,7 @@ func _build() -> void:
 	rail.add_child(account_badge)
 	account_badge.text = "Без аккаунта"
 	account_badge.add_theme_color_override("font_color", GOLD)
-	var project_link := _button("Сайт Элизии ↗", Color("#303521"), GOLD)
+	var project_link := _button("Сайт проекта ↗", Color("#303521"), GOLD)
 	project_link.pressed.connect(func() -> void: OS.shell_open("https://phainonsmilk.ru/"))
 	rail.add_child(project_link)
 
@@ -121,7 +121,7 @@ func _build_play() -> void:
 	var art := TextureRect.new()
 	art.texture = preload("res://assets/menu-art.jpg")
 	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	art.stretch_mode = TextureRect.STRETCH_SCALE
 	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hero.add_child(art)
 

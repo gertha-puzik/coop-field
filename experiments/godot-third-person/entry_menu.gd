@@ -6,7 +6,7 @@ signal settings_requested
 signal coat_requested
 
 const Session = preload("res://session.gd")
-const FOREST := preload("res://assets/entry-forest.webp")
+const FOREST := preload("res://assets/entry-background.jpg")
 const PAW := preload("res://assets/entry-emblem.svg")
 const GOLD := Color("#f5cf8e")
 const TEXT := Color("#fff0e1")

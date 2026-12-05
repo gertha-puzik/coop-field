@@ -27,7 +27,13 @@ var walking_pose := false
 var workshop: CanvasLayer
 var entry_active := false
 var maps := VBoxContainer.new()
-var overlay := ColorRect.new()
+const Olive = preload("res://olive_theme.gd")
+const BLUR := preload("res://pause_blur.gdshader")
+var overlay := Control.new()
+var blur := ColorRect.new()
+var page_frame := PanelContainer.new()
+var tabs: Dictionary = {}
+var active_page := ""
 var main_menu := VBoxContainer.new()
 var settings := VBoxContainer.new()
 var resolution := OptionButton.new()
@@ -41,80 +47,92 @@ func _ready() -> void:
 	layer = 10
 	add_child(overlay)
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	overlay.color = Color("#151b13bb")
+	overlay.theme = Olive.create()
+	var capture := BackBufferCopy.new()
+	capture.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
+	overlay.add_child(capture)
+	var blur_material := ShaderMaterial.new()
+	blur_material.shader = BLUR
+	blur.material = blur_material
+	blur.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay.add_child(blur)
+	blur.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var rail := PanelContainer.new()
+	rail.add_theme_stylebox_override("panel", Olive.box(Color("#222416d9"), Color("#77744b80"), 0, 24))
+	overlay.add_child(rail)
+	rail.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+	rail.offset_right = 350
+	rail.add_child(main_menu)
+	main_menu.add_theme_constant_override("separation", 12)
+	var emblem := TextureRect.new()
+	emblem.texture = preload("res://assets/entry-emblem.svg")
+	emblem.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	emblem.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	emblem.custom_minimum_size.y = 53
+	main_menu.add_child(emblem)
+	_title(main_menu, "WANDERPAWS")
+	_nav("servers", "Список серверов", func() -> void: _page("servers"))
+	screen_button = _nav("settings", "Настройки", _open_settings)
+	_nav("coat", "Редактор окраса", _open_coat)
+	_nav("admin", "Админ-панель", _open_admin)
+	stats_button = _nav("stats", "Характеристики", _open_stats)
+	main_menu.add_child(HSeparator.new())
+	_button(main_menu, "Выйти в главное меню", func() -> void:
+		_resume()
+		entry_requested.emit())
+	_button(main_menu, "Выйти из игры", func() -> void: get_tree().quit())
+
 	var center := CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var columns := HBoxContainer.new()
-	center.add_child(columns)
-	columns.add_theme_constant_override("separation", 20)
-	var panel := PanelContainer.new()
-	columns.add_child(panel)
-	panel.custom_minimum_size.x = 365
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color("#303829")
-	style.border_color = Color("#cbb481")
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(14)
-	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
-		style.set_content_margin(side, 25)
-	panel.add_theme_stylebox_override("panel", style)
-	var map_panel := PanelContainer.new()
-	columns.add_child(map_panel)
-	map_panel.add_theme_stylebox_override("panel", style)
-	map_panel.add_child(maps)
-	maps.add_theme_constant_override("separation", 10)
-	_title(maps, "Режим игры")
-	_button(maps, "Тестовая Долина · онлайн", func() -> void:
+	center.offset_left = 350
+	center.offset_top = 72
+	center.add_child(page_frame)
+	page_frame.custom_minimum_size.x = 540
+	page_frame.add_theme_stylebox_override("panel", Olive.box(Color("#292b1df5"), Olive.GOLD, 22, 25))
+	var pages := VBoxContainer.new()
+	page_frame.add_child(pages)
+	for page in [maps, settings, admin]:
+		pages.add_child(page)
+		page.add_theme_constant_override("separation", 10)
+	stats_hud.build_details(_close_stats)
+	pages.add_child(stats_hud.details_page)
+	stats_hud.details_requested.connect(_open_stats)
+	_title(maps, "Список серверов")
+	_location_card("Долина", "Онлайн · общая комната", preload("res://assets/entry-valley.webp"), func() -> void:
 		_resume()
 		room._show_login(not room.connected)
 		room._login())
-	_button(maps, "Тренировочная поляна · офлайн", func() -> void:
-		_resume()
-		room._offline(true))
-	_button(maps, "Тестовый пруд · офлайн", func() -> void:
-		_resume()
-		pond_requested.emit())
-	_button(maps, "Грибное святилище · офлайн", func() -> void:
+	_location_card("Грибное святилище", "Офлайн · локальная карта", preload("res://assets/entry-sanctuary.webp"), func() -> void:
 		_resume()
 		workshop_requested.emit())
+	var extras := HBoxContainer.new()
+	maps.add_child(extras)
+	_button(extras, "Тренировочная поляна", func() -> void:
+		_resume()
+		room._offline(true))
+	_button(extras, "Тестовый пруд", func() -> void:
+		_resume()
+		pond_requested.emit())
 	var editor_button := _button(overlay, "Редактор локаций", func() -> void:
 		_resume()
 		editor_requested.emit())
 	editor_button.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 	editor_button.offset_left = -110
 	editor_button.offset_right = 110
-	editor_button.offset_top = 18
-	editor_button.offset_bottom = 56
-	var editor_style := StyleBoxFlat.new()
-	editor_style.bg_color = Color("#e5c997")
-	editor_style.set_corner_radius_all(9)
-	editor_button.add_theme_stylebox_override("normal", editor_style)
-	editor_button.add_theme_color_override("font_color", Color("#352733"))
+	editor_button.offset_top = 16
+	editor_button.offset_bottom = 59
+	editor_button.add_theme_stylebox_override("normal", Olive.box(Color("#dfc591"), Olive.GOLD))
+	editor_button.add_theme_color_override("font_color", Color("#302719"))
 	main_menu.visibility_changed.connect(func() -> void: editor_button.visible = main_menu.visible)
-	main_menu.visibility_changed.connect(func() -> void: map_panel.visible = main_menu.visible)
-	var pages := VBoxContainer.new()
-	panel.add_child(pages)
-	pages.add_child(main_menu)
-	pages.add_child(settings)
-	pages.add_child(admin)
-	stats_hud.build_details(_close_stats)
-	pages.add_child(stats_hud.details_page)
-	stats_hud.details_page.hide()
-	stats_hud.details_requested.connect(_open_stats)
-	admin.hide()
-	for page in [main_menu, settings]:
-		page.add_theme_constant_override("separation", 10)
-	_title(main_menu, "Вандерпавс")
-	resume_button = _button(main_menu, "Продолжить", _resume)
-	screen_button = _button(main_menu, "Настройки экрана", _open_settings)
-	stats_button = _button(main_menu, "Характеристики", _open_stats)
-	_button(main_menu, "Редактор окраса", _open_coat)
-	_button(main_menu, "Админ-панель", _open_admin)
-	_button(main_menu, "Выбор локации", func() -> void:
-		_resume()
-		entry_requested.emit())
-	_button(main_menu, "Выйти из игры", func() -> void: get_tree().quit())
+	resume_button = _button(overlay, "Esc   Закрыть меню", _resume)
+	resume_button.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	resume_button.offset_left = -220
+	resume_button.offset_right = -15
+	resume_button.offset_top = 16
+	resume_button.offset_bottom = 59
+	main_menu.visibility_changed.connect(func() -> void: resume_button.visible = main_menu.visible)
 	_title(settings, "Настройки экрана")
 	var title := Label.new()
 	title.text = "Разрешение"
@@ -143,6 +161,7 @@ func _ready() -> void:
 	_build_admin()
 	_load_display()
 	_apply_display()
+	_page("")
 	overlay.hide()
 
 func _title(parent: Control, caption: String) -> void:
@@ -159,6 +178,56 @@ func _button(parent: Control, caption: String, action: Callable) -> Button:
 	button.pressed.connect(action)
 	return button
 
+func _nav(id: String, caption: String, action: Callable) -> Button:
+	var button := _button(main_menu, caption, action)
+	button.custom_minimum_size.y = 52
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	tabs[id] = button
+	return button
+
+func _page(id: String) -> void:
+	active_page = id
+	page_frame.visible = not id.is_empty()
+	maps.visible = id == "servers"
+	settings.visible = id == "settings"
+	admin.visible = id == "admin"
+	stats_hud.details_page.visible = id == "stats"
+	for key: String in tabs:
+		var button: Button = tabs[key]
+		button.add_theme_stylebox_override("normal", Olive.box(Color("#a3965a") if key == id else Color("#323321"), Olive.GOLD if key == id else Olive.BORDER))
+		button.add_theme_color_override("font_color", Color("#231f13") if key == id else Olive.GOLD)
+
+func _location_card(title: String, subtitle: String, texture: Texture2D, action: Callable) -> void:
+	var button := _button(maps, "", action)
+	button.custom_minimum_size.y = 82
+	button.tooltip_text = title
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 16)
+	button.add_child(row)
+	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	row.offset_left = 8
+	row.offset_right = -8
+	row.offset_top = 7
+	row.offset_bottom = -7
+	var image := TextureRect.new()
+	image.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	image.texture = texture
+	image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	image.custom_minimum_size.x = 160
+	row.add_child(image)
+	var labels := VBoxContainer.new()
+	labels.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	labels.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_child(labels)
+	for caption in [title, subtitle]:
+		var label := Label.new()
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		label.text = caption
+		label.add_theme_font_size_override("font_size", 21 if caption == title else 15)
+		labels.add_child(label)
+
 func _input(event: InputEvent) -> void:
 	if coat_editor.active or (workshop and workshop.active) or (entry_active and not overlay.visible):
 		return
@@ -174,12 +243,8 @@ func _input(event: InputEvent) -> void:
 		overlay.show()
 		_show_main()
 		resume_button.grab_focus()
-	elif stats_hud.details_page.visible:
-		_close_stats()
-	elif settings.visible:
+	elif entry_active:
 		_back_from_settings()
-	elif admin.visible:
-		_show_main()
 	else:
 		_resume()
 
@@ -191,13 +256,11 @@ func _resume() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if player.input_blocked else Input.MOUSE_MODE_CAPTURED
 
 func _show_main() -> void:
-	stats_hud.details_page.hide()
+	_page("")
 	stats_button.visible = player.local_respawn
-	settings.hide()
-	admin.hide()
 	main_menu.show()
-	main_visibility_changed.emit(true)
-	screen_button.grab_focus()
+	blur.show()
+	main_visibility_changed.emit(false)
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F3:
@@ -212,11 +275,9 @@ func _open_stats() -> void:
 	get_tree().paused = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	overlay.show()
-	main_menu.hide()
-	settings.hide()
-	admin.hide()
+	_page("stats")
+	blur.show()
 	main_visibility_changed.emit(false)
-	stats_hud.details_page.show()
 
 func _close_stats() -> void:
 	if stats_from_menu:
@@ -226,19 +287,20 @@ func _close_stats() -> void:
 
 func _back_from_settings() -> void:
 	if entry_active:
-		settings.hide()
+		_page("")
 		overlay.hide()
 	else:
 		_show_main()
 
 func open_entry_settings() -> void:
+	main_menu.hide()
+	blur.hide()
 	overlay.show()
 	_open_settings()
 
 func _open_settings() -> void:
 	main_visibility_changed.emit(false)
-	main_menu.hide()
-	settings.show()
+	_page("settings")
 	resolution.grab_focus()
 
 func _open_coat() -> void:
@@ -291,9 +353,7 @@ func _build_admin() -> void:
 
 func _open_admin() -> void:
 	main_visibility_changed.emit(false)
-	main_menu.hide()
-	settings.hide()
-	admin.show()
+	_page("admin")
 
 func _open_pose(for_walk: bool) -> void:
 	walking_pose = for_walk

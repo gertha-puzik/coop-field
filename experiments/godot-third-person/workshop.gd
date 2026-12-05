@@ -18,6 +18,19 @@ const TOOLS := ["Дерево", "Камень", "Растение", "Перем�
 
 var layout: Dictionary
 var undo: Array[Dictionary] = []
+var redo: Array[Dictionary] = []
+var recovery_clock := Timer.new()
+var restore_button: Button
+const RECOVERY_PATH := "user://workshop-autosave.json"
+const AXIS_COLORS := [Color("#ff766e"), Color("#8ed771"), Color("#81aaff")]
+var active_axis := -1
+var axis_origin := Vector3.ZERO
+var axis_mouse := Vector2.ZERO
+var axis_screen := Vector2.ZERO
+var metres_per_pixel := 0.0
+var camera_distance := 48.0
+var camera_speed := SpinBox.new()
+var hidden_layers := {}
 var panel := Control.new()
 var palette := GridContainer.new()
 var object_scroll := ScrollContainer.new()
@@ -31,6 +44,9 @@ var environment_panel := VBoxContainer.new()
 var environment_inputs: Dictionary = {}
 var mode := OptionButton.new()
 var angle := SpinBox.new()
+var pitch_angle := SpinBox.new()
+var roll_angle := SpinBox.new()
+var rotation_panel := VBoxContainer.new()
 var scale_box := SpinBox.new()
 var note := Label.new()
 var water_depth := SpinBox.new()
@@ -63,23 +79,33 @@ var selection_wires: Array[MeshInstance3D] = []
 var position_fields: Array[SpinBox] = []
 var position_panel := VBoxContainer.new()
 var terrain: Node3D
-var orbit_center := Vector3(WIDTH * Valley.CELL * 0.27, 0, HEIGHT * Valley.CELL * 0.5)
+var orbit_center := Vector3(WIDTH * Valley.CELL * 0.5, 0, HEIGHT * Valley.CELL * 0.5)
 var orbit_yaw := 0.0
 var orbit_pitch := -PI / 2.0
 var syncing_properties := false
 var preview_queue: Array = []
+var reverse_library := false
 
 func _ready() -> void:
 	layer = 8
 	layout = _load_layout()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = HEIGHT * Valley.CELL + 3.0
+	camera.size = HEIGHT * Valley.CELL * 1.7
+	camera.h_offset = 3.5
+	camera.v_offset = -5.8
+	camera.environment = Environment.new()
+	camera.environment.background_mode = Environment.BG_COLOR
+	camera.environment.background_color = Color("#1b2130")
+	camera.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	camera.environment.ambient_light_color = Color("#e0e7f1")
+	camera.environment.ambient_light_energy = 0.62
 	_orbit()
 	add_child(camera)
 	add_child(lasso_overlay)
 	lasso_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	lasso_overlay.draw.connect(_draw_lasso)
 	lasso_overlay.draw.connect(_draw_terrain_tool)
+	lasso_overlay.draw.connect(_draw_axis_handles)
 	add_child(panel)
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -91,23 +117,57 @@ func _ready() -> void:
 	title.text = "Редактор локации   ·   %d × %d" % [WIDTH, HEIGHT]
 	tools.add_child(title)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_button(tools, "Отменить", _undo)
+	var views := OptionButton.new()
+	views.add_item("Вид сверху")
+	views.add_item("Перспектива")
+	views.item_selected.connect(_change_view)
+	tools.add_child(views)
+	_button(tools, "Отмена", _undo)
+	_button(tools, "Повтор", _redo)
 	_button(tools, "Очистить локацию", _clear_location)
 	_button(tools, "Импорт JSON", func() -> void: _pick_file(true))
 	_button(tools, "Экспорт JSON", func() -> void: _pick_file(false))
 	_button(tools, "Тестировать", func() -> void: set_editing(false))
 
-	var sidebar := _bar(Control.PRESET_LEFT_WIDE, Rect2(0, 55, 340, -110))
-	var columns := HBoxContainer.new()
-	sidebar.add_child(columns)
+	var sidebar := _bar(Control.PRESET_LEFT_WIDE, Rect2(0, 55, 155, -234))
 	var tabs := VBoxContainer.new()
-	columns.add_child(tabs)
+	sidebar.add_child(tabs)
+	var inspector := _bar(Control.PRESET_RIGHT_WIDE, Rect2(-315, 55, 315, -60))
+	var inspector_scroll := ScrollContainer.new()
+	inspector_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	inspector.add_child(inspector_scroll)
 	var list := VBoxContainer.new()
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	columns.add_child(list)
+	inspector_scroll.add_child(list)
+	var inspector_title := Label.new()
+	inspector_title.text = "Свойства"
+	var layer_title := Label.new()
+	layer_title.text = "Слои объектов"
+	list.add_child(layer_title)
+	var layers := HFlowContainer.new()
+	list.add_child(layers)
+	for layer_name in ["Деревья", "Растения", "Трава", "Камни", "Грибы", "Прочее"]:
+		var layer_toggle := CheckButton.new()
+		layer_toggle.text = layer_name
+		layer_toggle.button_pressed = true
+		layers.add_child(layer_toggle)
+		layer_toggle.toggled.connect(func(shown: bool) -> void:
+			_clear_selection()
+			if shown:
+				hidden_layers.erase(layer_name)
+			else:
+				hidden_layers[layer_name] = true
+			_sync_layers())
+	list.add_child(HSeparator.new())
+	list.add_child(inspector_title)
+	_number(list, "Скорость камеры", camera_speed, 1.0, 35.0, 0.5, 8.0)
+	var library := _bar(Control.PRESET_BOTTOM_WIDE, Rect2(0, -234, -315, 179))
 	var objects := VBoxContainer.new()
+	library.add_child(objects)
+	var caption_label := Label.new()
+	caption_label.text = "Библиотека объектов"
+	objects.add_child(caption_label)
 	var brushes := VBoxContainer.new()
-	list.add_child(objects)
 	list.add_child(brushes)
 	list.add_child(environment_panel)
 	environment_panel.hide()
@@ -116,7 +176,7 @@ func _ready() -> void:
 		var indexes: Array = sections[caption]
 		var show_palette: bool = caption == "Объекты"
 		_button(tabs, caption, func() -> void:
-			objects.visible = show_palette
+			library.visible = show_palette
 			brushes.show()
 			environment_panel.hide()
 			mode.clear()
@@ -127,7 +187,7 @@ func _ready() -> void:
 		_clear_selection()
 		_cancel_lasso()
 		_cancel_stroke()
-		objects.hide()
+		library.hide()
 		brushes.hide()
 		environment_panel.show())
 	_environment_choices()
@@ -158,20 +218,45 @@ func _ready() -> void:
 	for group in groups:
 		category.add_item(group)
 	category.item_selected.connect(func(_index: int) -> void: _refresh_palette())
-	objects.add_child(category)
+	var filters := HBoxContainer.new()
+	objects.add_child(filters)
+	filters.add_child(category)
+	var sort := OptionButton.new()
+	sort.add_item("Имя: А–Я")
+	sort.add_item("Имя: Я–А")
+	sort.item_selected.connect(func(index: int) -> void:
+		reverse_library = index == 1
+		_refresh_palette())
+	filters.add_child(sort)
 	search.placeholder_text = "Найти модель"
 	search.text_changed.connect(func(_value: String) -> void: _refresh_palette())
-	objects.add_child(search)
-	object_scroll.custom_minimum_size.y = 210
+	search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	filters.add_child(search)
+	object_scroll.custom_minimum_size.y = 94
 	object_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	object_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	object_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	objects.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	objects.add_child(object_scroll)
-	palette.columns = 2
+	palette.columns = 1024
 	object_scroll.add_child(palette)
 	category.select(1)
 	_refresh_palette()
-	_number(brushes, "Поворот", angle, -180.0, 180.0, 15.0, 0.0)
+	_number(brushes, "Поворот Y, °", angle, -180.0, 180.0, 1.0, 0.0)
+	brushes.add_child(rotation_panel)
+	_number(rotation_panel, "Поворот X, °", pitch_angle, -180.0, 180.0, 1.0, 0.0)
+	_number(rotation_panel, "Поворот Z, °", roll_angle, -180.0, 180.0, 1.0, 0.0)
+	var step_picker := OptionButton.new()
+	step_picker.add_item("Свободный поворот", 0)
+	for degrees in [15, 45, 90]:
+		step_picker.add_item("Привязка %d°" % degrees, degrees)
+	rotation_panel.add_child(step_picker)
+	step_picker.item_selected.connect(func(index: int) -> void:
+		var step := float(step_picker.get_item_id(index))
+		for field in [pitch_angle, angle, roll_angle]:
+			field.step = 1.0 if step == 0.0 else step)
+	rotation_panel.hide()
+	pitch_angle.value_changed.connect(func(_value: float) -> void: _apply_properties())
+	roll_angle.value_changed.connect(func(_value: float) -> void: _apply_properties())
 	_number(brushes, "Размер", scale_box, 0.25, 4.0, 0.05, 1.0)
 	angle.value_changed.connect(func(_value: float) -> void: _apply_properties())
 	scale_box.value_changed.connect(func(_value: float) -> void: _apply_properties())
@@ -202,7 +287,19 @@ func _ready() -> void:
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	foot.add_child(note)
+	restore_button = Button.new()
+	restore_button.text = "Восстановить черновик"
+	restore_button.visible = FileAccess.file_exists(RECOVERY_PATH)
+	restore_button.pressed.connect(_restore_recovery)
+	foot.add_child(restore_button)
 	_button(foot, "Сохранить локацию", _save_layout)
+	recovery_clock.one_shot = true
+	recovery_clock.wait_time = 3.0
+	add_child(recovery_clock)
+	recovery_clock.timeout.connect(func() -> void: _write_layout(RECOVERY_PATH))
+	layout_changed.connect(func(_layout: Dictionary) -> void:
+		recovery_clock.start()
+		_sync_layers())
 	add_child(dialog)
 	dialog.access = FileDialog.ACCESS_FILESYSTEM
 	dialog.filters = PackedStringArray(["*.json ; Карта Wanderpaws"])
@@ -261,8 +358,8 @@ func _refresh_palette() -> void:
 			continue
 		var tile := Button.new()
 		tile.text = caption
-		tile.custom_minimum_size = Vector2(103, 49)
-		tile.add_theme_constant_override("icon_max_width", 38)
+		tile.custom_minimum_size = Vector2(138, 82)
+		tile.add_theme_constant_override("icon_max_width", 52)
 		tile.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		tile.tooltip_text = caption
 		tile.pressed.connect(func() -> void:
@@ -275,12 +372,22 @@ func _refresh_palette() -> void:
 			preview_queue.append([tile, model_id])
 
 func _process(delta: float) -> void:
+	if active and not stroke_active and not dragging and active_axis < 0 and not dialog.visible:
+		var focus := get_viewport().gui_get_focus_owner()
+		if not focus is LineEdit and not focus is TextEdit:
+			var motion := Vector2(
+				float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
+				float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W)))
+			if not motion.is_zero_approx():
+				var direction := Vector3(motion.x, 0.0, motion.y).rotated(Vector3.UP, orbit_yaw)
+				orbit_center += direction.normalized() * camera_speed.value * delta
+				_orbit()
 	if stroke_active:
 		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 			_finish_stroke()
 		elif stroke_point != Vector2.INF:
 			_apply_stroke(delta)
-	if active and (_is_brush() or _tool() == Sculpt.CLIFF):
+	if active and (_is_brush() or _tool() == Sculpt.CLIFF or is_instance_valid(selected_node)):
 		lasso_overlay.queue_redraw()
 	if not active or preview_queue.is_empty() or DisplayServer.get_name() == "headless":
 		return
@@ -308,7 +415,7 @@ func _transfer_map(path: String) -> void:
 		if imported.is_empty():
 			note.text = "Файл не является картой Мастерской 26 × 20."
 			return
-		undo.append(layout.duplicate(true))
+		_remember()
 		_clear_selection()
 		layout = imported
 		_sync_environment()
@@ -379,10 +486,13 @@ func _read_layout(path: String) -> Dictionary:
 				var model := str(entry.get("model", ""))
 				if not Kit.MODELS.has(model) and not Packs.EFFECTS.has(model) and (not model.is_empty() or entry.get("kind") not in ["tree", "stone", "plant", "grass", "cliff"]):
 					return {}
-				for property in ["s", "rot"]:
+				for property in ["s", "rot", "pitch", "roll"]:
 					var value: Variant = entry.get(property, 1)
 					if not (value is float or value is int) or not is_finite(float(value)):
 						return {}
+				for field_name in ["pitch", "roll"]:
+					if entry.has(field_name):
+						entry[field_name] = clampf(float(entry[field_name]), -180, 180)
 				if entry.get("kind") == "cliff":
 					if entry.has("cliff_base"):
 						var anchor: Variant = entry.cliff_base
@@ -480,16 +590,58 @@ func set_editing(enabled: bool) -> void:
 	_cancel_stroke()
 	_clear_selection()
 	panel.visible = enabled
+	_sync_layers()
 	if enabled:
 		note.text = "ЛКМ — выбрать и переместить · ПКМ — вращать · Пробел + ЛКМ — панорама · Колесо — масштаб."
 		camera.make_current()
 	editing_changed.emit(enabled)
 
+func _sync_layers() -> void:
+	if not is_instance_valid(terrain):
+		return
+	for index: int in terrain.workshop_nodes:
+		var node: Node3D = terrain.workshop_nodes[index]
+		var object: Dictionary = layout.objects[index]
+		var model := str(object.get("model", Valley.DEFAULT_MODELS.get(object.get("kind", ""), "")))
+		var group := str(Kit.MODELS.get(model, "Прочее"))
+		if group not in ["Деревья", "Растения", "Трава", "Камни", "Грибы"]:
+			group = "Камни" if object.get("kind") == "cliff" else "Прочее"
+		var hidden := active and hidden_layers.has(group)
+		node.visible = not hidden
+		var bodies := node.find_children("*", "CollisionObject3D", true, false)
+		if node is CollisionObject3D:
+			bodies.append(node)
+		for body: CollisionObject3D in bodies:
+			if hidden and body.get_collision_layer_value(4):
+				body.set_meta("restore_workshop_pick", true)
+				body.set_collision_layer_value(4, false)
+			elif not hidden and body.has_meta("restore_workshop_pick"):
+				body.set_collision_layer_value(4, true)
+				body.remove_meta("restore_workshop_pick")
+
+func _exit_tree() -> void:
+	if not recovery_clock.is_stopped() and not layout.is_empty():
+		_write_layout(RECOVERY_PATH)
+
+func _change_view(index: int) -> void:
+	var perspective := index == 1
+	camera.projection = Camera3D.PROJECTION_PERSPECTIVE if perspective else Camera3D.PROJECTION_ORTHOGONAL
+	orbit_pitch = -0.65 if perspective else -PI / 2.0
+	_orbit()
+
 func _orbit() -> void:
 	camera.rotation = Vector3(orbit_pitch, orbit_yaw, 0.0)
-	camera.position = orbit_center + camera.basis.z * 65.0
+	camera.position = orbit_center + camera.basis.z * (camera_distance if camera.projection == Camera3D.PROJECTION_PERSPECTIVE else 65.0)
 
 func _input(event: InputEvent) -> void:
+	if active_axis >= 0:
+		if event is InputEventMouseMotion:
+			_drag_axis(event.position)
+			get_viewport().set_input_as_handled()
+		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+			_finish_axis()
+			get_viewport().set_input_as_handled()
+		return
 	if stroke_active:
 		if event is InputEventMouseMotion:
 			_set_stroke_point(event.position)
@@ -628,9 +780,19 @@ func _unhandled_input(event: InputEvent) -> void:
 					set_editing(false)
 			KEY_F8: set_editing(false)
 			KEY_DELETE: _delete_selected()
+			KEY_F:
+				if is_instance_valid(selected_node):
+					orbit_center = selected_node.global_position
+					_orbit()
 			KEY_Z:
 				if event.ctrl_pressed:
-					_undo()
+					if event.shift_pressed:
+						_redo()
+					else:
+						_undo()
+			KEY_Y:
+				if event.ctrl_pressed:
+					_redo()
 		return
 	if event is InputEventMouseMotion:
 		if _is_brush() or _tool() == Sculpt.CLIFF:
@@ -655,7 +817,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not event is InputEventMouseButton:
 		return
 	if event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-		camera.size = clampf(camera.size * (0.9 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.1), 8.0, 80.0)
+		var factor := 0.9 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.1
+		if camera.projection == Camera3D.PROJECTION_PERSPECTIVE:
+			camera_distance = clampf(camera_distance * factor, 4.0, 100.0)
+			_orbit()
+		else:
+			camera.size = clampf(camera.size * factor, 8.0, 80.0)
 	elif event.button_index == MOUSE_BUTTON_LEFT:
 		if not event.pressed:
 			_end_drag()
@@ -680,8 +847,10 @@ func _valid_point(x: Variant, y: Variant) -> bool:
 func _click_map(screen: Vector2) -> void:
 	if environment_panel.visible:
 		return
-	var point := _map_point(screen)
 	var tool := _tool()
+	if tool == 3 and _grab_axis(screen):
+		return
+	var point := _map_point(screen)
 	if _is_brush() or tool == Sculpt.CLIFF:
 		if _valid_point(point.x, point.y):
 			if tool == Sculpt.CLIFF:
@@ -715,29 +884,95 @@ func _object_point(object: Dictionary) -> Vector2:
 	return Vector2(float(object.get("x", float(object.c) + 0.5)), float(object.get("y", float(object.r) + 0.5)))
 
 func _clear_selection() -> void:
+	if active_axis >= 0 and is_instance_valid(selected_node):
+		selected_node.position = axis_origin
+	active_axis = -1
+	lasso_overlay.queue_redraw()
 	_end_drag()
 	selected_index = -1
 	selected_node = null
 	_clear_wire()
 	position_panel.hide()
-	object_scroll.custom_minimum_size.y = 210
+	rotation_panel.hide()
+	object_scroll.custom_minimum_size.y = 94
 
 func _select_object(index: int) -> void:
 	_clear_wire()
 	selected_index = index
 	selected_node = terrain.workshop_nodes.get(index)
 	position_panel.visible = is_instance_valid(selected_node)
-	object_scroll.custom_minimum_size.y = 100 if position_panel.visible else 210
+	rotation_panel.visible = position_panel.visible
+
 	if not position_panel.visible or index < 0 or index >= layout.objects.size():
 		return
 	var object: Dictionary = layout.objects[index]
 	syncing_properties = true
 	angle.set_value_no_signal(float(object.get("rot", 0)))
+	pitch_angle.set_value_no_signal(float(object.get("pitch", 0)))
+	roll_angle.set_value_no_signal(float(object.get("roll", 0)))
 	scale_box.set_value_no_signal(float(object.get("s", 1)))
 	syncing_properties = false
 	_sync_position()
 	_draw_selection_wire()
 	note.text = "Выбрано: %s · перетащите или измените параметры" % object.get("model", object.kind)
+
+func _axis_projection(axis: int) -> Vector2:
+	var direction := Vector3.ZERO
+	direction[axis] = 1.0
+	var at := selected_node.global_position
+	return camera.unproject_position(at + direction) - camera.unproject_position(at)
+
+func _axis_direction(projection: Vector2, axis: int) -> Vector2:
+	return projection.normalized() if projection.length() >= 2.0 else [Vector2.RIGHT, Vector2.UP, Vector2.DOWN][axis]
+
+func _draw_axis_handles() -> void:
+	if not active or _tool() != 3 or not is_instance_valid(selected_node) or camera.is_position_behind(selected_node.global_position):
+		return
+	var center := camera.unproject_position(selected_node.global_position)
+	for axis in range(3):
+		var direction := _axis_direction(_axis_projection(axis), axis)
+		var tip := center + direction * 65.0
+		var color: Color = AXIS_COLORS[axis]
+		lasso_overlay.draw_line(center + direction * 12.0, tip, color, 3.0, true)
+		lasso_overlay.draw_colored_polygon(PackedVector2Array([tip, tip - direction * 11 + direction.orthogonal() * 5,
+			tip - direction * 11 - direction.orthogonal() * 5]), color)
+		lasso_overlay.draw_string(ThemeDB.fallback_font, tip + direction * 8 + Vector2(-4, 5), ["X", "Y", "Z"][axis], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, color)
+
+func _grab_axis(screen: Vector2) -> bool:
+	if not is_instance_valid(selected_node) or camera.is_position_behind(selected_node.global_position):
+		return false
+	var center := camera.unproject_position(selected_node.global_position)
+	var best := 9.0
+	for axis in range(3):
+		var projection := _axis_projection(axis)
+		var direction := _axis_direction(projection, axis)
+		var nearest := Geometry2D.get_closest_point_to_segment(screen, center + direction * 22.0, center + direction * 69.0)
+		var distance := screen.distance_to(nearest)
+		if distance < best:
+			best = distance
+			active_axis = axis
+			axis_screen = direction
+			metres_per_pixel = 1.0 / maxf(12.0, projection.length())
+	if active_axis < 0:
+		return false
+	axis_mouse = screen
+	axis_origin = selected_node.position
+	return true
+
+func _drag_axis(screen: Vector2) -> void:
+	if not is_instance_valid(selected_node):
+		return
+	var next := axis_origin
+	next[active_axis] += (screen - axis_mouse).dot(axis_screen) * metres_per_pixel
+	next = next.clamp(Vector3(0.0, -64.0, 0.0), Vector3(WIDTH * Valley.CELL - 0.01, 64.0, HEIGHT * Valley.CELL - 0.01))
+	selected_node.position = next
+	_sync_position()
+
+func _finish_axis() -> void:
+	var axis := active_axis
+	active_axis = -1
+	if is_instance_valid(selected_node) and not selected_node.position.is_equal_approx(axis_origin):
+		_move_axis(axis, selected_node.position[axis])
 
 func _clear_wire() -> void:
 	for wire in selection_wires:
@@ -802,6 +1037,7 @@ func _end_drag() -> void:
 	_select_object(selected_index)
 
 func _remember() -> void:
+	redo.clear()
 	undo.append(layout.duplicate(true))
 	if undo.size() > 32:
 		undo.pop_front()
@@ -822,6 +1058,8 @@ func _apply_properties() -> void:
 	_remember()
 	layout.objects[selected_index].s = scale_box.value
 	layout.objects[selected_index].rot = angle.value
+	layout.objects[selected_index].pitch = pitch_angle.value
+	layout.objects[selected_index].roll = roll_angle.value
 	layout_changed.emit(layout)
 	_select_object(selected_index)
 
@@ -864,11 +1102,32 @@ func _undo() -> void:
 	if undo.is_empty():
 		note.text = "Отменять пока нечего."
 		return
+	redo.append(layout.duplicate(true))
 	layout = undo.pop_back()
 	_sync_environment()
 	_clear_selection()
 	layout_changed.emit(layout)
 	note.text = "Последнее действие отменено."
+
+func _redo() -> void:
+	if redo.is_empty() or stroke_active or dragging:
+		return
+	undo.append(layout.duplicate(true))
+	layout = redo.pop_back()
+	_clear_selection()
+	_sync_environment()
+	layout_changed.emit(layout)
+	note.text = "Действие повторено."
+
+func _restore_recovery() -> void:
+	var recovered := _read_layout(RECOVERY_PATH)
+	if not recovered.is_empty():
+		_clear_selection()
+		_remember()
+		layout = recovered
+		_sync_environment()
+		layout_changed.emit(layout)
+		note.text = "Черновик восстановлен."
 
 func _clear_location() -> void:
 	_cancel_lasso()
@@ -882,7 +1141,14 @@ func _clear_location() -> void:
 	note.text = "Локация очищена. Ctrl+Z вернёт прежнюю карту."
 
 func _save_layout() -> void:
-	note.text = "Карта сохранена на этом устройстве." if _write_layout(SAVE_PATH) == OK else "Не удалось сохранить карту."
+	if _write_layout(SAVE_PATH) == OK:
+		recovery_clock.stop()
+		if FileAccess.file_exists(RECOVERY_PATH):
+			DirAccess.remove_absolute(RECOVERY_PATH)
+		restore_button.hide()
+		note.text = "Карта сохранена на этом устройстве."
+	else:
+		note.text = "Не удалось сохранить карту."
 
 func _write_layout(path: String) -> Error:
 	var staged := path + ".new"

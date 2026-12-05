@@ -51,7 +51,8 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(canvas)
 	canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	canvas.add_theme_stylebox_override("panel", _style(Color("#171323"), 14))
+	canvas.theme = preload("res://olive_theme.gd").create()
+	canvas.add_theme_stylebox_override("panel", _style(Color("#242619"), 14))
 	var layout := VBoxContainer.new()
 	layout.add_theme_constant_override("separation", 10)
 	canvas.add_child(layout)
@@ -79,7 +80,7 @@ func _ready() -> void:
 		["toolBrush", "toolEraser", "toolPicker", "toolFill"], false)
 	var settings := PanelContainer.new()
 	settings.custom_minimum_size.x = 252
-	settings.add_theme_stylebox_override("panel", _style(Color("#302540"), 14))
+	settings.add_theme_stylebox_override("panel", _style(Color("#343620"), 14))
 	columns.add_child(settings)
 	var options := VBoxContainer.new()
 	options.add_theme_constant_override("separation", 8)
@@ -113,7 +114,7 @@ func _ready() -> void:
 
 	var display := PanelContainer.new()
 	display.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	display.add_theme_stylebox_override("panel", _style(Color("#151921"), 4))
+	display.add_theme_stylebox_override("panel", _style(Color("#242619"), 4))
 	columns.add_child(display)
 	view.stretch = true
 	view.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -148,7 +149,7 @@ func _ready() -> void:
 func _style(shade: Color, margin: int) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = shade
-	style.border_color = Color("#51405d")
+	style.border_color = Color("#82744a")
 	style.set_border_width_all(1)
 	style.set_corner_radius_all(9)
 	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
@@ -249,7 +250,7 @@ func _build_preview() -> void:
 	holder.name = "PreviewEnvironment"
 	holder.environment = Environment.new()
 	holder.environment.background_mode = Environment.BG_COLOR
-	holder.environment.background_color = Color("#3b4354")
+	holder.environment.background_color = Color("#464a33")
 	holder.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	holder.environment.ambient_light_color = Color("#fff1de")
 	holder.environment.ambient_light_energy = 0.78
