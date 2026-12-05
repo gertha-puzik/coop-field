@@ -8,6 +8,8 @@ const Delta = preload("res://delta.gd")
 const REPO := "gertha-puzik/coop-field"
 const TAG_PREFIX := "wanderpaws-preview-v"
 const ZIP_NAME := "Elysia-3D-Windows-x64.zip"
+const MAC_ZIP_NAME := "Elysia-3D-macOS-Universal.zip"
+const MAC_BUNDLE := "Elysia3D.app"
 const EXE_NAME := "Elysia3D.exe"
 const CACHE := "user://releases.json"
 const ROOT := "user://versions"
@@ -61,7 +63,10 @@ func _use_cached() -> void:
 			_rows = read_releases(cached)
 	catalogue_loaded.emit(_rows, false)
 
-static func read_releases(payload: Array) -> Array:
+static func package_name(platform := OS.get_name()) -> String:
+	return MAC_ZIP_NAME if platform == "macOS" else ZIP_NAME
+
+static func read_releases(payload: Array, platform := OS.get_name()) -> Array:
 	var rows: Array = []
 	var tags := RegEx.create_from_string("^wanderpaws-preview-v[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}$")
 	var patch_names := RegEx.create_from_string("^Elysia-3D-Delta-from-v([0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4})\\.zip$")
@@ -73,7 +78,7 @@ static func read_releases(payload: Array) -> Array:
 		if not tags.search(tag) or not release.get("assets") is Array:
 			continue
 		for asset in release.assets:
-			if not asset is Dictionary or asset.get("name") != ZIP_NAME:
+			if not asset is Dictionary or asset.get("name") != package_name(platform):
 				continue
 			var digest := str(asset.get("digest", ""))
 			var size := int(asset.get("size", 0))
@@ -87,7 +92,7 @@ static func read_releases(payload: Array) -> Array:
 				var match_name := patch_names.search(name)
 				var patch_digest := str(candidate.get("digest", ""))
 				var patch_size := int(candidate.get("size", 0))
-				if match_name and hashes.search(patch_digest) and patch_size > 0 and patch_size < size:
+				if platform != "macOS" and match_name and hashes.search(patch_digest) and patch_size > 0 and patch_size < size:
 					patches.append({"name": name, "version": match_name.get_string(1),
 						"digest": patch_digest.trim_prefix("sha256:"), "size": patch_size})
 			rows.append({"tag": tag, "patches": patches, "version": tag.trim_prefix(TAG_PREFIX),
@@ -103,7 +108,16 @@ func install_folder(row: Dictionary) -> String:
 	return "%s/%s-%s" % [ROOT, row.tag, row.digest]
 
 func is_installed(row: Dictionary) -> bool:
-	return FileAccess.file_exists(install_folder(row).path_join(EXE_NAME))
+	var folder := install_folder(row)
+	if OS.get_name() == "macOS":
+		return _mac_bundle_present(folder)
+	return FileAccess.file_exists(folder.path_join(EXE_NAME))
+
+func play(row: Dictionary) -> bool:
+	var path := ProjectSettings.globalize_path(install_folder(row))
+	if OS.get_name() == "macOS":
+		return OS.execute("/usr/bin/open", PackedStringArray([path.path_join(MAC_BUNDLE)])) == 0
+	return OS.create_process(path.path_join(EXE_NAME), PackedStringArray()) > 0
 
 func install(row: Dictionary) -> void:
 	if not _pending.is_empty():
@@ -125,7 +139,7 @@ func install(row: Dictionary) -> void:
 
 func _download_full() -> void:
 	_base_path = ""
-	_download_asset({"name": ZIP_NAME, "size": _pending.size, "digest": _pending.digest})
+	_download_asset({"name": package_name(), "size": _pending.size, "digest": _pending.digest})
 
 func _download_asset(asset: Dictionary) -> void:
 	_asset = asset
@@ -154,7 +168,7 @@ func _on_package(result: int, code: int, _headers: PackedStringArray, _bytes: Pa
 func _install_package(package: String, digest: String, destination: String, base: String) -> void:
 	var error: String
 	if base.is_empty():
-		error = unpack_verified(package, digest, destination)
+		error = unpack_mac_verified(package, digest, destination) if OS.get_name() == "macOS" else unpack_verified(package, digest, destination)
 	elif FileAccess.get_sha256(package) == digest:
 		error = _publish_binary(Delta.reconstruct(package, base, MAX_ARCHIVE), destination)
 	else:
@@ -181,6 +195,51 @@ static func unpack_verified(package: String, digest: String, destination: String
 	var binary := archive.read_file(EXE_NAME)
 	archive.close()
 	return _publish_binary(binary, destination)
+
+static func _mac_bundle_present(directory: String) -> bool:
+	var contents := directory.path_join(MAC_BUNDLE).path_join("Contents")
+	return FileAccess.file_exists(contents.path_join("Info.plist")) and not DirAccess.get_files_at(contents.path_join("MacOS")).is_empty()
+
+static func unpack_mac_verified(package: String, digest: String, destination: String) -> String:
+	if FileAccess.get_sha256(package) != digest:
+		return "Контрольная сумма архива не совпала."
+	var archive := ZIPReader.new()
+	if archive.open(package) != OK:
+		return "Не удалось открыть архив игры."
+	var files := archive.get_files()
+	archive.close()
+	if files.count(MAC_BUNDLE + "/Contents/Info.plist") != 1:
+		return "В архиве нет приложения Elysia3D для macOS."
+	for path in files:
+		if (path != MAC_BUNDLE + "/" and not path.begins_with(MAC_BUNDLE + "/Contents/")) or ".." in path.split("/") or path.contains("\\"):
+			return "Архив приложения содержит недопустимый путь."
+	if _mac_bundle_present(destination):
+		return ""
+	var staged := destination + ".tmp-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+	if DirAccess.make_dir_recursive_absolute(staged) != OK:
+		return "Не удалось подготовить папку установки."
+	var absolute := ProjectSettings.globalize_path(staged)
+	var extract := OS.execute("/usr/bin/ditto", PackedStringArray(["-x", "-k", ProjectSettings.globalize_path(package), absolute]))
+	var bundle := absolute.path_join(MAC_BUNDLE)
+	var signature_ok := extract == 0 and _mac_bundle_present(staged) and OS.execute("/usr/bin/codesign", PackedStringArray(["--verify", "--deep", "--strict", bundle])) == 0
+	if signature_ok and DirAccess.rename_absolute(staged, destination) == OK:
+		return ""
+	_remove_staging(staged)
+	if _mac_bundle_present(destination):
+		return ""
+	return "Не удалось распаковать или проверить подпись приложения macOS."
+
+static func _remove_staging(path: String) -> void:
+	var directory := DirAccess.open(path)
+	if directory:
+		for file in directory.get_files():
+			directory.remove(file)
+		for child in directory.get_directories():
+			if directory.is_link(child):
+				directory.remove(child)
+			else:
+				_remove_staging(path.path_join(child))
+	DirAccess.remove_absolute(path)
 
 static func _publish_binary(binary: PackedByteArray, destination: String) -> String:
 	if binary.size() < 2 or binary[0] != 77 or binary[1] != 90:

@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  windows:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -72,9 +72,80 @@ jobs:
           if [ "$(stat -c %s "$patch")" -ge "$(stat -c %s "$output/Elysia-3D-Windows-x64.zip")" ]; then
             rm "$patch"
           fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows
+          path: ${{ runner.temp }}/wanderpaws/*.zip
+          compression-level: 0
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install Godot export tools
+        run: |
+          set -euo pipefail
+          version=4.6.3
+          source="https://github.com/godotengine/godot-builds/releases/download/$version-stable"
+          tools="$RUNNER_TEMP/godot-mac"
+          templates="$HOME/Library/Application Support/Godot/export_templates/$version.stable"
+          mkdir -p "$tools" "$templates"
+          curl -fsSL --retry 3 "$source/Godot_v$version-stable_macos.universal.zip" -o "$RUNNER_TEMP/godot-mac.zip"
+          ditto -x -k "$RUNNER_TEMP/godot-mac.zip" "$tools"
+          curl -fsSL --retry 3 "$source/Godot_v$version-stable_export_templates.tpz" -o "$RUNNER_TEMP/templates-mac.tpz"
+          unzip -jo "$RUNNER_TEMP/templates-mac.tpz" templates/macos.zip -d "$templates"
+          echo "GODOT_BIN=$tools/Godot.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
+      - name: Export universal apps and smoke-test installation
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/wanderpaws"
+          bundles="$RUNNER_TEMP/wanderpaws-apps"
+          game=experiments/godot-third-person
+          launcher=experiments/wanderpaws-launcher
+          mkdir -p "$output" "$bundles"
+          for project in "$game" "$launcher"; do
+            "$GODOT_BIN" --headless --path "$project" --editor --import
+          done
+          "$GODOT_BIN" --headless --path "$game" --export-release 'macOS Universal' "$bundles/Elysia3D.app"
+          "$GODOT_BIN" --headless --path "$launcher" --export-release 'macOS Universal' "$bundles/WanderpawsLauncher.app"
+          for app in "$bundles/"*.app; do
+            codesign --verify --deep --strict "$app"
+            executable="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")"
+            lipo "$app/Contents/MacOS/$executable" -verify_arch arm64 x86_64
+            "$app/Contents/MacOS/$executable" --headless --quit-after 30 > "$RUNNER_TEMP/start-mac.log" 2>&1
+            cat "$RUNNER_TEMP/start-mac.log"
+            ! grep -q 'ERROR' "$RUNNER_TEMP/start-mac.log" || exit 1
+          done
+          (cd "$bundles" && zip -qry "$output/Elysia-3D-macOS-Universal.zip" Elysia3D.app)
+          cp "$game/GODOT-LICENSES.txt" "$launcher/README.md" "$bundles/"
+          (cd "$bundles" && zip -qry "$output/Wanderpaws-Launcher-macOS-Universal.zip" WanderpawsLauncher.app GODOT-LICENSES.txt README.md)
+          WANDERPAWS_MAC_ARCHIVE="$output/Elysia-3D-macOS-Universal.zip" \
+          WANDERPAWS_MAC_INSTALL="$RUNNER_TEMP/wanderpaws-install-test" \
+            "$GODOT_BIN" --headless --path "$launcher" --script "$GITHUB_WORKSPACE/$launcher/tests/install_macos.gd"
+          installed="$RUNNER_TEMP/wanderpaws-install-test/Elysia3D.app"
+          executable="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$installed/Contents/Info.plist")"
+          test -x "$installed/Contents/MacOS/$executable"
+          "$installed/Contents/MacOS/$executable" --headless --quit-after 30 > "$RUNNER_TEMP/installed-mac.log" 2>&1
+          cat "$RUNNER_TEMP/installed-mac.log"
+          ! grep -q 'ERROR' "$RUNNER_TEMP/installed-mac.log" || exit 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos
+          path: ${{ runner.temp }}/wanderpaws/*.zip
+          compression-level: 0
+
+  release:
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/wanderpaws
+          merge-multiple: true
       - name: Publish preview release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#build-wanderpaws-preview-v}"
@@ -82,4 +153,4 @@ jobs:
           gh release create "wanderpaws-preview-v$version" "$RUNNER_TEMP"/wanderpaws/*.zip \
             --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Wanderpaws · тестовая сборка v$version" \
-            --notes "Esc в онлайне открывает меню без паузы игры. Добавлена синхронизация окрасов и анимаций в 3D, а также серверное восстановление энергии в зоне отдыха Святилища. Для синхронизации и отдыха нужно обновление сервера."
+            --notes "Лаунчер и игра доступны на macOS для Apple Silicon и Intel. Лаунчер устанавливает и открывает macOS-сборку отдельно от Windows."

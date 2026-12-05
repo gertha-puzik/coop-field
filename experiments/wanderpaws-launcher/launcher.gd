@@ -285,13 +285,11 @@ func _play_or_install() -> void:
 	if active or rows.is_empty():
 		return
 	var row: Dictionary = rows[select.selected]
-	if OS.get_name() != "Windows":
-		install_state.text = "Эта сборка игры предназначена для Windows x64."
+	if OS.get_name() not in ["Windows", "macOS"]:
+		install_state.text = "Доступны сборки для Windows x64 и macOS."
 		return
 	if updater.is_installed(row):
-		var exe: String = updater.install_folder(row).path_join(Updates.EXE_NAME)
-		var pid := OS.create_process(ProjectSettings.globalize_path(exe), PackedStringArray())
-		install_state.text = "Игра запущена." if pid > 0 else "Не удалось запустить игру."
+		install_state.text = "Игра запущена." if updater.play(row) else "Не удалось запустить игру."
 	else:
 		active = true
 		_sync()
