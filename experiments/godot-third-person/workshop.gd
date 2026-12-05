@@ -367,7 +367,7 @@ func _ready() -> void:
 	rotation_panel.hide()
 	pitch_angle.value_changed.connect(func(_value: float) -> void: _apply_properties())
 	roll_angle.value_changed.connect(func(_value: float) -> void: _apply_properties())
-	_number(brushes, "Размер", scale_box, 0.25, 4.0, 0.05, 1.0)
+	_number(brushes, "Размер", scale_box, Kit.MIN_SCALE, Kit.MAX_SCALE, 0.01, 1.0)
 	angle.value_changed.connect(func(_value: float) -> void: _apply_properties())
 	scale_box.value_changed.connect(func(_value: float) -> void: _apply_properties())
 	var selection_tools := HFlowContainer.new()
@@ -673,7 +673,7 @@ func _read_layout(path: String) -> Dictionary:
 					var placement: Variant = entry.world_y
 					if not (placement is int or placement is float) or not is_finite(float(placement)) or absf(float(placement)) > 64.0:
 						return {}
-				entry.s = clampf(float(entry.get("s", 1)), 0.25, 4.0)
+				entry.s = clampf(float(entry.get("s", 1)), Kit.MIN_SCALE, Kit.MAX_SCALE)
 				if entry.has("x") or entry.has("y"):
 					if not _valid_point(entry.get("x"), entry.get("y"), size):
 						return {}

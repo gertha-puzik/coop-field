@@ -105,7 +105,7 @@ func _pick_center(event: InputEvent) -> void:
 		return
 	var origin := camera.project_ray_origin(event.position)
 	var ray := camera.project_ray_normal(event.position)
-	var query := PhysicsRayQueryParameters3D.create(origin, origin + ray * 200.0, 16)
+	var query := PhysicsRayQueryParameters3D.create(origin, origin + ray * camera.far, 16)
 	var hit := camera.get_world_3d().direct_space_state.intersect_ray(query)
 	if not hit.is_empty():
 		center = Vector2(hit.position.x, hit.position.z) / Valley.CELL
@@ -120,18 +120,27 @@ func _refresh() -> void:
 	var at := terrain.position_at(center)
 	var radius: float = brush.radius.value
 	camera.size = maxf(7.0, radius * 2.55 + 2.8)
-	camera.position = at + Vector3(0.52, 1.1, 0.80).normalized() * 72.0
-	camera.look_at(at)
-	camera.reset_physics_interpolation()
 	_remove_root()
 	preview_root = Node3D.new()
 	terrain.add_child(preview_root)
 	preview_objects = brush.sample(terrain, center, editor.layout.objects, brush.seed_value)
-	_draw_models(terrain)
+	var bounds := _draw_models(terrain)
+	var distance := 72.0
+	if bounds.size.length() > camera.size:
+		# Include the brush footprint when zooming out for oversized models.
+		bounds = bounds.merge(AABB(at - Vector3(radius, 0, radius), Vector3(radius * 2, 0, radius * 2)))
+		at = bounds.get_center()
+		camera.size = maxf(camera.size, bounds.size.length() * 1.1)
+		distance = maxf(distance, camera.size)
+	camera.far = maxf(165.0, distance + camera.size)
+	camera.position = at + Vector3(0.52, 1.1, 0.80).normalized() * distance
+	camera.look_at(at)
+	camera.reset_physics_interpolation()
 	_draw_radius(terrain, radius)
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 
-func _draw_models(terrain: Valley) -> void:
+func _draw_models(terrain: Valley) -> AABB:
+	var bounds := AABB()
 	var groups := {}
 	for object: Dictionary in preview_objects:
 		var id: String = object.model
@@ -147,8 +156,12 @@ func _draw_models(terrain: Valley) -> void:
 			batch.transform_format = MultiMesh.TRANSFORM_3D
 			batch.mesh = piece.mesh
 			batch.instance_count = groups[id].size()
+			var mesh_bounds: AABB = piece.mesh.get_aabb()
 			for i in batch.instance_count:
-				batch.set_instance_transform(i, groups[id][i] * piece.transform)
+				var transform: Transform3D = groups[id][i] * piece.transform
+				batch.set_instance_transform(i, transform)
+				var instance_bounds := transform * mesh_bounds
+				bounds = bounds.merge(instance_bounds) if bounds.has_surface() else instance_bounds
 			var node := MultiMeshInstance3D.new()
 			node.layers = OVERLAY_LAYER
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -161,6 +174,7 @@ func _draw_models(terrain: Valley) -> void:
 	counts.tooltip_text = ", ".join(parts)
 	counts.text = "Объекты в предпросмотре: %d" % preview_objects.size() if not parts.is_empty() else "Фильтры не пропустили объекты."
 	counts.clip_text = true
+	return bounds
 
 func _draw_radius(terrain: Valley, radius: float) -> void:
 	var line := ImmediateMesh.new()

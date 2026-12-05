@@ -1,5 +1,8 @@
 extends RefCounted
 
+const MIN_SCALE := 0.1
+const MAX_SCALE := 100.0
+
 const MODELS := {
 	"Bush_Common": "Растения",
 	"Bush_Common_Flowers": "Растения",
