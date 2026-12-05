@@ -1,3 +1,4 @@
+import { SANCTUARY_ID, SANCTUARY_MAP, SANCTUARY_PLACE } from "./sanctuary.js";
 import { hasPermission } from "./access-roles.js";
 /** Location model mirror and trusted world travel. No client coordinates are accepted for arrival. */
 import fs from 'node:fs';
@@ -25,7 +26,7 @@ function discoverLocationIds() {
             const m = /^location-(\d+)\.json$/.exec(entry);
             if (m) {
                 const id = Number(m[1]);
-                if (Number.isSafeInteger(id) && id >= 1 && id <= 9999) ids.add(id);
+                if (Number.isSafeInteger(id) && id >= 1 && id <= 9999 && id !== SANCTUARY_ID) ids.add(id);
             }
         }
     } catch { /* empty DATA_DIR on first boot */ }
@@ -34,7 +35,7 @@ function discoverLocationIds() {
         if (Array.isArray(raw?.ids)) {
             for (const value of raw.ids) {
                 const id = Number(value);
-                if (Number.isSafeInteger(id) && id >= 1 && id <= 9999) ids.add(id);
+                if (Number.isSafeInteger(id) && id >= 1 && id <= 9999 && id !== SANCTUARY_ID) ids.add(id);
             }
         }
     } catch { /* missing index = seed only */ }
@@ -46,6 +47,7 @@ function persistLocationIds() {
     writeFileAtomic(INDEX_FILE, JSON.stringify({ v: 1, ids: [...LOCATION_IDS] }, null, 2));
 }
 export function defaultPlace(id = 1) {
+    if (id === SANCTUARY_ID) return { ...SANCTUARY_PLACE };
     const name = id === 1 ? 'Долина' : id === 2 ? 'Редколесье' : `Локация ${id}`;
     return { id, name, zoneId: 1, zoneName: 'Средиземье' };
 }
@@ -94,7 +96,7 @@ export function sanitizeLocationFields(raw, cols, rows) {
 }
 export const passageContains = (p, x, y, padding = 0) => x >= p.x - padding && y >= p.y - padding && x <= p.x + p.w + padding && y <= p.y + p.h + padding;
 
-export const knownLocation=id=>LOCATION_IDS.includes(Number(id));
+export const knownLocation=id=>Number(id) === SANCTUARY_ID || LOCATION_IDS.includes(Number(id));
 export const locationFile=id=>path.join(DATA_DIR,Number(id)===1?'test-map.json':`location-${id}.json`);
 export const placeOf=(map,id)=>({...defaultPlace(id),...(map.place??{}),id});
 /** New maps get an opaque 10×10 grass plane. Existing files are never reseeded. */
@@ -112,6 +114,7 @@ function grassPng(){
   return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',ihdr),chunk('IDAT',deflateSync(pixels)),chunk('IEND',Buffer.alloc(0))]).toString('base64');
 }
 export function loadLocationMap(id) {
+    if (id === SANCTUARY_ID) return structuredClone(SANCTUARY_MAP);
     if (!knownLocation(id))
         throw new Error('Неизвестная локация');
     const file = locationFile(id);
@@ -132,8 +135,9 @@ export function loadLocationMap(id) {
     return checked.map;
 }
 const catalogueErrors=new Set();
-export function locationCatalogue() {
-    return LOCATION_IDS.map(id=>{
+export function locationCatalogue(includeNative = false) {
+    const ids = includeNative ? [...LOCATION_IDS, SANCTUARY_ID] : LOCATION_IDS;
+    return ids.map(id=>{
         try{const place=withTestLocation(id,()=>placeOf(testMap,id));catalogueErrors.delete(id);return place;}
         catch(error){if(!catalogueErrors.has(id)){console.warn(`location ${id} unavailable:`,error.message);catalogueErrors.add(id);}return defaultPlace(id);}
     });
@@ -232,7 +236,7 @@ function serveLocationAtlas(req, res, params) {
         return;
     }
     const id = Number(params.get('atlas'));
-    if (!Number.isInteger(id) || !knownLocation(id)) {
+    if (!Number.isInteger(id) || id === SANCTUARY_ID || !knownLocation(id)) {
         json(res, 404, {ok:false, reason:'not_found'});
         return;
     }
@@ -275,7 +279,7 @@ export async function handleLocationsHttp(req, res) {
             if (url.searchParams.has('preview')) {
                 if (!locationsAdminGate(req,res)) return true;
                 const id = Number(url.searchParams.get('preview'));
-                if (!Number.isInteger(id) || !knownLocation(id)) {
+                if (!Number.isInteger(id) || id === SANCTUARY_ID || !knownLocation(id)) {
                     json(res,404,{ok:false,reason:'not_found'});
                     return true;
                 }
@@ -359,7 +363,7 @@ export function travel(ws, payload) {
     const passage = (testMap.passages ?? []).find(p => p.id === payload.passageId), foot = cat.freeFoot ?? { dx: .45, dy: .95 };
     if (!passage || !passageContains(passage, cat.fx + foot.dx, cat.fy + foot.dy, .15))
         return fail('подойдите в область прохода.');
-    if (!knownLocation(passage.targetId) || passage.targetId === locationFromRoom(source.code))
+    if (!knownLocation(passage.targetId) || passage.targetId === SANCTUARY_ID || passage.targetId === locationFromRoom(source.code))
         return fail('целевая локация не найдена.');
     try {
         const target = roomOf(locationRoom(passage.targetId));
