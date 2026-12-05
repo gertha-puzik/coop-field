@@ -640,8 +640,8 @@ func _load_layer_preferences() -> void:
 	var hidden: Variant = raw.get("hidden", [])
 	var locked: Variant = raw.get("locked", [])
 	for layer_name: String in layer_controls:
-		var shown := not (hidden is Array and hidden.has(layer_name))
-		var blocked := locked is Array and locked.has(layer_name)
+		var shown: bool = not (hidden is Array and hidden.has(layer_name))
+		var blocked: bool = locked is Array and locked.has(layer_name)
 		if not shown:
 			hidden_layers[layer_name] = true
 		if blocked:
