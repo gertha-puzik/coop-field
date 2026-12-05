@@ -572,7 +572,7 @@ func _transfer_map(path: String) -> void:
 	note.text = "Карта экспортирована." if _write_layout(path) == OK else "Не удалось экспортировать карту."
 
 func _environment_choices() -> void:
-	_style_picker("grass", "Трава", ["Простая", "Grass Shader"])
+	_style_picker("grass", "Трава", ["Объёмная", "Объёмная + Grass Shader из архива"])
 	_style_picker("water", "Вода", ["Простая", "Renka · лесная вода"])
 	_style_picker("weather", "Погода сейчас", ["Солнечно", "Облачно", "Дождь"])
 	_style_picker("rain", "Эффект дождя", ["Обычный дождь", "Emberset · дождь"])

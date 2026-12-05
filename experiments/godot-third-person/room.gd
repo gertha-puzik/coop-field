@@ -1,6 +1,5 @@
 extends CanvasLayer
 
-signal offline_requested(course: bool)
 signal map_received(map: Dictionary, caption: String)
 signal connection_status(text: String, pending: bool)
 signal connection_interrupted
@@ -81,11 +80,11 @@ func _login() -> void:
 	if not session.connect_saved():
 		connection_status.emit("Войдите во вкладке «Аккаунт» лаунчера и повторите попытку.", false)
 
-func _offline(course: bool) -> void:
+func leave_room() -> void:
 	session.disconnect_room()
 	_clear_room()
+	terrain = null
 	atmosphere.use_local_clock()
-	offline_requested.emit(course)
 	_update_input()
 
 func _clear_room() -> void:

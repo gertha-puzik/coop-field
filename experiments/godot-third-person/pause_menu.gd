@@ -5,7 +5,6 @@ signal workshop_requested
 signal editor_requested
 signal entry_requested
 signal valley_requested
-signal pond_requested
 signal center_requested
 
 const StatsHud = preload("res://player_stats_hud.gd")
@@ -117,14 +116,6 @@ func _ready() -> void:
 	_location_card("Грибное святилище", "Офлайн · локальная карта", preload("res://assets/entry-sanctuary.webp"), func() -> void:
 		_resume()
 		workshop_requested.emit())
-	var extras := HBoxContainer.new()
-	maps.add_child(extras)
-	_button(extras, "Тренировочная поляна", func() -> void:
-		_resume()
-		room._offline(true))
-	_button(extras, "Тестовый пруд", func() -> void:
-		_resume()
-		pond_requested.emit())
 	var editor_button := _button(overlay, "Редактор локаций", func() -> void:
 		_resume()
 		editor_requested.emit())

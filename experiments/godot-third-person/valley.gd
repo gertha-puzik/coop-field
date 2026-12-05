@@ -8,6 +8,7 @@ const Packs = preload("res://workshop_packs.gd")
 const RIVERBED := preload("res://assets/renka/forest_riverbed.gdshader")
 const RENKA := preload("res://assets/renka/toon_realist_water.gdshader")
 const Sculpt = preload("res://terrain_sculpt.gd")
+const GroundGrass := preload("res://ground_grass.gd")
 const ScatterChunks := preload("res://scatter_chunks.gd")
 const Physics = preload("res://workshop_physics.gd")
 const Kit = preload("res://kit_catalog.gd")
@@ -24,6 +25,7 @@ const GROUND_UNLOAD_RANGE := 57.0
 
 var decorative_assets := false
 var workshop_nodes: Dictionary = {}
+var ground_grass := GroundGrass.new()
 var scatter_chunks := ScatterChunks.new()
 var stream_scatter := false
 var ground_chunks: Array[Dictionary] = []
@@ -40,6 +42,7 @@ var zones: Dictionary = {}
 var elevation: Dictionary = {}
 var height_samples: Dictionary = {}
 var _ground_material: ShaderMaterial
+var _surface_mask_image: Image
 var _sculpt_preview: Image
 var _sculpt_texture: ImageTexture
 var water: Dictionary = {}
@@ -77,6 +80,8 @@ func build(source: Dictionary = {}) -> Vector3:
 	_prepare_water_levels()
 	_prepare_rounded_shores()
 	_build_terrain()
+	if _ground_material:
+		ground_grass.build(self, _ground_material)
 	if not map.get("bare", false):
 		_scatter()
 	sync_objects(map)
@@ -546,7 +551,7 @@ func _build_ground_chunk(region: Rect2i, heights: PackedFloat32Array, width: int
 		return
 	var surface := _mesh(self, mesh, Vector3.ZERO, _ground_material)
 	surface.create_trimesh_collision()
-	if decorative_assets and surface.get_child_count() > 0:
+	if surface.get_child_count() > 0:
 		var ground_body := surface.get_child(0) as StaticBody3D
 		ground_body.collision_layer |= 16
 		var meters := CELL / SUBDIVISIONS
@@ -580,6 +585,8 @@ func apply_surface_samples(samples: Dictionary) -> void:
 	_ground_material.set_shader_parameter("auto_stone", bool(map.get("auto_stone", false)))
 	_ground_material.set_shader_parameter("surface_painted", not samples.is_empty())
 	if samples.is_empty():
+		_surface_mask_image = null
+		ground_grass.sync_surface(_ground_material)
 		return
 	var size := Vector2i(cols, rows) * SUBDIVISIONS + Vector2i.ONE
 	var image := Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBA8)
@@ -588,8 +595,38 @@ func apply_surface_samples(samples: Dictionary) -> void:
 		var parts := id.split(",")
 		var weights: Array = samples[id]
 		image.set_pixel(int(parts[0]), int(parts[1]), Color(weights[0], weights[1], weights[2], weights[3]))
+	_surface_mask_image = image
 	_ground_material.set_shader_parameter("surface_masks", ImageTexture.create_from_image(image))
 	_ground_material.set_shader_parameter("surface_size", Vector2(size))
+	ground_grass.sync_surface(_ground_material)
+
+func footprint_surface(point: Vector2) -> String:
+	if not supports(point) or depth_at(point) > 0:
+		return ""
+	var cell := Vector2i(point.floor())
+	var soil := 1.0 if paths.has("%d,%d" % [cell.x, cell.y]) else 0.0
+	var sand := 0.0
+	if paint:
+		var pixel := Vector2i(point / Vector2(cols, rows) * Vector2(paint.get_size())).clamp(Vector2i.ZERO, paint.get_size() - Vector2i.ONE)
+		var tint := paint.get_pixelv(pixel)
+		if tint.a > 0.5 and tint.r - tint.g > 0.04 and tint.r > tint.b * 1.15:
+			sand = 1.0 if tint.r > 0.58 else 0.0
+			soil = 1.0 - sand
+	if _surface_mask_image:
+		var p := point * SUBDIVISIONS
+		var first := Vector2i(p.floor()).clamp(Vector2i.ZERO, _surface_mask_image.get_size() - Vector2i.ONE)
+		var last := (first + Vector2i.ONE).min(_surface_mask_image.get_size() - Vector2i.ONE)
+		var mix_x := fposmod(p.x, 1.0)
+		var mix_y := fposmod(p.y, 1.0)
+		var top := _surface_mask_image.get_pixelv(first).lerp(_surface_mask_image.get_pixel(last.x, first.y), mix_x)
+		var bottom := _surface_mask_image.get_pixel(first.x, last.y).lerp(_surface_mask_image.get_pixelv(last), mix_x)
+		var mask := top.lerp(bottom, mix_y)
+		var base := 1.0 - clampf(mask.r + mask.g + mask.b + mask.a, 0.0, 1.0)
+		soil = soil * base + mask.g
+		sand = sand * base + mask.b
+	if maxf(sand, soil) < 0.5:
+		return ""
+	return "sand" if sand > soil else "dirt"
 
 func preview_sculpt(pending: Dictionary) -> void:
 	if pending.is_empty() or not _ground_material:
@@ -721,7 +758,7 @@ func _water_triangle(builder: SurfaceTool, bed: SurfaceTool, ground: Array, leve
 func _scatter() -> void:
 	var random := RandomNumberGenerator.new()
 	random.seed = 4162
-	var grass := _grass_mesh()
+	var grass := _archive_grass_mesh()
 	var rock := SphereMesh.new()
 	rock.radial_segments = 6
 	rock.rings = 3
@@ -738,13 +775,14 @@ func _scatter() -> void:
 		var turn := Basis(Vector3.UP, random.randf_range(0, TAU))
 		if i % 19 == 0:
 			stones.append(Transform3D(turn.scaled(Vector3(0.31, 0.39, 0.27) * height), at))
-		else:
+		elif grass:
 			at.y += 0.07 * height
 			plants.append(Transform3D(turn.scaled(Vector3(1, height, 1)), at))
-	_add_scatter(grass, plants, true, random)
+	if grass:
+		_add_scatter(grass, plants, true, random)
 	_add_scatter(rock, stones, false, random)
 
-func _grass_mesh() -> Mesh:
+func _archive_grass_mesh() -> Mesh:
 	if decorative_assets and int(map.get("environment", {}).get("grass", 0)) == 1:
 		var material := Packs.material("grass.gdshader", "card_height")
 		if material:
@@ -765,12 +803,7 @@ func _grass_mesh() -> Mesh:
 					card.add_vertex(Vector3(uv.x - 0.5, uv.y, 0))
 				card.set_material(material)
 				return card.commit()
-	var grass := PrismMesh.new()
-	grass.size = Vector3(0.14, 0.20, 0.14)
-	var green := _material(Color.WHITE)
-	green.vertex_color_use_as_albedo = true
-	grass.material = green
-	return grass
+	return null
 
 func _add_scatter(mesh: Mesh, transforms: Array[Transform3D], colored: bool, random: RandomNumberGenerator) -> void:
 	var batch := MultiMesh.new()

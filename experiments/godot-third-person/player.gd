@@ -41,6 +41,7 @@ var _cursor_released_by_alt := false
 var local_respawn := true
 var target_zoom := 4.9
 var terrain_step := 0.0
+var footprints: MultiMeshInstance3D
 var water_map: Valley
 var water_rules: WaterRules
 var water_depth := 0
@@ -235,6 +236,9 @@ func _walk(input: Vector2, delta: float, run_requested := false) -> void:
 		facing = lerp_angle(facing, target, 1.0 - exp(-15.0 * delta))
 	roll = lerpf(roll, lean_target, 1.0 - exp(-(16.0 if running and not is_zero_approx(lean_target) else 11.0) * delta))
 	visual.quaternion = Quaternion(Vector3.UP, support_normal) * Quaternion(Vector3.UP, facing) * Quaternion(Vector3.BACK, roll)
+	if is_instance_valid(footprints):
+		var stride := actual_speed * delta if is_on_floor() and water_depth == 0 and actual_speed > 0.16 else 0.0
+		footprints.observe(water_map, global_position, facing, stride)
 
 func _update_jump_pose(delta: float) -> void:
 	if swimming:

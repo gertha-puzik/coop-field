@@ -4,7 +4,6 @@ const PlayerStats = preload("res://player_stats.gd")
 const PlayerStatsHud = preload("res://player_stats_hud.gd")
 const WaterRules = preload("res://water_rules.gd")
 const Player = preload("res://player.gd")
-const JumpCourse = preload("res://jump_course.gd")
 const PauseMenu = preload("res://pause_menu.gd")
 const Atmosphere = preload("res://atmosphere.gd")
 
@@ -16,6 +15,8 @@ const WeatherHud = preload("res://weather_hud.gd")
 
 @export var player_model: PackedScene
 
+const Footprints := preload("res://footprints.gd")
+var footprints := Footprints.new()
 var terrain: Node3D
 var stream_elapsed := 0.0
 var zone_wind := AudioStreamPlayer.new()
@@ -23,7 +24,6 @@ var player_stats := PlayerStats.new()
 var stats_hud := PlayerStatsHud.new()
 var water_rules := WaterRules.new()
 var water_status := Label.new()
-var pond_test := false
 var player := Player.new()
 var atmosphere := Atmosphere.new()
 var room := Room.new()
@@ -42,6 +42,8 @@ func _ready() -> void:
 		for binding in InputMap.action_get_events(action):
 			if binding is InputEventKey and KEY_SPACE in [binding.keycode, binding.physical_keycode]:
 				InputMap.action_erase_event(action, binding)
+	add_child(footprints)
+	player.footprints = footprints
 	add_child(zone_wind)
 	zone_wind.stream = preload("res://assets/workshop-wind.wav")
 	zone_wind.volume_db = -60.0
@@ -72,14 +74,13 @@ func _ready() -> void:
 	room.name = "Room"
 	room.player = player
 	room.atmosphere = atmosphere
-	room.offline_requested.connect(_offline)
 	room.map_received.connect(_online)
 	add_child(room)
 	workshop.layout_changed.connect(_rebuild_workshop)
 	workshop.environment_changed.connect(_apply_workshop_environment)
 	workshop.editing_changed.connect(_editing_changed)
 	add_child(workshop)
-	_offline(false)
+	_show_offline_valley()
 	pause_menu.player = player
 	pause_menu.room = room
 	pause_menu.stats_hud = stats_hud
@@ -90,7 +91,6 @@ func _ready() -> void:
 	pause_menu.editor_requested.connect(_open_editor)
 	pause_menu.entry_requested.connect(_show_entry)
 	pause_menu.valley_requested.connect(func() -> void: _enter_location(0))
-	pause_menu.pond_requested.connect(_open_pond)
 	pause_menu.main_visibility_changed.connect(func(open: bool) -> void: hud.visible = open)
 	add_child(pause_menu)
 	pause_menu.overlay.visibility_changed.connect(func() -> void:
@@ -168,6 +168,7 @@ func _exit_tree() -> void:
 	Input.set_custom_mouse_cursor(null, Input.CURSOR_POINTING_HAND)
 
 func _replace_map(next: Node3D) -> void:
+	footprints.reset()
 	get_viewport().use_occlusion_culling = false
 	if terrain:
 		remove_child(terrain)
@@ -176,32 +177,19 @@ func _replace_map(next: Node3D) -> void:
 	add_child(terrain)
 	player.water_map = terrain as Valley
 
-func _offline(course: bool) -> void:
-	pond_test = false
+func _show_offline_valley() -> void:
 	atmosphere.set_workshop_style({})
 	in_workshop = false
-	if course:
-		var practice := JumpCourse.new()
-		practice.name = "JumpCourse"
-		_replace_map(practice)
-		player.spawn_yaw = 0
-		player.terrain_step = 0.0
-		player.relocate(practice.build(), true)
-		room.terrain = null
-		location.text = "Тренировочная поляна · офлайн"
-		weather_hud.set_place("Тренировочная поляна")
-	else:
-		var valley := Valley.new()
-		_replace_map(valley)
-		player.spawn_yaw = PI
-		player.terrain_step = Valley.LIFT
-		player.relocate(valley.build(), true)
-		room.terrain = valley
-		location.text = "Долина · офлайн"
-		weather_hud.set_place("Долина")
+	var valley := Valley.new()
+	_replace_map(valley)
+	player.spawn_yaw = PI
+	player.terrain_step = Valley.LIFT
+	player.relocate(valley.build(), true)
+	room.terrain = valley
+	location.text = "Долина · офлайн"
+	weather_hud.set_place("Долина")
 
 func _online(map: Dictionary, caption: String) -> void:
-	pond_test = false
 	atmosphere.set_workshop_style({})
 	in_workshop = false
 	var valley := Valley.new()
@@ -211,37 +199,6 @@ func _online(map: Dictionary, caption: String) -> void:
 	room.terrain = valley
 	location.text = caption + " · общая комната"
 	weather_hud.set_place(caption)
-
-func _open_pond() -> void:
-	room._offline(true)
-	pond_test = true
-	var waters := {}
-	for depth in range(1, 5):
-		var outline := PackedVector2Array()
-		for index in range(48):
-			var angle := TAU * index / 48.0
-			var radius := 1.0 + 0.07 * sin(angle * 3.0) + 0.04 * cos(angle * 5.0)
-			var scale := 1.0 - 0.18 * (depth - 1)
-			outline.append(Vector2(10.5, 6.8) + Vector2(5.8 * cos(angle), 4.4 * sin(angle)) * scale * radius)
-		Valley.paint_water(waters, outline, depth, Vector2i(21, 14))
-	var map := {
-		"cols": 21, "rows": 14, "water_detail": waters,
-		"zones": [{"kind": "green", "c0": 0, "r0": 0, "c1": 20, "r1": 13}],
-		"spawns": [{"c": 3, "r": 6}], "environment": {"water": 1},
-		"objects": [
-			{"kind": "tree", "c": 4, "r": 2}, {"kind": "tree", "c": 16, "r": 11},
-			{"kind": "tree", "c": 17, "r": 3}, {"kind": "stone", "c": 3, "r": 9},
-		],
-	}
-	var valley := Valley.new()
-	valley.decorative_assets = true
-	_replace_map(valley)
-	player.spawn_yaw = -PI / 2.0
-	player.terrain_step = Valley.LIFT
-	player.relocate(valley.build(map), true)
-	location.text = "Тестовый пруд"
-	weather_hud.set_place("Тестовый пруд")
-	water_rules.refresh()
 
 func _build_water_status(layer: CanvasLayer) -> void:
 	var panel := PanelContainer.new()
@@ -277,7 +234,7 @@ func _process(delta: float) -> void:
 	if wind == 0.0 and zone_wind.playing and zone_wind.volume_db < -55.0:
 		zone_wind.stop()
 	stats_hud.visible = player.local_respawn and not workshop.active
-	var active := not workshop.active and (pond_test or player.water_depth > 0)
+	var active := not workshop.active and player.water_depth > 0
 	var water_panel := water_status.get_parent() as Control
 	water_panel.offset_top = -284 if stats_hud.visible else -70
 	water_panel.offset_bottom = -230 if stats_hud.visible else -16
@@ -291,7 +248,7 @@ func _process(delta: float) -> void:
 	water_status.text = "%s · глубина %d/4 · скорость %d%%\n%s" % [mode, depth, speed, source]
 
 func _open_workshop() -> void:
-	room._offline(true)
+	room.leave_room()
 	in_workshop = true
 	_rebuild_workshop(workshop.layout)
 	_editing_changed(false)
@@ -315,8 +272,11 @@ func _apply_workshop_environment(style: Dictionary, restart_clock: bool) -> void
 		atmosphere.set_preview(int(style.get("phase", floori(atmosphere.clock / atmosphere.phase_duration))), int(style.get("weather", atmosphere.weather)))
 	if terrain is Valley:
 		terrain.apply_water_style(style)
+		terrain.ground_grass.apply_style(style)
 
 func _editing_changed(enabled: bool) -> void:
+	if enabled:
+		footprints.reset()
 	weather_hud.visible = not enabled
 	player.input_blocked = enabled
 	player.set_physics_process(not enabled)
