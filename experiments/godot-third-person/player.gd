@@ -4,11 +4,14 @@ const WaterRules = preload("res://water_rules.gd")
 const PlayerStats = preload("res://player_stats.gd")
 const Valley = preload("res://valley.gd")
 const Cat = preload("res://cat.tscn")
+const CatMotion = preload("res://cat.gd")
 const BASE_SPEED := 4.4
 const WALK_FACTOR := 0.40
 const RUN_FACTOR := 0.75
 const ACCELERATION := 17.0
 const BRAKING := 22.0
+const SPRINT_COAST_BRAKING := 11.0
+const TURN_LEAN := 0.14
 const SENSITIVITY := 0.0026
 const CAMERA_MASK := 1
 const GRAVITY := 19.0
@@ -41,6 +44,10 @@ var water_rules: WaterRules
 var water_depth := 0
 var swimming := false
 var running := false
+var coasting := false
+var roll := 0.0
+var jump_phase := 0
+var jump_phase_left := 0.0
 var sitting := false
 var stats: PlayerStats
 
@@ -162,6 +169,7 @@ func _walk(input: Vector2, delta: float, run_requested := false) -> void:
 		local_stats.note_activity()
 	if local_stats and not (wants_motion and run_requested):
 		local_stats.sprint_refused = false
+	var was_running := running
 	running = wants_motion and run_requested and (not local_stats or local_stats.can_run(delta))
 	var direction := Vector3(input.x, 0, input.y).rotated(Vector3.UP, yaw.rotation.y)
 	var point := Vector2(position.x, position.z) / Valley.CELL
@@ -174,14 +182,20 @@ func _walk(input: Vector2, delta: float, run_requested := false) -> void:
 		local_stats.tick_water(delta, water_depth, water_rules.values)
 	var factor := movement_speed_factor(water_depth)
 	var planar := Vector2(velocity.x, velocity.z)
-	planar = planar.move_toward(Vector2(direction.x, direction.z) * BASE_SPEED * factor,
-		(ACCELERATION if wants_motion else BRAKING) * delta)
+	var desired := Vector2(direction.x, direction.z) * BASE_SPEED * factor
+	var continuing_forward := wants_motion and desired.normalized().dot(planar.normalized()) > 0.9
+	var above_target := planar.length() > desired.length() + 0.14
+	coasting = not running and (was_running or coasting) and above_target and (not wants_motion or continuing_forward) and not swimming and not input_blocked and is_on_floor()
+	var response := SPRINT_COAST_BRAKING if coasting else (ACCELERATION if wants_motion else BRAKING)
+	planar = planar.move_toward(desired, response * delta)
 	velocity.x = planar.x
 	velocity.z = planar.y
 	if swimming:
 		var target_height := maxf(water_map.ground_height(point), water_map.water_height(point) - water_rules.immersion(water_depth))
 		velocity.y = clampf((target_height - position.y) * 7.0, -2.0, 2.5)
 	elif jump_requested and is_on_floor() and water_depth <= 1 and (not local_stats or local_stats.can_jump()):
+		jump_phase = 1
+		jump_phase_left = CatMotion.JUMP_CLIPS[0].length
 		velocity.y = sqrt(2.0 * GRAVITY * terrain_step * 2.0) + GRAVITY / Engine.physics_ticks_per_second if terrain_step > 0.0 else JUMP_SPEED
 	elif not is_on_floor():
 		velocity.y -= GRAVITY * delta
@@ -197,12 +211,30 @@ func _walk(input: Vector2, delta: float, run_requested := false) -> void:
 	var actual_speed := Vector2(actual.x, actual.z).length()
 	if wants_motion or not is_on_floor() or swimming:
 		sitting = false
+	_update_jump_pose(delta)
 	if cat_visual.has_method("set_walk_speed"):
-		cat_visual.set_walk_speed(actual_speed if is_on_floor() and not swimming else 0.0, running, sitting)
+		cat_visual.set_walk_speed(actual_speed if is_on_floor() and not swimming else 0.0, running or coasting and actual_speed > BASE_SPEED * WALK_FACTOR, sitting, jump_phase)
+	var lean_target := 0.0
 	if actual_speed > 0.15:
 		var target := atan2(-actual.x, -actual.z)
+		if is_on_floor() and not swimming:
+			lean_target = clampf(angle_difference(facing, target), -0.7, 0.7) / 0.7 * TURN_LEAN * minf(actual_speed / 1.8, 1.0)
 		facing = lerp_angle(facing, target, 1.0 - exp(-15.0 * delta))
-	visual.quaternion = Quaternion(Vector3.UP, support_normal) * Quaternion(Vector3.UP, facing)
+	roll = lerpf(roll, lean_target, 1.0 - exp(-11.0 * delta))
+	visual.quaternion = Quaternion(Vector3.UP, support_normal) * Quaternion(Vector3.UP, facing) * Quaternion(Vector3.BACK, roll)
+
+func _update_jump_pose(delta: float) -> void:
+	if swimming:
+		jump_phase = 0
+		return
+	jump_phase_left = maxf(0.0, jump_phase_left - delta)
+	if jump_phase in [1, 2] and is_on_floor():
+		jump_phase = 3
+		jump_phase_left = CatMotion.JUMP_CLIPS[2].length
+	elif jump_phase == 1 and is_zero_approx(jump_phase_left):
+		jump_phase = 2
+	elif jump_phase == 3 and is_zero_approx(jump_phase_left):
+		jump_phase = 0
 
 func _step_up(motion: Vector3) -> bool:
 	if motion.length_squared() < 0.000001 or not test_move(global_transform, motion):
@@ -236,6 +268,10 @@ func _respawn() -> void:
 	if stats:
 		stats.water_seconds = 0.0
 	running = false
+	coasting = false
+	roll = 0.0
+	jump_phase = 0
+	jump_phase_left = 0.0
 	sitting = false
 	water_depth = 0
 	swimming = false

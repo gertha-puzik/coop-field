@@ -5,7 +5,7 @@ signal applied(texture: Texture2D)
 
 const Cat := preload("res://cat.gd")
 const UV := preload("res://coat_uv.gd")
-const IMAGE_SIZE := 512
+const IMAGE_SIZE := 1024
 const BASE := Color("#f8dca6")
 
 var active := false
@@ -34,12 +34,16 @@ var reference := TextureRect.new()
 var status := Label.new()
 var dialog := FileDialog.new()
 var file_action := ""
+var original_image: Image
 var image: Image
 var texture: ImageTexture
 var history: Array[Image] = []
 var faces := PackedInt32Array()
 var vertices := PackedVector3Array()
 var uvs := PackedVector2Array()
+var uv_islands := PackedInt32Array()
+var uv_pixels := PackedInt32Array()
+var hit_island := -1
 var yaw := 2.35
 var pitch := 0.22
 var distance := 1.23
@@ -207,7 +211,7 @@ func _show_uv(enabled: bool) -> void:
 	uv_mode = enabled
 	if enabled:
 		_pose(Cat.Pose.IDLE)
-		guide_view.texture = ImageTexture.create_from_image(UV.guide(faces, uvs, IMAGE_SIZE))
+		guide_view.texture = ImageTexture.create_from_image(UV.island_guide(uv_pixels, IMAGE_SIZE))
 	texture_view.texture = texture
 	texture_view.visible = enabled
 	view.visible = not enabled
@@ -220,7 +224,8 @@ func _uv_at(point: Vector2) -> Vector2:
 	var dimensions := Vector2(image.get_size())
 	var extent := dimensions * minf(texture_view.size.x / dimensions.x, texture_view.size.y / dimensions.y)
 	var uv := (point - (texture_view.size - extent) * 0.5) / extent
-	return uv if Rect2(Vector2.ZERO, Vector2.ONE).has_point(uv) else Vector2(-1, -1)
+	hit_island = _island_at(_pixel(uv)) if Rect2(Vector2.ZERO, Vector2.ONE).has_point(uv) else -1
+	return uv if hit_island >= 0 else Vector2(-1, -1)
 
 static func saved_image(path: String) -> Image:
 	return Image.load_from_file(path) if FileAccess.file_exists(path) else null
@@ -241,18 +246,22 @@ func open(model: Node3D) -> void:
 	texture_view.hide()
 	view.show()
 	save_path = model.coat_save_path()
-	image = saved_image(save_path)
-	if image == null or image.is_empty():
-		image = _base_image(model.idle_rig)
-	image.convert(Image.FORMAT_RGBA8)
-	image.clear_mipmaps()
-	if image.get_size() != Vector2i(IMAGE_SIZE, IMAGE_SIZE):
-		image.resize(IMAGE_SIZE, IMAGE_SIZE, Image.INTERPOLATE_LANCZOS)
+	uv_pixels.clear()
+	original_image = _prepare_texture(_base_image(model.idle_rig))
+	var saved := saved_image(save_path)
+	image = _prepare_texture(saved) if saved and not saved.is_empty() else original_image.duplicate()
 	texture = ImageTexture.create_from_image(image)
 	_build_preview(model)
 	canvas.show()
 	status.text = "ЛКМ — кисть · ПКМ — вращение · Колесо — масштаб"
 	viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
+
+func _prepare_texture(source: Image) -> Image:
+	source.convert(Image.FORMAT_RGBA8)
+	source.clear_mipmaps()
+	if source.get_size() != Vector2i(IMAGE_SIZE, IMAGE_SIZE):
+		source.resize(IMAGE_SIZE, IMAGE_SIZE, Image.INTERPOLATE_LANCZOS)
+	return source
 
 func _base_image(rig: Node3D) -> Image:
 	for mesh: MeshInstance3D in rig.find_children("*", "MeshInstance3D", true, false):
@@ -260,6 +269,12 @@ func _base_image(rig: Node3D) -> Image:
 			continue
 		for surface in mesh.mesh.get_surface_count():
 			var material := mesh.get_active_material(surface) as StandardMaterial3D
+			if mesh.has_meta("original_coat_material"):
+				material = mesh.get_meta("original_coat_material")[0] as StandardMaterial3D
+				if material == null:
+					material = mesh.get_surface_override_material(surface) as StandardMaterial3D
+				if material == null:
+					material = mesh.mesh.surface_get_material(surface) as StandardMaterial3D
 			if material and material.albedo_texture:
 				var source := material.albedo_texture.get_image()
 				if source and not source.is_empty():
@@ -366,6 +381,9 @@ func _pose(slot: int) -> void:
 	faces.clear()
 	for mesh: MeshInstance3D in idle_preview.find_children("*", "MeshInstance3D", true, false):
 		_add_paint_surfaces(mesh)
+	if uv_pixels.is_empty():
+		uv_islands = UV.islands(faces, uvs, vertices)
+		uv_pixels = UV.island_pixels(faces, uvs, uv_islands, IMAGE_SIZE)
 	status.text = "ЛКМ — кисть · ПКМ — вращение · Колесо — масштаб" if not faces.is_empty() else "В этой модели нет UV-развёртки для рисования."
 
 func _add_paint_surfaces(mesh: MeshInstance3D) -> void:
@@ -445,18 +463,22 @@ func _draw_segment(start: Vector2, end: Vector2) -> void:
 		if brush_origin.x >= 0 and movement.length_squared() > 0 and movement.length_squared() < 290:
 			brush_angle = Vector2(movement).angle()
 		brush_origin = pixel
-		_stamp(pixel, brush_angle)
+		_stamp(pixel, brush_angle, hit_island)
 		if symmetry.button_pressed:
 			var point: Variant = UV.point_at(uv, faces, uvs, vertices)
 			if point != null:
 				var opposite := UV.mirror(point, faces, uvs, vertices)
 				if opposite.x >= 0:
-					_stamp(_pixel(opposite), -brush_angle)
+					_stamp(_pixel(opposite), -brush_angle, _island_at(_pixel(opposite)))
 	texture.update(image)
 
-func _stamp(at: Vector2i, angle: float) -> void:
+func _island_at(pixel: Vector2i) -> int:
+	return uv_pixels[pixel.y * IMAGE_SIZE + pixel.x] if not uv_pixels.is_empty() else -1
+
+func _stamp(at: Vector2i, angle: float, island: int) -> void:
+	if island < 0:
+		return
 	var radius := int(size_box.value)
-	var paint := BASE if tool_id == 1 else color.color
 	var bounds := Rect2i(Vector2i.ZERO, image.get_size())
 	var baseline: Image = history[-1]
 	var fixed := hardness.value / 100.0
@@ -464,7 +486,7 @@ func _stamp(at: Vector2i, angle: float) -> void:
 		for x in range(-radius, radius + 1):
 			var delta := Vector2i(x, y)
 			var pixel := at + delta
-			if not bounds.has_point(pixel):
+			if not bounds.has_point(pixel) or _island_at(pixel) != island:
 				continue
 			var distance := Vector2(delta).length() / radius
 			var grain := 1.0
@@ -484,9 +506,11 @@ func _stamp(at: Vector2i, angle: float) -> void:
 			var strength := opacity_box.value / 100.0 * edge * grain
 			if strength > float(stroke_weights.get(pixel, 0.0)):
 				stroke_weights[pixel] = strength
+				var paint := original_image.get_pixelv(pixel) if tool_id == 1 else color.color
 				image.set_pixelv(pixel, baseline.get_pixelv(pixel).lerp(paint, strength))
 
 func _pick_uv(point: Vector2) -> Vector2:
+	hit_island = -1
 	var origin := camera.project_ray_origin(point)
 	var ray := camera.project_ray_normal(point)
 	var closest := INF
@@ -513,6 +537,7 @@ func _pick_uv(point: Vector2) -> Vector2:
 		var v := (d11 * offset.dot(ab) - d01 * offset.dot(ac)) / determinant
 		var w := (d00 * offset.dot(ac) - d01 * offset.dot(ab)) / determinant
 		uv = uvs[faces[i]] * (1.0 - v - w) + uvs[faces[i + 1]] * v + uvs[faces[i + 2]] * w
+		hit_island = uv_islands[i / 3]
 		closest = depth
 	return uv
 
@@ -557,7 +582,7 @@ func _file_selected(path: String) -> void:
 	if file_action in ["export", "guide"]:
 		if not path.to_lower().ends_with(".png"):
 			path += ".png"
-		var output := UV.guide(faces, uvs, IMAGE_SIZE) if file_action == "guide" else image
+		var output := UV.island_guide(uv_pixels, IMAGE_SIZE) if file_action == "guide" else image
 		status.text = "PNG экспортирован." if output.save_png(path) == OK else "Не удалось экспортировать текстуру."
 		return
 	var file := FileAccess.open(path, FileAccess.READ)
@@ -569,13 +594,12 @@ func _file_selected(path: String) -> void:
 		status.text = "Не удалось открыть PNG."
 		return
 	if file_action == "import":
-		if picture.get_size() != Vector2i(IMAGE_SIZE, IMAGE_SIZE):
-			status.text = "Для окраса нужен PNG 512 × 512, как экспортированный UV-шаблон."
+		if picture.get_size() not in [Vector2i(512, 512), Vector2i(IMAGE_SIZE, IMAGE_SIZE)]:
+			status.text = "Для окраса нужен квадратный PNG 512 × 512 или 1024 × 1024."
 			return
 		_remember()
-		picture.convert(Image.FORMAT_RGBA8)
-		image = Image.create_empty(IMAGE_SIZE, IMAGE_SIZE, false, Image.FORMAT_RGBA8)
-		image.fill(BASE)
+		picture = _prepare_texture(picture)
+		image = original_image.duplicate()
 		image.blend_rect(picture, Rect2i(Vector2i.ZERO, picture.get_size()), Vector2i.ZERO)
 		texture.update(image)
 		status.text = "Окрас загружен. Нажми «Сохранить и применить»."

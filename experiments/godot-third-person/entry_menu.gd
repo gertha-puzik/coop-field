@@ -235,8 +235,6 @@ func refresh_character(model: Node3D) -> void:
 	if not is_instance_valid(model):
 		return
 	var source: Node3D = model.idle_rig if "idle_rig" in model else model
-	if "static_rig" in model and is_instance_valid(model.static_rig):
-		source = model.static_rig
 	avatar_rig = source.duplicate(0) as Node3D
 	avatar.add_child(avatar_rig)
 	avatar_rig.show()
@@ -244,6 +242,8 @@ func refresh_character(model: Node3D) -> void:
 		for animation: AnimationPlayer in avatar_rig.find_children("*", "AnimationPlayer", true, false):
 			if animation.has_animation(model.idle_clip):
 				animation.play(model.idle_clip)
+				animation.advance(0.0)
+				animation.pause()
 				break
 
 func _label(value: String, font_size: int, tint: Color) -> Label:

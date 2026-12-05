@@ -1,10 +1,15 @@
 extends Node3D
 
 const CLIP := &"ArmatureAction"
+const JUMP_CLIPS := [
+	preload("res://assets/calico/jumpstart.res"),
+	preload("res://assets/calico/jumpmiddle.res"),
+	preload("res://assets/calico/jumpend.res"),
+]
 const POSE_LIMIT_MIB := 128
 const POSE_LIMIT := POSE_LIMIT_MIB * 1024 * 1024
 
-enum Pose { IDLE, WALK, RUN, SIT, STATIC }
+enum Pose { IDLE, WALK, RUN, SIT, STATIC, TAKEOFF, AIR, LAND }
 
 const POSE_FILES := ["idle", "walk", "run", "sit", "static"]
 const POSE_DIR := "user://character-poses"
@@ -73,7 +78,7 @@ func set_coat_texture(texture: Texture2D) -> void:
 					mesh.set_meta("original_coat_material", [mesh.material_override])
 				mesh.material_override = material if texture else mesh.get_meta("original_coat_material")[0]
 
-func set_walk_speed(speed: float, sprinting := false, sitting := false) -> void:
+func set_walk_speed(speed: float, sprinting := false, sitting := false, jump_phase := 0) -> void:
 	walking = speed > (0.12 if walking else 0.22)
 	var next := Pose.SIT if sitting and has_sit_pose() else Pose.IDLE
 	if walking and next != Pose.SIT:
@@ -81,6 +86,8 @@ func set_walk_speed(speed: float, sprinting := false, sitting := false) -> void:
 		if next == Pose.WALK:
 			walk_rate = clampf(speed / 3.2, 0.55, 1.7)
 			walk_player.speed_scale = walk_rate
+	if jump_phase > 0 and shared_clips.has(Pose.TAKEOFF + jump_phase - 1):
+		next = Pose.TAKEOFF + jump_phase - 1
 	if is_instance_valid(blend_player) and next == active_pose:
 		blend_player.speed_scale = walk_rate if next == Pose.WALK else 1.0
 	if next == active_pose:
@@ -123,7 +130,10 @@ func _play_shared(previous: int) -> void:
 	blend_time = 0.0
 	blend_duration = 0.0
 	if same_rig:
-		blend_duration = 0.3 if previous == Pose.SIT or active_pose == Pose.SIT else 0.2
+		if previous >= Pose.TAKEOFF or active_pose >= Pose.TAKEOFF:
+			blend_duration = 0.07
+		else:
+			blend_duration = 0.3 if previous == Pose.SIT or active_pose == Pose.SIT else 0.2
 		for i in blend_skeleton.get_bone_count():
 			blend_from.append(blend_skeleton.get_bone_pose(i))
 	blend_player.speed_scale = walk_rate if active_pose == Pose.WALK else 1.0
@@ -167,11 +177,20 @@ func _build_shared_poses() -> void:
 	if not shared_clips.has(Pose.IDLE) or shared_clips.size() < 2:
 		shared_clips.clear()
 		return
+	_add_jump_animations(library)
 	blend_player = AnimationPlayer.new()
 	blend_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 	blend_player.root_node = NodePath("../" + str(get_path_to(root)))
 	blend_player.add_animation_library(&"", library)
 	add_child(blend_player)
+
+func _add_jump_animations(library: AnimationLibrary) -> void:
+	if coat_key != "calico":
+		return
+	for phase in JUMP_CLIPS.size():
+		var key: StringName = [&"takeoff", &"air", &"land"][phase]
+		library.add_animation(key, JUMP_CLIPS[phase])
+		shared_clips[Pose.TAKEOFF + phase] = key
 
 func _matching_model(rig: Node3D) -> bool:
 	var base := idle_rig.find_children("*", "MeshInstance3D", true, false)
