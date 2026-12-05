@@ -1,0 +1,11 @@
+/Library/
+/Temp/
+/Logs/
+/Obj/
+/UserSettings/
+/Builds/
+/Assets/Scenes/UnityTrial.unity
+/Assets/Scenes/UnityTrial.unity.meta
+/.vs/
+/*.csproj
+/*.sln
