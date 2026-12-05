@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 const releases = 'https://github.com/gertha-puzik/coop-field/releases';
 const windowsArchive = 'Wanderpaws-Launcher-Windows-x64.zip';
 const macArchive = 'Wanderpaws-Launcher-macOS-Universal.zip';
-const macFallback = `${releases}/download/wanderpaws-preview-v0.1.53/${macArchive}`;
+const macFallback = `${releases}/download/wanderpaws-preview-v0.1.54/${macArchive}`;
 
 function downloadFor(catalogue: Release[], archive: string, fallback: string) {
   const latest = catalogue
