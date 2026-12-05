@@ -3,6 +3,7 @@ extends CanvasLayer
 signal closed
 signal applied(texture: Texture2D)
 
+const Cat := preload("res://cat.gd")
 const UV := preload("res://coat_uv.gd")
 const IMAGE_SIZE := 512
 const BASE := Color("#f8dca6")
@@ -12,10 +13,9 @@ var canvas := PanelContainer.new()
 var viewport := SubViewport.new()
 var view := SubViewportContainer.new()
 var camera: Camera3D
-var idle_preview: Node3D
-var walk_preview: Node3D
-var idle_animation: StringName
-var walk_animation: StringName
+var previews: Array[Node3D] = []
+var animations: Array[StringName] = []
+var pose_buttons: Array[Button] = []
 var save_path := ""
 var color := ColorPickerButton.new()
 var size_box := HSlider.new()
@@ -139,8 +139,14 @@ func _ready() -> void:
 	status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	footer.add_child(status)
 	_button(footer, "UV-развёртка", func() -> void: _show_uv(not uv_mode))
-	_button(footer, "Стоит", func() -> void: _pose(false))
-	_button(footer, "Ходит", func() -> void: _pose(true))
+	for label in ["Покой", "Ходьба", "Бег", "Сидение"]:
+		var slot := pose_buttons.size()
+		var button := Button.new()
+		button.text = label
+		button.toggle_mode = true
+		button.pressed.connect(func() -> void: _pose(slot))
+		footer.add_child(button)
+		pose_buttons.append(button)
 	add_child(dialog)
 	dialog.access = FileDialog.ACCESS_FILESYSTEM
 	dialog.filters = PackedStringArray(["*.png ; PNG"])
@@ -200,7 +206,7 @@ func _icon_choices(parent: Container, captions: Array, icons: Array, is_brush: b
 func _show_uv(enabled: bool) -> void:
 	uv_mode = enabled
 	if enabled:
-		_pose(false)
+		_pose(Cat.Pose.IDLE)
 		guide_view.texture = ImageTexture.create_from_image(UV.guide(faces, uvs, IMAGE_SIZE))
 	texture_view.texture = texture
 	texture_view.visible = enabled
@@ -274,14 +280,18 @@ func _build_preview(model: Node3D) -> void:
 	holder.environment.ambient_light_color = Color("#fff1de")
 	holder.environment.ambient_light_energy = 0.78
 	viewport.add_child(holder)
-	idle_animation = model.idle_clip
-	walk_animation = model.walk_clip
-	idle_preview = model.idle_rig.duplicate(0) as Node3D
-	walk_preview = model.walk_rig.duplicate(0) as Node3D
+	previews.clear()
+	animations.assign([model.idle_clip, model.walk_clip, model.run_clip, model.sit_clip])
+	var sources := [model.idle_rig, model.walk_rig, model.run_rig, model.sit_rig]
+	for i in sources.size():
+		pose_buttons[i].disabled = not is_instance_valid(sources[i])
+		previews.append(null if pose_buttons[i].disabled else sources[i].duplicate(0) as Node3D)
 	var material := StandardMaterial3D.new()
 	material.albedo_texture = texture
 	material.roughness = 0.92
-	for rig in [idle_preview, walk_preview]:
+	for rig in previews:
+		if not rig:
+			continue
 		viewport.add_child(rig)
 		for mesh: MeshInstance3D in rig.find_children("*", "MeshInstance3D", true, false):
 			mesh.material_override = material
@@ -295,7 +305,7 @@ func _build_preview(model: Node3D) -> void:
 	light.rotation_degrees = Vector3(-48, -40, 0)
 	light.light_energy = 1.05
 	viewport.add_child(light)
-	_pose(false)
+	_pose(Cat.Pose.IDLE)
 
 func _close() -> void:
 	if not active:
@@ -323,26 +333,32 @@ func _orbit() -> void:
 	camera.position = target + Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)) * distance
 	camera.look_at(target)
 
-func _pose(walk: bool) -> void:
-	resting = not walk
-	painting = false
-	idle_preview.visible = resting
-	walk_preview.visible = walk
-	if walk and uv_mode:
-		_show_uv(false)
-	for player: AnimationPlayer in walk_preview.find_children("*", "AnimationPlayer", true, false):
-		if walk and player.has_animation(walk_animation):
-			player.play(walk_animation)
-		else:
-			player.stop()
-	if not resting:
-		status.text = "Примерка в движении. Нажмите «Стоит», чтобы продолжить рисовать."
+func _pose(slot: int) -> void:
+	if not is_instance_valid(previews[slot]):
 		return
-	for player: AnimationPlayer in idle_preview.find_children("*", "AnimationPlayer", true, false):
-		if player.has_animation(idle_animation):
-			player.play(idle_animation)
-			player.seek(0.0, true)
-			player.pause()
+	resting = slot == Cat.Pose.IDLE
+	painting = false
+	if not resting and uv_mode:
+		_show_uv(false)
+	for i in previews.size():
+		pose_buttons[i].set_pressed_no_signal(i == slot)
+		var rig := previews[i]
+		if not rig:
+			continue
+		rig.visible = i == slot
+		for player: AnimationPlayer in rig.find_children("*", "AnimationPlayer", true, false):
+			if i == slot and player.has_animation(animations[i]):
+				player.stop()
+				player.play(animations[i])
+				player.advance(0.0)
+				if resting:
+					player.pause()
+			else:
+				player.stop()
+	if not resting:
+		status.text = "Примерка анимации. Выберите «Покой», чтобы рисовать."
+		return
+	var idle_preview := previews[Cat.Pose.IDLE]
 	for skeleton: Skeleton3D in idle_preview.find_children("*", "Skeleton3D", true, false):
 		skeleton.force_update_all_bone_transforms()
 	vertices.clear()
