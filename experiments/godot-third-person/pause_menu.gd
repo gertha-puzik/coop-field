@@ -6,6 +6,7 @@ signal editor_requested
 signal entry_requested
 signal valley_requested
 signal center_requested
+signal server_return_requested
 
 const StatsHud = preload("res://player_stats_hud.gd")
 const CoatEditor = preload("res://coat_editor.gd")
@@ -16,6 +17,7 @@ const SETTINGS_PATH := "user://display.cfg"
 var player: Player
 var stats_hud: StatsHud
 var stats_button: Button
+var return_server_button: Button
 var stats_from_menu := false
 var room: Node
 var atmosphere: Node
@@ -90,6 +92,8 @@ func _ready() -> void:
 	_nav("admin", "Админ-панель", _open_admin)
 	stats_button = _nav("stats", "Характеристики", _open_stats)
 	main_menu.add_child(HSeparator.new())
+	return_server_button = _button(main_menu, "Вернуться на сервер", server_return_requested.emit)
+	return_server_button.hide()
 	_button(main_menu, "Выйти в главное меню", func() -> void:
 		_resume()
 		entry_requested.emit())

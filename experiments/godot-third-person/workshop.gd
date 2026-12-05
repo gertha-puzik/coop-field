@@ -3,6 +3,7 @@ extends CanvasLayer
 signal environment_changed(style: Dictionary, restart_clock: bool)
 signal layout_changed(layout: Dictionary)
 signal editing_changed(enabled: bool)
+signal server_return_requested
 
 const PerformanceTools := preload("res://workshop_performance.gd")
 const EnvironmentTools := preload("res://workshop_environment.gd")
@@ -182,7 +183,8 @@ func _ready() -> void:
 	clear_confirm.confirmed.connect(_clear_location)
 	_button(tools, "Импорт JSON", func() -> void: _pick_file(true))
 	_button(tools, "Экспорт JSON", func() -> void: _pick_file(false))
-	_button(tools, "Тестировать", func() -> void: set_editing(false))
+	_button(tools, "Тест карты", func() -> void: set_editing(false))
+	_button(tools, "Вернуться на сервер", server_return_requested.emit)
 
 	var sidebar := _bar(Control.PRESET_LEFT_WIDE, Rect2(0, 55, 155, -234))
 	var tabs := VBoxContainer.new()

@@ -31,6 +31,9 @@ var workshop := Workshop.new()
 var entry_menu := EntryMenu.new()
 var joining_location := false
 var pending_location := 1
+var last_online_location := 1
+var returning_to_server := false
+var test_badge := PanelContainer.new()
 var pause_menu := PauseMenu.new()
 var in_workshop := false
 var workshop_spawn := Vector3.ZERO
@@ -69,6 +72,7 @@ func _ready() -> void:
 	add_child(weather_layer)
 	weather_hud.atmosphere = atmosphere
 	weather_layer.add_child(weather_hud)
+	_build_test_badge(weather_layer)
 	stats_hud.stats = player_stats
 	stats_hud.room = room
 	var stats_layer := CanvasLayer.new()
@@ -85,6 +89,7 @@ func _ready() -> void:
 	workshop.layout_changed.connect(_rebuild_workshop)
 	workshop.environment_changed.connect(_apply_workshop_environment)
 	workshop.editing_changed.connect(_editing_changed)
+	workshop.server_return_requested.connect(_return_to_server)
 	add_child(workshop)
 	_show_offline_valley()
 	pause_menu.player = player
@@ -95,6 +100,7 @@ func _ready() -> void:
 	pause_menu.workshop = workshop
 	pause_menu.workshop_requested.connect(func() -> void: _enter_location(1))
 	pause_menu.editor_requested.connect(_open_editor)
+	pause_menu.server_return_requested.connect(_return_to_server)
 	pause_menu.entry_requested.connect(_show_entry)
 	pause_menu.valley_requested.connect(func() -> void: _enter_location(0))
 	pause_menu.main_visibility_changed.connect(func(open: bool) -> void: hud.visible = open)
@@ -115,6 +121,7 @@ func _ready() -> void:
 		_show_entry()
 		entry_menu._select(pending_location))
 	room.joined.connect(func() -> void:
+		last_online_location = 1 if room.session.room_code == Room.Session.SANCTUARY_ROOM else 0
 		if joining_location:
 			_hide_entry()
 			room._update_input())
@@ -130,6 +137,7 @@ func _ready() -> void:
 
 func _show_entry() -> void:
 	stats_hud.hide()
+	test_badge.hide()
 	pause_menu.overlay.hide()
 	pause_menu.entry_active = true
 	entry_menu.set_open(true)
@@ -145,6 +153,7 @@ func _hide_entry() -> void:
 	entry_menu.set_open(false)
 	pause_menu.entry_active = false
 	get_tree().paused = false
+	_sync_test_controls()
 
 func _enter_location(selection: int) -> void:
 	var code: String = Room.Session.SANCTUARY_ROOM if selection == 1 else Room.Session.VALLEY_ROOM
@@ -163,9 +172,23 @@ func _cancel_location() -> void:
 	joining_location = false
 	room.session.disconnect_room()
 	entry_menu.set_connection("", false)
+	if in_workshop and not workshop.active:
+		_hide_entry()
+		_editing_changed(false)
+
+func _return_to_server() -> void:
+	if not in_workshop:
+		return
+	if workshop.active:
+		returning_to_server = true
+		workshop.set_editing(false)
+		returning_to_server = false
+	_enter_location(last_online_location)
 
 func _open_editor() -> void:
-	_open_workshop()
+	room.leave_room()
+	in_workshop = true
+	_rebuild_workshop(workshop.layout)
 	workshop.set_editing(true)
 
 func _exit_tree() -> void:
@@ -185,6 +208,7 @@ func _replace_map(next: Node3D) -> void:
 func _show_offline_valley() -> void:
 	atmosphere.set_workshop_style({})
 	in_workshop = false
+	_sync_test_controls()
 	var valley := Valley.new()
 	_replace_map(valley)
 	player.spawn_yaw = PI
@@ -198,6 +222,7 @@ func _online(map: Dictionary, caption: String) -> void:
 	var sanctuary: bool = map.get("sanctuary", false)
 	atmosphere.set_workshop_style(map.get("environment", {}) if sanctuary else {})
 	in_workshop = false
+	_sync_test_controls()
 	var valley := Valley.new()
 	_replace_map(valley)
 	valley.decorative_assets = sanctuary
@@ -255,12 +280,6 @@ func _process(delta: float) -> void:
 	var source := "Настройки с сайта · проверка каждые 5 с" if water_rules.connected else "Офлайн · последние правила воды"
 	water_status.text = "%s · глубина %d/4 · скорость %d%%\n%s" % [mode, depth, speed, source]
 
-func _open_workshop() -> void:
-	room.leave_room()
-	in_workshop = true
-	_rebuild_workshop(workshop.layout)
-	_editing_changed(false)
-
 func _rebuild_workshop(layout: Dictionary) -> void:
 	workshop.stage_three.invalidate_navigation()
 	var valley := Valley.new()
@@ -271,7 +290,7 @@ func _rebuild_workshop(layout: Dictionary) -> void:
 	valley.set_zone_preview(workshop.active)
 	atmosphere.set_workshop_style(layout.get("environment", {}))
 	player.terrain_step = Valley.LIFT
-	location.text = "Грибное святилище · локальная карта"
+	location.text = "Грибное святилище · локальный тест"
 	weather_hud.set_place("Грибное святилище")
 
 func _apply_workshop_environment(style: Dictionary, restart_clock: bool) -> void:
@@ -290,6 +309,9 @@ func _editing_changed(enabled: bool) -> void:
 	player.set_physics_process(not enabled)
 	room.set_process_unhandled_input(not enabled)
 	room.set_process_input(not enabled)
+	_sync_test_controls()
+	if returning_to_server:
+		return
 	if not enabled:
 		player.camera.make_current()
 		player.relocate(workshop_spawn, true)
@@ -321,6 +343,26 @@ func _teleport_center() -> void:
 	if terrain is Valley:
 		terrain.update_scatter_streaming(point)
 	player.relocate(point, true)
+
+func _sync_test_controls() -> void:
+	var testing := in_workshop and not workshop.active
+	test_badge.visible = testing and not entry_menu.visible and not returning_to_server
+	if is_instance_valid(pause_menu.return_server_button):
+		pause_menu.return_server_button.visible = testing
+
+func _build_test_badge(layer: CanvasLayer) -> void:
+	var theme := preload("res://olive_theme.gd")
+	layer.add_child(test_badge)
+	test_badge.position = Vector2(18, 18)
+	test_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	test_badge.add_theme_stylebox_override("panel", theme.box(Color("#323421ed"), theme.GOLD, 11, 10))
+	var caption := Label.new()
+	caption.text = "Тест карты · локальный режим"
+	caption.add_theme_color_override("font_color", theme.GOLD)
+	caption.add_theme_font_size_override("font_size", 17)
+	caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	test_badge.add_child(caption)
+	test_badge.hide()
 
 func _hud(weather_label: Label) -> void:
 	var overlay := CanvasLayer.new()
