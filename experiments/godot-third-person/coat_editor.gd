@@ -43,6 +43,9 @@ var vertices := PackedVector3Array()
 var uvs := PackedVector2Array()
 var uv_islands := PackedInt32Array()
 var uv_pixels := PackedInt32Array()
+var uv_triangles := PackedInt32Array()
+var hit_triangle := -1
+var hit_position := Vector3.ZERO
 var hit_island := -1
 var yaw := 2.35
 var pitch := 0.22
@@ -303,6 +306,7 @@ func _build_preview(model: Node3D) -> void:
 		previews.append(null if pose_buttons[i].disabled else sources[i].duplicate(0) as Node3D)
 	var material := StandardMaterial3D.new()
 	material.albedo_texture = texture
+	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	material.roughness = 0.92
 	for rig in previews:
 		if not rig:
@@ -383,7 +387,7 @@ func _pose(slot: int) -> void:
 		_add_paint_surfaces(mesh)
 	if uv_pixels.is_empty():
 		uv_islands = UV.islands(faces, uvs, vertices)
-		uv_pixels = UV.island_pixels(faces, uvs, uv_islands, IMAGE_SIZE)
+		uv_pixels = UV.island_pixels(faces, uvs, uv_islands, IMAGE_SIZE, uv_triangles)
 	status.text = "ЛКМ — кисть · ПКМ — вращение · Колесо — масштаб" if not faces.is_empty() else "В этой модели нет UV-развёртки для рисования."
 
 func _add_paint_surfaces(mesh: MeshInstance3D) -> void:
@@ -463,25 +467,44 @@ func _draw_segment(start: Vector2, end: Vector2) -> void:
 		if brush_origin.x >= 0 and movement.length_squared() > 0 and movement.length_squared() < 290:
 			brush_angle = Vector2(movement).angle()
 		brush_origin = pixel
-		_stamp(pixel, brush_angle, hit_island)
+		_stamp(pixel, brush_angle, hit_island, hit_triangle if not uv_mode else -1, hit_position)
 		if symmetry.button_pressed:
-			var point: Variant = UV.point_at(uv, faces, uvs, vertices)
+			var point: Variant = UV.point_at(uv, faces, uvs, vertices) if uv_mode else hit_position
 			if point != null:
 				var opposite := UV.mirror(point, faces, uvs, vertices)
 				if opposite.x >= 0:
-					_stamp(_pixel(opposite), -brush_angle, _island_at(_pixel(opposite)))
+					var mirrored := _pixel(opposite)
+					var triangle := uv_triangles[mirrored.y * IMAGE_SIZE + mirrored.x]
+					var mirror_point := _surface_point(opposite, triangle) if triangle >= 0 else Vector3.ZERO
+					_stamp(mirrored, -brush_angle, _island_at(mirrored), triangle if not uv_mode else -1, mirror_point)
 	texture.update(image)
 
 func _island_at(pixel: Vector2i) -> int:
 	return uv_pixels[pixel.y * IMAGE_SIZE + pixel.x] if not uv_pixels.is_empty() else -1
 
-func _stamp(at: Vector2i, angle: float, island: int) -> void:
+func _surface_point(uv: Vector2, triangle: int) -> Vector3:
+	var a := faces[triangle * 3]
+	var b := faces[triangle * 3 + 1]
+	var c := faces[triangle * 3 + 2]
+	var bary := UV.weights(Vector3(uv.x, uv.y, 0), Vector3(uvs[a].x, uvs[a].y, 0),
+		Vector3(uvs[b].x, uvs[b].y, 0), Vector3(uvs[c].x, uvs[c].y, 0))
+	return vertices[a] * bary.x + vertices[b] * bary.y + vertices[c] * bary.z
+
+func _surface_radius(triangle: int, radius: int) -> float:
+	var a := faces[triangle * 3]
+	var b := faces[triangle * 3 + 1]
+	var c := faces[triangle * 3 + 2]
+	var scale := (vertices[a].distance_to(vertices[b]) + vertices[a].distance_to(vertices[c])) / maxf(0.0001, uvs[a].distance_to(uvs[b]) + uvs[a].distance_to(uvs[c]))
+	return clampf(scale * float(radius + 1) / IMAGE_SIZE * 1.6, 0.004, 0.045)
+
+func _stamp(at: Vector2i, angle: float, island: int, triangle := -1, anchor := Vector3.ZERO) -> void:
 	if island < 0:
 		return
 	var radius := int(size_box.value)
 	var bounds := Rect2i(Vector2i.ZERO, image.get_size())
 	var baseline: Image = history[-1]
 	var fixed := hardness.value / 100.0
+	var surface_radius := _surface_radius(triangle, radius) if triangle >= 0 else 0.0
 	for y in range(-radius, radius + 1):
 		for x in range(-radius, radius + 1):
 			var delta := Vector2i(x, y)
@@ -502,6 +525,11 @@ func _stamp(at: Vector2i, angle: float, island: int) -> void:
 						grain = 0.38 if fposmod(float(hash(pixel)), 17.0) < 3.0 else 0.0
 			if distance > 1.0:
 				continue
+			if triangle >= 0:
+				var target := uv_triangles[pixel.y * IMAGE_SIZE + pixel.x]
+				var position := _surface_point((Vector2(pixel) + Vector2(0.5, 0.5)) / IMAGE_SIZE, target)
+				if position.distance_squared_to(anchor) > surface_radius * surface_radius:
+					continue
 			var edge := 1.0 - smoothstep(minf(0.995, fixed), 1.0, distance)
 			var strength := opacity_box.value / 100.0 * edge * grain
 			if strength > float(stroke_weights.get(pixel, 0.0)):
@@ -511,6 +539,7 @@ func _stamp(at: Vector2i, angle: float, island: int) -> void:
 
 func _pick_uv(point: Vector2) -> Vector2:
 	hit_island = -1
+	hit_triangle = -1
 	var origin := camera.project_ray_origin(point)
 	var ray := camera.project_ray_normal(point)
 	var closest := INF
@@ -537,7 +566,9 @@ func _pick_uv(point: Vector2) -> Vector2:
 		var v := (d11 * offset.dot(ab) - d01 * offset.dot(ac)) / determinant
 		var w := (d00 * offset.dot(ac) - d01 * offset.dot(ab)) / determinant
 		uv = uvs[faces[i]] * (1.0 - v - w) + uvs[faces[i + 1]] * v + uvs[faces[i + 2]] * w
-		hit_island = uv_islands[i / 3]
+		hit_triangle = i / 3
+		hit_island = uv_islands[hit_triangle]
+		hit_position = hit
 		closest = depth
 	return uv
 

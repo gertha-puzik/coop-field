@@ -71,6 +71,7 @@ func set_coat_texture(texture: Texture2D) -> void:
 	var material := coat.duplicate() as StandardMaterial3D
 	material.albedo_color = Color.WHITE
 	material.albedo_texture = texture
+	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	for rig in [walk_rig, idle_rig, run_rig, sit_rig, static_rig]:
 		if is_instance_valid(rig) and not rig.is_queued_for_deletion():
 			for mesh: MeshInstance3D in rig.find_children("*", "MeshInstance3D", true, false):
@@ -130,8 +131,12 @@ func _play_shared(previous: int) -> void:
 	blend_time = 0.0
 	blend_duration = 0.0
 	if same_rig:
-		if previous >= Pose.TAKEOFF or active_pose >= Pose.TAKEOFF:
-			blend_duration = 0.07
+		if active_pose == Pose.AIR:
+			blend_duration = 0.14
+		elif active_pose == Pose.LAND:
+			blend_duration = 0.16
+		elif previous >= Pose.TAKEOFF or active_pose == Pose.TAKEOFF:
+			blend_duration = 0.12
 		else:
 			blend_duration = 0.3 if previous == Pose.SIT or active_pose == Pose.SIT else 0.2
 		for i in blend_skeleton.get_bone_count():

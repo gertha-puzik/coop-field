@@ -79,10 +79,14 @@ static func _island_root(parent: PackedInt32Array, triangle: int) -> int:
 		triangle = parent[triangle]
 	return triangle
 
-static func island_pixels(faces: PackedInt32Array, uvs: PackedVector2Array, groups: PackedInt32Array, side: int) -> PackedInt32Array:
+static func island_pixels(faces: PackedInt32Array, uvs: PackedVector2Array, groups: PackedInt32Array, side: int, triangles: PackedInt32Array) -> PackedInt32Array:
 	var pixels := PackedInt32Array()
 	pixels.resize(side * side)
 	pixels.fill(-1)
+	triangles.resize(pixels.size())
+	triangles.fill(-1)
+	var interior := PackedByteArray()
+	interior.resize(pixels.size())
 	for triangle in groups.size():
 		var a := uvs[faces[triangle * 3]] * side
 		var b := uvs[faces[triangle * 3 + 1]] * side
@@ -98,10 +102,18 @@ static func island_pixels(faces: PackedInt32Array, uvs: PackedVector2Array, grou
 				var v := Vector2(x + 0.5, y + 0.5) - a
 				var left := v.cross(c - a) / denominator
 				var right := (b - a).cross(v) / denominator
-				if minf(left, minf(right, 1.0 - left - right)) < -0.00001:
+				var edge := minf(left, minf(right, 1.0 - left - right))
+				if edge < -0.00001:
 					continue
 				var index := y * side + x
-				pixels[index] = island if pixels[index] in [-1, island] else -2
+				var inside_triangle := edge > 0.00001
+				if pixels[index] != -1 and pixels[index] != island or inside_triangle and interior[index] != 0:
+					pixels[index] = -2
+					triangles[index] = -1
+				elif triangles[index] < 0 or inside_triangle:
+					pixels[index] = island
+					triangles[index] = triangle
+					interior[index] = int(inside_triangle)
 	return pixels
 
 static func island_guide(pixels: PackedInt32Array, side: int) -> Image:
