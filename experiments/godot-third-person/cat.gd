@@ -1,6 +1,10 @@
 extends Node3D
 
 const CLIP := &"ArmatureAction"
+const POSE_LIMIT_MIB := 128
+const POSE_LIMIT := POSE_LIMIT_MIB * 1024 * 1024
+
+enum Pose { IDLE, WALK, RUN }
 
 @export var coat: Material
 @onready var walk_rig: Node3D = $Rig
@@ -10,6 +14,10 @@ const CLIP := &"ArmatureAction"
 var walking := false
 var walk_clip := CLIP
 var idle_clip := CLIP
+var run_rig: Node3D
+var run_player: AnimationPlayer
+var run_clip: StringName
+var active_pose := Pose.IDLE
 
 func _ready() -> void:
 	for rig in [walk_rig, idle_rig]:
@@ -24,33 +32,45 @@ func set_coat_texture(texture: Texture2D) -> void:
 	var material := coat.duplicate() as StandardMaterial3D
 	material.albedo_color = Color.WHITE
 	material.albedo_texture = texture
-	for path in ["Rig", "Idle"]:
-		var rig := get_node_or_null(path)
-		if rig and not rig.is_queued_for_deletion():
+	for rig in [walk_rig, idle_rig, run_rig]:
+		if is_instance_valid(rig) and not rig.is_queued_for_deletion():
 			for mesh: MeshInstance3D in rig.find_children("*", "MeshInstance3D", true, false):
 				mesh.material_override = material
 
-func set_walk_speed(speed: float) -> void:
-	var moving := speed > (0.12 if walking else 0.22)
-	if moving:
-		walk_player.speed_scale = clampf(speed / 3.2, 0.55, 1.7)
-	if moving == walking:
+func set_walk_speed(speed: float, sprinting := false) -> void:
+	walking = speed > (0.12 if walking else 0.22)
+	var next := Pose.IDLE
+	if walking:
+		next = Pose.RUN if sprinting and run_player != null else Pose.WALK
+		var moving_player := run_player if next == Pose.RUN else walk_player
+		moving_player.speed_scale = clampf(speed / 3.2, 0.55, 1.7) if next == Pose.WALK else 1.0
+	if next == active_pose:
 		return
-	walking = moving
-	idle_rig.visible = not walking
-	walk_rig.visible = walking
-	var active := walk_player if walking else idle_player
-	var inactive := idle_player if walking else walk_player
-	if inactive:
-		inactive.stop()
-	if active:
-		active.play(walk_clip if walking else idle_clip)
-		active.advance(0.0)
+	active_pose = next
+	_show_pose()
 
-func replace_pose(path: String, for_walk: bool) -> String:
+func _show_pose() -> void:
+	var rigs := [idle_rig, walk_rig, run_rig]
+	var players := [idle_player, walk_player, run_player]
+	var clips := [idle_clip, walk_clip, run_clip]
+	for i in rigs.size():
+		if rigs[i]:
+			rigs[i].visible = i == active_pose
+		if players[i] == null:
+			continue
+		if i == active_pose:
+			if not players[i].is_playing():
+				players[i].play(clips[i])
+				players[i].advance(0.0)
+		else:
+			players[i].stop()
+
+func replace_pose(path: String, pose: Pose) -> String:
 	var file := FileAccess.open(path, FileAccess.READ)
-	if file == null or file.get_length() > 24 * 1024 * 1024:
-		return "Не удалось прочитать GLB до 24 МБ."
+	if file == null:
+		return "Не удалось открыть файл GLB."
+	if file.get_length() > POSE_LIMIT:
+		return "Размер GLB %.1f МиБ. Предел импорта — %d МиБ." % [file.get_length() / 1048576.0, POSE_LIMIT_MIB]
 	var document := GLTFDocument.new()
 	var state := GLTFState.new()
 	if document.append_from_buffer(file.get_buffer(file.get_length()), "", state) != OK:
@@ -71,33 +91,40 @@ func replace_pose(path: String, for_walk: bool) -> String:
 	var key: StringName
 	for candidate: AnimationPlayer in model.find_children("*", "AnimationPlayer", true, false):
 		for clip in candidate.get_animation_list():
-			if clip != "RESET" and (not for_walk or candidate.get_animation(clip).length > 0.01):
+			if clip != "RESET" and (pose == Pose.IDLE or candidate.get_animation(clip).length > 0.01):
 				animation = candidate
 				key = clip
 				break
 		if animation:
 			break
-	if animation == null and for_walk:
+	if animation == null and pose != Pose.IDLE:
 		model.queue_free()
-		return "Файл ходьбы должен содержать полноценный анимационный цикл."
+		return "Файл движения должен содержать полноценный анимационный цикл."
 	var factor := 0.46 / bounds.size.y
 	model.scale = Vector3.ONE * factor
 	model.rotation.y = PI
 	model.position = Vector3(bounds.get_center().x, -bounds.position.y, bounds.get_center().z) * factor
-	if for_walk:
-		walk_rig.queue_free()
-		walk_rig = model
-		walk_player = animation
-		walk_clip = key
-	else:
-		idle_rig.queue_free()
-		idle_rig = model
-		idle_player = animation
-		idle_clip = key
+	match pose:
+		Pose.IDLE:
+			idle_rig.hide()
+			idle_rig.queue_free()
+			idle_rig = model
+			idle_player = animation
+			idle_clip = key
+		Pose.WALK:
+			walk_rig.hide()
+			walk_rig.queue_free()
+			walk_rig = model
+			walk_player = animation
+			walk_clip = key
+		Pose.RUN:
+			if run_rig:
+				run_rig.hide()
+				run_rig.queue_free()
+			run_rig = model
+			run_player = animation
+			run_clip = key
 	if animation:
 		animation.get_animation(key).loop_mode = Animation.LOOP_LINEAR
-	model.visible = for_walk == walking
-	if model.visible and animation:
-		animation.play(key)
-		animation.advance(0.0)
-	return "Поза ходьбы применена." if for_walk else "Поза покоя применена."
+	_show_pose()
+	return ["Поза покоя применена.", "Анимация ходьбы применена.", "Анимация бега применена."][pose]

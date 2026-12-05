@@ -82,4 +82,4 @@ jobs:
           gh release create "wanderpaws-preview-v$version" "$RUNNER_TEMP"/wanderpaws/*.zip \
             --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Wanderpaws · тестовая сборка v$version" \
-            --notes "Изменение размера карты, новые кисти рельефа и поверхностей, уровни водоёмов и Scatter Brush с паттерном test1."
+            --notes "Лимит импорта GLB персонажа повышен до 128 МиБ на файл. Добавлена отдельная загрузка анимации бега."

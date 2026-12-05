@@ -24,7 +24,8 @@ var coat_editor := CoatEditor.new()
 var admin := VBoxContainer.new()
 var admin_status := Label.new()
 var pose_picker := FileDialog.new()
-var walking_pose := false
+const CatVisual := preload("res://cat.gd")
+var selected_pose := CatVisual.Pose.IDLE
 var workshop: CanvasLayer
 var entry_active := false
 var maps := VBoxContainer.new()
@@ -353,8 +354,9 @@ func _build_admin() -> void:
 			center_requested.emit()
 			_resume())
 	_title(admin, "Персонаж")
-	_button(admin, "Загрузить позу покоя · GLB", func() -> void: _open_pose(false))
-	_button(admin, "Загрузить позу ходьбы · GLB", func() -> void: _open_pose(true))
+	_button(admin, "Загрузить позу покоя · GLB", func() -> void: _open_pose(CatVisual.Pose.IDLE))
+	_button(admin, "Загрузить позу ходьбы · GLB", func() -> void: _open_pose(CatVisual.Pose.WALK))
+	_button(admin, "Загрузить анимацию бега · GLB", func() -> void: _open_pose(CatVisual.Pose.RUN))
 	admin_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	admin_status.custom_minimum_size.x = 300
 	admin.add_child(admin_status)
@@ -365,14 +367,14 @@ func _build_admin() -> void:
 	pose_picker.filters = PackedStringArray(["*.glb ; Модель Godot"])
 	pose_picker.file_selected.connect(func(path: String) -> void:
 		var model := player.cat_visual
-		admin_status.text = model.replace_pose(path, walking_pose) if model.has_method("replace_pose") else "Модель не поддерживает смену позы.")
+		admin_status.text = model.replace_pose(path, selected_pose) if model.has_method("replace_pose") else "Модель не поддерживает смену позы.")
 
 func _open_admin() -> void:
 	main_visibility_changed.emit(false)
 	_page("admin")
 
-func _open_pose(for_walk: bool) -> void:
-	walking_pose = for_walk
+func _open_pose(pose: CatVisual.Pose) -> void:
+	selected_pose = pose
 	pose_picker.popup_centered_ratio(0.64)
 
 func _load_display() -> void:

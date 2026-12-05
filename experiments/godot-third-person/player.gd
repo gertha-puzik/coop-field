@@ -188,7 +188,7 @@ func _walk(input: Vector2, delta: float, run_requested := false) -> void:
 	var actual := (global_position - before) / delta
 	var actual_speed := Vector2(actual.x, actual.z).length()
 	if cat_visual.has_method("set_walk_speed"):
-		cat_visual.set_walk_speed(actual_speed if is_on_floor() and not swimming else 0.0)
+		cat_visual.set_walk_speed(actual_speed if is_on_floor() and not swimming else 0.0, running)
 	if actual_speed > 0.15:
 		var target := atan2(-actual.x, -actual.z)
 		facing = lerp_angle(facing, target, 1.0 - exp(-15.0 * delta))
