@@ -152,6 +152,7 @@ func _hide_entry() -> void:
 	entry_menu.set_connection("", false)
 	entry_menu.set_open(false)
 	pause_menu.entry_active = false
+	room.menu_open = false
 	get_tree().paused = false
 	_sync_test_controls()
 

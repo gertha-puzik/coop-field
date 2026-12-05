@@ -254,7 +254,7 @@ func _input(event: InputEvent) -> void:
 		return
 	if not overlay.visible:
 		player.jump_requested = false
-		get_tree().paused = true
+		_pause_controls()
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		overlay.show()
 		_show_main()
@@ -264,12 +264,18 @@ func _input(event: InputEvent) -> void:
 	else:
 		_resume()
 
+func _pause_controls() -> void:
+	room.menu_open = true
+	room._update_input()
+	get_tree().paused = not room.connected
+
 func _resume() -> void:
 	stats_hud.details_page.hide()
 	overlay.hide()
 	main_visibility_changed.emit(false)
 	get_tree().paused = false
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if player.input_blocked else Input.MOUSE_MODE_CAPTURED
+	room.menu_open = false
+	room._update_input()
 
 func _show_main() -> void:
 	_page("")
@@ -287,7 +293,7 @@ func _open_stats() -> void:
 		return
 	stats_from_menu = overlay.visible
 	player.jump_requested = false
-	get_tree().paused = true
+	_pause_controls()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	overlay.show()
 	_page("stats")

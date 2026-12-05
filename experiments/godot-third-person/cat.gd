@@ -33,6 +33,7 @@ var sit_clip: StringName
 var static_rig: Node3D
 var active_pose := Pose.IDLE
 var coat_key := ""
+var applied_coat: Texture2D
 var blend_player: AnimationPlayer
 var shared_clips: Dictionary = {}
 var blend_time := 0.0
@@ -72,6 +73,7 @@ func coat_save_path() -> String:
 	return "user://cat-coat.png" if coat_key.is_empty() else "user://cat-coat-%s.png" % coat_key
 
 func set_coat_texture(texture: Texture2D) -> void:
+	applied_coat = texture
 	var material := coat.duplicate() as StandardMaterial3D
 	material.albedo_color = Color.WHITE
 	material.albedo_texture = texture

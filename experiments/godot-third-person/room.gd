@@ -14,6 +14,12 @@ const Player = preload("res://player.gd")
 const Cat = preload("res://cat.tscn")
 const FOOT := Vector2(0.45, 0.95)
 const MOVE_INTERVAL := 0.06
+const NATIVE_VIEW := "wanderpaws-view"
+var sent_pose := []
+var sent_coat: Texture2D
+var coat_wait := 0.0
+var pose_wait := 0.0
+var menu_open := false
 
 var player: Player
 var atmosphere: Node3D
@@ -70,19 +76,19 @@ func _build_ui() -> void:
 func _input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
 		return
-	if connected and not message.has_focus() and inventory.handle_key(event.physical_keycode):
+	if connected and not menu_open and not message.has_focus() and inventory.handle_key(event.physical_keycode):
 		get_viewport().set_input_as_handled()
 	elif event.physical_keycode == KEY_F2:
 		if inventory.panel.visible:
 			inventory.toggle(false)
 		location_menu_requested.emit()
 		get_viewport().set_input_as_handled()
-	elif event.physical_keycode == KEY_ENTER and connected and not message.has_focus() and not inventory.panel.visible:
+	elif event.physical_keycode == KEY_ENTER and connected and not message.has_focus() and not inventory.panel.visible and not menu_open:
 		message.grab_focus()
 		get_viewport().set_input_as_handled()
 
 func _update_input() -> void:
-	player.input_blocked = message.has_focus() or inventory.panel.visible
+	player.input_blocked = menu_open or message.has_focus() or inventory.panel.visible
 	if not get_tree().paused:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if player.input_blocked else Input.MOUSE_MODE_CAPTURED
 
@@ -103,6 +109,10 @@ func leave_room() -> void:
 func _clear_room() -> void:
 	inventory.stop()
 	connected = false
+	sent_pose.clear()
+	sent_coat = null
+	coat_wait = 0.0
+	pose_wait = 0.0
 	own_id = ""
 	was_moving = false
 	jump_sent = false
@@ -150,6 +160,9 @@ func _on_frame(event: String, data: Variant) -> void:
 				var peer: Node3D = peers[str(data.id)]
 				peer.set_meta("jumping", bool(data.get("jp", 0)))
 				_set_target(peer, _actor_position(point))
+		NATIVE_VIEW:
+			if connected:
+				_apply_native_view(data)
 		"atmo":
 			if connected:
 				atmosphere.sync_room(data)
@@ -210,6 +223,7 @@ func _join(data: Dictionary) -> void:
 		_update_cat(cat)
 	atmosphere.sync_room(data.get("atmo", {}))
 	connected = true
+	session.send_event(NATIVE_VIEW, {"type": "sync"})
 	inventory.start()
 	chat_panel.show()
 	_update_input()
@@ -263,19 +277,72 @@ func _set_target(actor: Node3D, target: Vector3) -> void:
 	if actor.position.distance_squared_to(target) > 64.0:
 		actor.position = target
 
+func _apply_native_view(data: Dictionary) -> void:
+	var peer: Node3D = peers.get(str(data.get("id", "")))
+	if not is_instance_valid(peer):
+		return
+	if data.has("pose"):
+		peer.set_meta("native_pose", data)
+	if data.has("coat"):
+		var encoded := str(data.coat)
+		if encoded.length() > 360000:
+			return
+		var model := peer.get_node("CatModel")
+		if encoded.is_empty():
+			model.set_coat_texture(null)
+		else:
+			var image := Image.new()
+			if image.load_png_from_buffer(Marshalls.base64_to_raw(encoded)) == OK and image.get_width() <= 256 and image.get_height() <= 256:
+				model.set_coat_texture(ImageTexture.create_from_image(image))
+
+func _send_native_view(point: Vector2) -> void:
+	var model := player.cat_visual
+	if not "active_pose" in model:
+		return
+	var pose := [int(model.active_pose), snappedf(player.position.y - _actor_position(point).y, 0.025),
+		snappedf(player.visual.rotation.y, 0.01), snappedf(player.visual.rotation.z, 0.01)]
+	if pose != sent_pose or pose_wait <= 0.0:
+		session.send_event(NATIVE_VIEW, {"type": "motion", "pose": pose[0], "height": pose[1], "yaw": pose[2], "roll": pose[3]})
+		sent_pose = pose
+		pose_wait = 0.75
+	if model.applied_coat == sent_coat or coat_wait > 0.0:
+		return
+	var encoded := ""
+	if model.applied_coat:
+		var image: Image = model.applied_coat.get_image()
+		if not image.is_empty():
+			var factor := minf(1.0, 256.0 / maxi(image.get_width(), image.get_height()))
+			if factor < 1.0:
+				image.resize(maxi(1, roundi(image.get_width() * factor)), maxi(1, roundi(image.get_height() * factor)), Image.INTERPOLATE_LANCZOS)
+			encoded = Marshalls.raw_to_base64(image.save_png_to_buffer())
+	if encoded.length() <= 359800:
+		session.send_event(NATIVE_VIEW, {"type": "coat", "coat": encoded})
+	sent_coat = model.applied_coat
+	coat_wait = 1.1
+
 func _process(delta: float) -> void:
 	if not connected:
 		return
 	for actor: Node3D in peers.values():
 		var target: Vector3 = actor.get_meta("target")
-		var direction := target - actor.position
-		if Vector2(direction.x, direction.z).length_squared() > 0.0004:
-			actor.rotation.y = lerp_angle(actor.rotation.y, atan2(-direction.x, -direction.z), 1.0 - exp(-15.0 * delta))
+		var native: Dictionary = actor.get_meta("native_pose", {})
 		var weight := 1.0 - exp(-18.0 * delta)
 		var cat_model := actor.get_node("CatModel")
-		var speed := Vector2(direction.x, direction.z).length() * weight / maxf(delta, 0.001)
-		cat_model.set_walk_speed(0.0 if actor.get_meta("jumping", false) else speed)
+		if native.is_empty():
+			var direction := target - actor.position
+			if Vector2(direction.x, direction.z).length_squared() > 0.0004:
+				actor.rotation.y = lerp_angle(actor.rotation.y, atan2(-direction.x, -direction.z), weight)
+			var speed := Vector2(direction.x, direction.z).length() * weight / maxf(delta, 0.001)
+			cat_model.set_walk_speed(speed, false, false, 2 if actor.get_meta("jumping", false) else 0)
+		else:
+			target.y += float(native.height)
+			actor.rotation.y = lerp_angle(actor.rotation.y, float(native.yaw), weight)
+			actor.rotation.z = lerpf(actor.rotation.z, float(native.roll), weight)
+			var pose := int(native.pose)
+			cat_model.set_walk_speed(3.3 if pose == 2 else (1.76 if pose == 1 else 0.0), pose == 2, pose == 3, maxi(0, pose - 4) if pose >= 5 else 0)
 		actor.position = actor.position.lerp(target, weight)
+	coat_wait = maxf(0.0, coat_wait - delta)
+	pose_wait = maxf(0.0, pose_wait - delta)
 	move_elapsed += delta
 	if move_elapsed < MOVE_INTERVAL:
 		return
@@ -289,6 +356,7 @@ func _process(delta: float) -> void:
 		return
 	if supported and not jumping:
 		last_supported = point
+	_send_native_view(point)
 	if moving or was_moving or jumping != jump_sent:
 		session.send_event("freemove", {"x": point.x - FOOT.x, "y": point.y - FOOT.y,
 			"foot": {"dx": FOOT.x, "dy": FOOT.y}, "stop": not moving and not jumping, "jp": int(jumping)})

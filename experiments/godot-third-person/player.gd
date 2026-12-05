@@ -145,7 +145,7 @@ func _controls() -> Vector2:
 	return Vector2(clampi(horizontal, -1, 1), clampi(vertical, -1, 1)).normalized()
 
 func _physics_process(delta: float) -> void:
-	zone_effects = water_map.gameplay_at(global_position + Vector3.UP * 0.2) if local_respawn and is_instance_valid(water_map) else {}
+	zone_effects = water_map.gameplay_at(global_position + Vector3.UP * 0.2) if is_instance_valid(water_map) else {}
 	sheltered = zone_effects.has("shelter")
 	var zoom := target_zoom * clampf(1.0 + float(zone_effects.get("camera", 0.0)) * 0.2, 0.55, 1.5)
 	arm.spring_length = lerpf(arm.spring_length, zoom, 1.0 - exp(-13.0 * delta))
