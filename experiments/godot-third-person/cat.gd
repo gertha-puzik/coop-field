@@ -26,6 +26,7 @@ var sit_player: AnimationPlayer
 var sit_clip: StringName
 var static_rig: Node3D
 var active_pose := Pose.IDLE
+var coat_key := ""
 
 func _ready() -> void:
 	for rig in [walk_rig, idle_rig]:
@@ -36,6 +37,9 @@ func _ready() -> void:
 	idle_player.play(CLIP)
 	idle_player.advance(0.0)
 
+func coat_save_path() -> String:
+	return "user://cat-coat.png" if coat_key.is_empty() else "user://cat-coat-%s.png" % coat_key
+
 func set_coat_texture(texture: Texture2D) -> void:
 	var material := coat.duplicate() as StandardMaterial3D
 	material.albedo_color = Color.WHITE
@@ -43,7 +47,9 @@ func set_coat_texture(texture: Texture2D) -> void:
 	for rig in [walk_rig, idle_rig, run_rig, sit_rig, static_rig]:
 		if is_instance_valid(rig) and not rig.is_queued_for_deletion():
 			for mesh: MeshInstance3D in rig.find_children("*", "MeshInstance3D", true, false):
-				mesh.material_override = material
+				if not mesh.has_meta("original_coat_material"):
+					mesh.set_meta("original_coat_material", [mesh.material_override])
+				mesh.material_override = material if texture else mesh.get_meta("original_coat_material")[0]
 
 func set_walk_speed(speed: float, sprinting := false, sitting := false) -> void:
 	walking = speed > (0.12 if walking else 0.22)
@@ -144,6 +150,13 @@ func _replace_pose(path: String, pose: Pose, save: bool) -> String:
 			idle_rig.hide()
 			idle_rig.queue_free()
 			idle_rig = model
+			if path == BUNDLED_POSES.path_join("idle.bin"):
+				coat_key = "calico"
+			else:
+				var digest := HashingContext.new()
+				digest.start(HashingContext.HASH_SHA256)
+				digest.update(bytes)
+				coat_key = digest.finish().hex_encode()
 			idle_player = animation
 			idle_clip = key
 		Pose.WALK:

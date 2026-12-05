@@ -82,4 +82,4 @@ jobs:
           gh release create "wanderpaws-preview-v$version" "$RUNNER_TEMP"/wanderpaws/*.zip \
             --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Wanderpaws · тестовая сборка v$version" \
-            --notes "Добавлена модель трёхцветного кота и четыре анимации. В меню «Персонаж» можно заменить каждый GLB отдельно, выбор сохраняется на устройстве."
+            --notes "Редактор окрасов использует текущую модель персонажа, её анимации и UV-развёртку. Окрасы моделей сохраняются отдельно."

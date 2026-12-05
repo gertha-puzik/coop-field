@@ -4,9 +4,7 @@ signal closed
 signal applied(texture: Texture2D)
 
 const UV := preload("res://coat_uv.gd")
-const Cat := preload("res://cat.tscn")
 const IMAGE_SIZE := 512
-const SAVE_PATH := "user://cat-coat.png"
 const BASE := Color("#f8dca6")
 
 var active := false
@@ -14,7 +12,11 @@ var canvas := PanelContainer.new()
 var viewport := SubViewport.new()
 var view := SubViewportContainer.new()
 var camera: Camera3D
-var preview: Node3D
+var idle_preview: Node3D
+var walk_preview: Node3D
+var idle_animation: StringName
+var walk_animation: StringName
+var save_path := ""
 var color := ColorPickerButton.new()
 var size_box := HSlider.new()
 var tool_id := 0
@@ -35,7 +37,6 @@ var file_action := ""
 var image: Image
 var texture: ImageTexture
 var history: Array[Image] = []
-var baked: ArrayMesh
 var faces := PackedInt32Array()
 var vertices := PackedVector3Array()
 var uvs := PackedVector2Array()
@@ -215,15 +216,15 @@ func _uv_at(point: Vector2) -> Vector2:
 	var uv := (point - (texture_view.size - extent) * 0.5) / extent
 	return uv if Rect2(Vector2.ZERO, Vector2.ONE).has_point(uv) else Vector2(-1, -1)
 
-static func saved_image() -> Image:
-	return Image.load_from_file(SAVE_PATH) if FileAccess.file_exists(SAVE_PATH) else null
+static func saved_image(path: String) -> Image:
+	return Image.load_from_file(path) if FileAccess.file_exists(path) else null
 
 static func game_texture(source: Image) -> ImageTexture:
 	var mipmapped := source.duplicate() as Image
 	mipmapped.generate_mipmaps()
 	return ImageTexture.create_from_image(mipmapped)
 
-func open() -> void:
+func open(model: Node3D) -> void:
 	if active:
 		return
 	active = true
@@ -233,19 +234,37 @@ func open() -> void:
 	uv_mode = false
 	texture_view.hide()
 	view.show()
-	image = saved_image()
+	save_path = model.coat_save_path()
+	image = saved_image(save_path)
 	if image == null or image.is_empty():
-		image = Image.create_empty(IMAGE_SIZE, IMAGE_SIZE, false, Image.FORMAT_RGBA8)
-		image.fill(BASE)
-	else:
-		image.convert(Image.FORMAT_RGBA8)
+		image = _base_image(model.idle_rig)
+	image.convert(Image.FORMAT_RGBA8)
+	image.clear_mipmaps()
+	if image.get_size() != Vector2i(IMAGE_SIZE, IMAGE_SIZE):
+		image.resize(IMAGE_SIZE, IMAGE_SIZE, Image.INTERPOLATE_LANCZOS)
 	texture = ImageTexture.create_from_image(image)
-	_build_preview()
+	_build_preview(model)
 	canvas.show()
 	status.text = "ЛКМ — кисть · ПКМ — вращение · Колесо — масштаб"
 	viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
 
-func _build_preview() -> void:
+func _base_image(rig: Node3D) -> Image:
+	for mesh: MeshInstance3D in rig.find_children("*", "MeshInstance3D", true, false):
+		if mesh.mesh == null:
+			continue
+		for surface in mesh.mesh.get_surface_count():
+			var material := mesh.get_active_material(surface) as StandardMaterial3D
+			if material and material.albedo_texture:
+				var source := material.albedo_texture.get_image()
+				if source and not source.is_empty():
+					if source.is_compressed() and source.decompress() != OK:
+						continue
+					return source
+	var base := Image.create_empty(IMAGE_SIZE, IMAGE_SIZE, false, Image.FORMAT_RGBA8)
+	base.fill(BASE)
+	return base
+
+func _build_preview(model: Node3D) -> void:
 	var holder := WorldEnvironment.new()
 	holder.name = "PreviewEnvironment"
 	holder.environment = Environment.new()
@@ -255,9 +274,17 @@ func _build_preview() -> void:
 	holder.environment.ambient_light_color = Color("#fff1de")
 	holder.environment.ambient_light_energy = 0.78
 	viewport.add_child(holder)
-	preview = Cat.instantiate()
-	viewport.add_child(preview)
-	preview.set_coat_texture(texture)
+	idle_animation = model.idle_clip
+	walk_animation = model.walk_clip
+	idle_preview = model.idle_rig.duplicate(0) as Node3D
+	walk_preview = model.walk_rig.duplicate(0) as Node3D
+	var material := StandardMaterial3D.new()
+	material.albedo_texture = texture
+	material.roughness = 0.92
+	for rig in [idle_preview, walk_preview]:
+		viewport.add_child(rig)
+		for mesh: MeshInstance3D in rig.find_children("*", "MeshInstance3D", true, false):
+			mesh.material_override = material
 	camera = Camera3D.new()
 	viewport.add_child(camera)
 	camera.current = true
@@ -299,25 +326,58 @@ func _orbit() -> void:
 func _pose(walk: bool) -> void:
 	resting = not walk
 	painting = false
-	preview.set_walk_speed(3.2 if walk else 0.0)
+	idle_preview.visible = resting
+	walk_preview.visible = walk
 	if walk and uv_mode:
 		_show_uv(false)
-	if resting:
-		preview.idle_player.seek(0.0, true)
-		preview.idle_player.pause()
-		for skeleton: Skeleton3D in preview.idle_rig.find_children("*", "Skeleton3D", true, false):
-			skeleton.force_update_all_bone_transforms()
-		var mesh := preview.idle_rig.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D
-		baked = mesh.bake_mesh_from_current_skeleton_pose()
-		var data := baked.surface_get_arrays(0)
-		vertices = data[Mesh.ARRAY_VERTEX]
-		uvs = data[Mesh.ARRAY_TEX_UV]
-		faces = data[Mesh.ARRAY_INDEX]
-		for i in range(vertices.size()):
-			vertices[i] = mesh.global_transform * vertices[i]
-		status.text = "ЛКМ — кисть · ПКМ — вращение · Колесо — масштаб"
-	else:
+	for player: AnimationPlayer in walk_preview.find_children("*", "AnimationPlayer", true, false):
+		if walk and player.has_animation(walk_animation):
+			player.play(walk_animation)
+		else:
+			player.stop()
+	if not resting:
 		status.text = "Примерка в движении. Нажмите «Стоит», чтобы продолжить рисовать."
+		return
+	for player: AnimationPlayer in idle_preview.find_children("*", "AnimationPlayer", true, false):
+		if player.has_animation(idle_animation):
+			player.play(idle_animation)
+			player.seek(0.0, true)
+			player.pause()
+	for skeleton: Skeleton3D in idle_preview.find_children("*", "Skeleton3D", true, false):
+		skeleton.force_update_all_bone_transforms()
+	vertices.clear()
+	uvs.clear()
+	faces.clear()
+	for mesh: MeshInstance3D in idle_preview.find_children("*", "MeshInstance3D", true, false):
+		_add_paint_surfaces(mesh)
+	status.text = "ЛКМ — кисть · ПКМ — вращение · Колесо — масштаб" if not faces.is_empty() else "В этой модели нет UV-развёртки для рисования."
+
+func _add_paint_surfaces(mesh: MeshInstance3D) -> void:
+	if mesh.mesh == null:
+		return
+	var shape: Mesh = mesh.mesh
+	if DisplayServer.get_name() != "headless" and mesh.get_skin_reference():
+		var baked := mesh.bake_mesh_from_current_skeleton_pose()
+		if baked:
+			shape = baked
+	for surface in shape.get_surface_count():
+		if shape is ArrayMesh and shape.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES:
+			continue
+		var data := shape.surface_get_arrays(surface)
+		if data[Mesh.ARRAY_TEX_UV] == null or data[Mesh.ARRAY_TEX_UV].is_empty():
+			continue
+		var offset := vertices.size()
+		var points: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
+		for point in points:
+			vertices.append(mesh.global_transform * point)
+		uvs.append_array(data[Mesh.ARRAY_TEX_UV])
+		var indices: PackedInt32Array = data[Mesh.ARRAY_INDEX] if data[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+		if indices.is_empty():
+			for i in points.size():
+				faces.append(offset + i)
+		else:
+			for index in indices:
+				faces.append(offset + index)
 
 func _view_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
@@ -463,8 +523,8 @@ func _fill() -> void:
 	texture.update(image)
 
 func _save() -> void:
-	var path := SAVE_PATH + ".new.png"
-	if image.save_png(path) != OK or DirAccess.rename_absolute(path, SAVE_PATH) != OK:
+	var path := save_path + ".new.png"
+	if image.save_png(path) != OK or DirAccess.rename_absolute(path, save_path) != OK:
 		status.text = "Не удалось сохранить окрас."
 		return
 	applied.emit(game_texture(image))

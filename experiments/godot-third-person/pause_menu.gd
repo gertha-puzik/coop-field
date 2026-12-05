@@ -167,9 +167,7 @@ func _ready() -> void:
 			overlay.show()
 			_show_main())
 	coat_editor.applied.connect(_apply_coat)
-	var saved := CoatEditor.saved_image()
-	if saved and not saved.is_empty():
-		_apply_coat(CoatEditor.game_texture(saved))
+	_restore_coat()
 	_build_admin()
 	_load_display()
 	_apply_display()
@@ -327,7 +325,13 @@ func _open_settings() -> void:
 func _open_coat() -> void:
 	overlay.hide()
 	main_visibility_changed.emit(false)
-	coat_editor.open()
+	coat_editor.open(player.cat_visual)
+
+func _restore_coat() -> void:
+	var model := player.cat_visual
+	if model.has_method("coat_save_path"):
+		var saved := CoatEditor.saved_image(model.coat_save_path())
+		_apply_coat(CoatEditor.game_texture(saved) if saved and not saved.is_empty() else null)
 
 func _apply_coat(texture: Texture2D) -> void:
 	if player.cat_visual.has_method("set_coat_texture"):
@@ -380,7 +384,8 @@ func _build_character_poses() -> void:
 	pose_picker.filters = PackedStringArray(["*.glb ; Модель или анимация GLB"])
 	pose_picker.file_selected.connect(func(path: String) -> void:
 		var model := player.cat_visual
-		pose_status.text = model.import_pose(path, selected_pose) if model.has_method("import_pose") else "Модель не поддерживает смену позы.")
+		pose_status.text = model.import_pose(path, selected_pose) if model.has_method("import_pose") else "Модель не поддерживает смену позы."
+		_restore_coat())
 
 func _open_admin() -> void:
 	main_visibility_changed.emit(false)
