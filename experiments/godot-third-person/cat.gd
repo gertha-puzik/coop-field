@@ -4,7 +4,7 @@ const CLIP := &"ArmatureAction"
 const POSE_LIMIT_MIB := 128
 const POSE_LIMIT := POSE_LIMIT_MIB * 1024 * 1024
 
-enum Pose { IDLE, WALK, RUN }
+enum Pose { IDLE, WALK, RUN, SIT }
 
 @export var coat: Material
 @onready var walk_rig: Node3D = $Rig
@@ -17,6 +17,9 @@ var idle_clip := CLIP
 var run_rig: Node3D
 var run_player: AnimationPlayer
 var run_clip: StringName
+var sit_rig: Node3D
+var sit_player: AnimationPlayer
+var sit_clip: StringName
 var active_pose := Pose.IDLE
 
 func _ready() -> void:
@@ -32,15 +35,15 @@ func set_coat_texture(texture: Texture2D) -> void:
 	var material := coat.duplicate() as StandardMaterial3D
 	material.albedo_color = Color.WHITE
 	material.albedo_texture = texture
-	for rig in [walk_rig, idle_rig, run_rig]:
+	for rig in [walk_rig, idle_rig, run_rig, sit_rig]:
 		if is_instance_valid(rig) and not rig.is_queued_for_deletion():
 			for mesh: MeshInstance3D in rig.find_children("*", "MeshInstance3D", true, false):
 				mesh.material_override = material
 
-func set_walk_speed(speed: float, sprinting := false) -> void:
+func set_walk_speed(speed: float, sprinting := false, sitting := false) -> void:
 	walking = speed > (0.12 if walking else 0.22)
-	var next := Pose.IDLE
-	if walking:
+	var next := Pose.SIT if sitting and has_sit_pose() else Pose.IDLE
+	if walking and next != Pose.SIT:
 		next = Pose.RUN if sprinting and run_player != null else Pose.WALK
 		var moving_player := run_player if next == Pose.RUN else walk_player
 		moving_player.speed_scale = clampf(speed / 3.2, 0.55, 1.7) if next == Pose.WALK else 1.0
@@ -49,10 +52,13 @@ func set_walk_speed(speed: float, sprinting := false) -> void:
 	active_pose = next
 	_show_pose()
 
+func has_sit_pose() -> bool:
+	return is_instance_valid(sit_player)
+
 func _show_pose() -> void:
-	var rigs := [idle_rig, walk_rig, run_rig]
-	var players := [idle_player, walk_player, run_player]
-	var clips := [idle_clip, walk_clip, run_clip]
+	var rigs := [idle_rig, walk_rig, run_rig, sit_rig]
+	var players := [idle_player, walk_player, run_player, sit_player]
+	var clips := [idle_clip, walk_clip, run_clip, sit_clip]
 	for i in rigs.size():
 		if rigs[i]:
 			rigs[i].visible = i == active_pose
@@ -124,7 +130,14 @@ func replace_pose(path: String, pose: Pose) -> String:
 			run_rig = model
 			run_player = animation
 			run_clip = key
+		Pose.SIT:
+			if sit_rig:
+				sit_rig.hide()
+				sit_rig.queue_free()
+			sit_rig = model
+			sit_player = animation
+			sit_clip = key
 	if animation:
-		animation.get_animation(key).loop_mode = Animation.LOOP_LINEAR
+		animation.get_animation(key).loop_mode = Animation.LOOP_NONE if pose == Pose.SIT else Animation.LOOP_LINEAR
 	_show_pose()
-	return ["Поза покоя применена.", "Анимация ходьбы применена.", "Анимация бега применена."][pose]
+	return ["Поза покоя применена.", "Анимация ходьбы применена.", "Анимация бега применена.", "Анимация сидения применена."][pose]

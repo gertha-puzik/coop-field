@@ -41,6 +41,7 @@ var water_rules: WaterRules
 var water_depth := 0
 var swimming := false
 var running := false
+var sitting := false
 var stats: PlayerStats
 
 func _ready() -> void:
@@ -92,6 +93,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
 			KEY_R:
+				if sitting:
+					sitting = false
+				elif is_on_floor() and not swimming and cat_visual.has_method("has_sit_pose") and cat_visual.has_sit_pose():
+					sitting = true
+			KEY_HOME:
 				if local_respawn:
 					_respawn()
 			KEY_SPACE:
@@ -187,8 +193,10 @@ func _walk(input: Vector2, delta: float, run_requested := false) -> void:
 	_align_to_surface(delta)
 	var actual := (global_position - before) / delta
 	var actual_speed := Vector2(actual.x, actual.z).length()
+	if wants_motion or not is_on_floor() or swimming:
+		sitting = false
 	if cat_visual.has_method("set_walk_speed"):
-		cat_visual.set_walk_speed(actual_speed if is_on_floor() and not swimming else 0.0, running)
+		cat_visual.set_walk_speed(actual_speed if is_on_floor() and not swimming else 0.0, running, sitting)
 	if actual_speed > 0.15:
 		var target := atan2(-actual.x, -actual.z)
 		facing = lerp_angle(facing, target, 1.0 - exp(-15.0 * delta))
@@ -226,6 +234,7 @@ func _respawn() -> void:
 	if stats:
 		stats.water_seconds = 0.0
 	running = false
+	sitting = false
 	water_depth = 0
 	swimming = false
 	position = home

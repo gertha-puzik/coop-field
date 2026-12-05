@@ -82,4 +82,4 @@ jobs:
           gh release create "wanderpaws-preview-v$version" "$RUNNER_TEMP"/wanderpaws/*.zip \
             --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Wanderpaws · тестовая сборка v$version" \
-            --notes "Лимит импорта GLB персонажа повышен до 128 МиБ на файл. Добавлена отдельная загрузка анимации бега."
+            --notes "Добавлен импорт анимации сидения. R — сесть или встать, Home — вернуться к началу локальной локации."

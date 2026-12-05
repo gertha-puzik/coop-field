@@ -357,6 +357,7 @@ func _build_admin() -> void:
 	_button(admin, "Загрузить позу покоя · GLB", func() -> void: _open_pose(CatVisual.Pose.IDLE))
 	_button(admin, "Загрузить позу ходьбы · GLB", func() -> void: _open_pose(CatVisual.Pose.WALK))
 	_button(admin, "Загрузить анимацию бега · GLB", func() -> void: _open_pose(CatVisual.Pose.RUN))
+	_button(admin, "Загрузить анимацию сидения · GLB", func() -> void: _open_pose(CatVisual.Pose.SIT))
 	admin_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	admin_status.custom_minimum_size.x = 300
 	admin.add_child(admin_status)
