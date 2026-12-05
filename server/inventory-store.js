@@ -201,6 +201,18 @@ export function drainEnergy(accountId, characterId, cost, now) {
   if (spent > 0) setPlayerStats(key, gainSkill({...stats,energy:stats.energy-spent},"energy",spent));
 }
 
+export function recoverZoneEnergy(resting, now) {
+  let updated;
+  for (const [key, amount] of resting) {
+    const stats = persistedStats(key, now);
+    const energy = Math.min(energyLimit(key), stats.energy + amount);
+    if (energy <= stats.energy) continue;
+    updated ??= { ...store.playerStats };
+    updated[key] = { ...stats, energy };
+  }
+  if (updated) commit({ ...store, playerStats: updated });
+}
+
 export function setCharacterStat(accountId, characterId, stat, value) {
   if ((stat !== "energy" && stat !== "comfort") || !Number.isFinite(value) || value < 0 || value > 100)
     return false;
