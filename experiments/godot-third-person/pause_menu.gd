@@ -2,6 +2,8 @@ extends CanvasLayer
 
 signal main_visibility_changed(open: bool)
 signal workshop_requested
+signal editor_requested
+signal entry_requested
 signal pond_requested
 signal center_requested
 
@@ -23,6 +25,7 @@ var admin_status := Label.new()
 var pose_picker := FileDialog.new()
 var walking_pose := false
 var workshop: CanvasLayer
+var entry_active := false
 var maps := VBoxContainer.new()
 var overlay := ColorRect.new()
 var main_menu := VBoxContainer.new()
@@ -72,10 +75,23 @@ func _ready() -> void:
 	_button(maps, "Тестовый пруд · офлайн", func() -> void:
 		_resume()
 		pond_requested.emit())
-	_button(maps, "Мастерская 3D · локальная", func() -> void:
+	_button(maps, "Грибное святилище · офлайн", func() -> void:
 		_resume()
-		workshop_requested.emit()
-		workshop.set_editing(true))
+		workshop_requested.emit())
+	var editor_button := _button(overlay, "Редактор локаций", func() -> void:
+		_resume()
+		editor_requested.emit())
+	editor_button.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	editor_button.offset_left = -110
+	editor_button.offset_right = 110
+	editor_button.offset_top = 18
+	editor_button.offset_bottom = 56
+	var editor_style := StyleBoxFlat.new()
+	editor_style.bg_color = Color("#e5c997")
+	editor_style.set_corner_radius_all(9)
+	editor_button.add_theme_stylebox_override("normal", editor_style)
+	editor_button.add_theme_color_override("font_color", Color("#352733"))
+	main_menu.visibility_changed.connect(func() -> void: editor_button.visible = main_menu.visible)
 	main_menu.visibility_changed.connect(func() -> void: map_panel.visible = main_menu.visible)
 	var pages := VBoxContainer.new()
 	panel.add_child(pages)
@@ -95,6 +111,9 @@ func _ready() -> void:
 	stats_button = _button(main_menu, "Характеристики", _open_stats)
 	_button(main_menu, "Редактор окраса", _open_coat)
 	_button(main_menu, "Админ-панель", _open_admin)
+	_button(main_menu, "Выбор локации", func() -> void:
+		_resume()
+		entry_requested.emit())
 	_button(main_menu, "Выйти из игры", func() -> void: get_tree().quit())
 	_title(settings, "Настройки экрана")
 	var title := Label.new()
@@ -109,11 +128,14 @@ func _ready() -> void:
 	settings.add_child(display_status)
 	resolution.item_selected.connect(func(_index: int) -> void: _save_display())
 	fullscreen.toggled.connect(func(_enabled: bool) -> void: _save_display())
-	_button(settings, "Назад", _show_main)
+	_button(settings, "Назад", _back_from_settings)
 	add_child(coat_editor)
 	coat_editor.closed.connect(func() -> void:
-		overlay.show()
-		_show_main())
+		if entry_active:
+			overlay.hide()
+		else:
+			overlay.show()
+			_show_main())
 	coat_editor.applied.connect(_apply_coat)
 	var saved := CoatEditor.saved_image()
 	if saved and not saved.is_empty():
@@ -138,7 +160,7 @@ func _button(parent: Control, caption: String, action: Callable) -> Button:
 	return button
 
 func _input(event: InputEvent) -> void:
-	if coat_editor.active or (workshop and workshop.active):
+	if coat_editor.active or (workshop and workshop.active) or (entry_active and not overlay.visible):
 		return
 	if not event is InputEventKey or event.physical_keycode != KEY_ESCAPE:
 		return
@@ -154,7 +176,9 @@ func _input(event: InputEvent) -> void:
 		resume_button.grab_focus()
 	elif stats_hud.details_page.visible:
 		_close_stats()
-	elif settings.visible or admin.visible:
+	elif settings.visible:
+		_back_from_settings()
+	elif admin.visible:
 		_show_main()
 	else:
 		_resume()
@@ -177,7 +201,7 @@ func _show_main() -> void:
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F3:
-		if not overlay.visible and not coat_editor.active and not workshop.active and not player.input_blocked:
+		if not entry_active and not overlay.visible and not coat_editor.active and not workshop.active and not player.input_blocked:
 			_open_stats()
 
 func _open_stats() -> void:
@@ -199,6 +223,17 @@ func _close_stats() -> void:
 		_show_main()
 	else:
 		_resume()
+
+func _back_from_settings() -> void:
+	if entry_active:
+		settings.hide()
+		overlay.hide()
+	else:
+		_show_main()
+
+func open_entry_settings() -> void:
+	overlay.show()
+	_open_settings()
 
 func _open_settings() -> void:
 	main_visibility_changed.emit(false)

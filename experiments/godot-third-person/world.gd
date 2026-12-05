@@ -10,6 +10,7 @@ const Atmosphere = preload("res://atmosphere.gd")
 
 const Valley = preload("res://valley.gd")
 const Room = preload("res://room.gd")
+const EntryMenu = preload("res://entry_menu.gd")
 const Workshop = preload("res://workshop.gd")
 const WeatherHud = preload("res://weather_hud.gd")
 
@@ -25,6 +26,8 @@ var player := Player.new()
 var atmosphere := Atmosphere.new()
 var room := Room.new()
 var workshop := Workshop.new()
+var entry_menu := EntryMenu.new()
+var pause_menu := PauseMenu.new()
 var in_workshop := false
 var workshop_spawn := Vector3.ZERO
 var location := Label.new()
@@ -66,7 +69,6 @@ func _ready() -> void:
 	workshop.editing_changed.connect(_editing_changed)
 	add_child(workshop)
 	_offline(false)
-	var pause_menu := PauseMenu.new()
 	pause_menu.player = player
 	pause_menu.room = room
 	pause_menu.stats_hud = stats_hud
@@ -74,11 +76,49 @@ func _ready() -> void:
 	pause_menu.center_requested.connect(_teleport_center)
 	pause_menu.workshop = workshop
 	pause_menu.workshop_requested.connect(_open_workshop)
+	pause_menu.editor_requested.connect(_open_editor)
+	pause_menu.entry_requested.connect(_show_entry)
 	pause_menu.pond_requested.connect(_open_pond)
 	pause_menu.main_visibility_changed.connect(func(open: bool) -> void: hud.visible = open)
 	add_child(pause_menu)
-	room._show_login(true)
-	room._login()
+	add_child(entry_menu)
+	entry_menu.enter_requested.connect(_enter_location)
+	entry_menu.editor_requested.connect(func() -> void:
+		_hide_entry()
+		_open_editor())
+	entry_menu.settings_requested.connect(pause_menu.open_entry_settings)
+	entry_menu.coat_requested.connect(pause_menu._open_coat)
+	pause_menu.coat_editor.closed.connect(func() -> void:
+		if entry_menu.visible:
+			entry_menu.refresh_character(player.cat_visual))
+	_show_entry()
+
+func _show_entry() -> void:
+	pause_menu.entry_active = true
+	room._show_login(false)
+	entry_menu.set_open(true)
+	entry_menu.refresh_character(player.cat_visual)
+	player.jump_requested = false
+	get_tree().paused = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func _hide_entry() -> void:
+	entry_menu.set_open(false)
+	pause_menu.entry_active = false
+	get_tree().paused = false
+
+func _enter_location(selection: int) -> void:
+	_hide_entry()
+	match selection:
+		0:
+			room._show_login(not room.connected)
+			room._login()
+		1:
+			_open_workshop()
+
+func _open_editor() -> void:
+	_open_workshop()
+	workshop.set_editing(true)
 
 func _exit_tree() -> void:
 	Input.set_custom_mouse_cursor(null, Input.CURSOR_ARROW)
@@ -207,8 +247,8 @@ func _rebuild_workshop(layout: Dictionary) -> void:
 	workshop.terrain = valley
 	atmosphere.set_workshop_style(layout.get("environment", {}))
 	player.terrain_step = Valley.LIFT
-	location.text = "Мастерская 3D · локальная карта"
-	weather_hud.set_place("Мастерская 3D")
+	location.text = "Грибное святилище · локальная карта"
+	weather_hud.set_place("Грибное святилище")
 
 func _editing_changed(enabled: bool) -> void:
 	weather_hud.visible = not enabled

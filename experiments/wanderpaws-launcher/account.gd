@@ -10,6 +10,7 @@ var http := HTTPRequest.new()
 var operation := ""
 var server := SERVER
 var login_name := ""
+var restoring_cookie := ""
 
 func _ready() -> void:
 	add_child(http)
@@ -32,6 +33,7 @@ func restore() -> void:
 	var cookie := str(config.get_value("session", "cookie", ""))
 	if valid_cookie(cookie):
 		login_name = str(config.get_value("session", "login", ""))
+		restoring_cookie = cookie
 		_request("restore", "/auth/me", cookie)
 
 func login(name_text: String, password: String) -> void:
@@ -68,6 +70,8 @@ func _request(action: String, path: String, cookie: String, body := "") -> void:
 
 func _response(result: int, code: int, headers: PackedStringArray, body: PackedByteArray) -> void:
 	var action := operation
+	var saved_cookie := restoring_cookie
+	restoring_cookie = ""
 	operation = ""
 	if result != HTTPRequest.RESULT_SUCCESS:
 		changed.emit(login_name, "Нет связи с сервером (код %d)." % result)
@@ -94,19 +98,27 @@ func _response(result: int, code: int, headers: PackedStringArray, body: PackedB
 				if valid_cookie(value):
 					cookie = value
 					break
-		if cookie.is_empty() or not _save(cookie, name_text):
+		if cookie.is_empty() or not _save(cookie, name_text, data):
 			changed.emit(login_name, "Не удалось сохранить игровую сессию.")
 			return
+	if action == "restore" and valid_cookie(saved_cookie):
+		_save(saved_cookie, name_text, data)
 	login_name = name_text
 	changed.emit(login_name, "Вход сохранён на этом устройстве.")
 
-func _save(cookie: String, name_text: String) -> bool:
+func _save(cookie: String, name_text: String, account: Dictionary) -> bool:
 	var path := session_path()
 	if DirAccess.make_dir_recursive_absolute(path.get_base_dir()) != OK:
 		return false
 	var config := ConfigFile.new()
 	config.set_value("session", "cookie", cookie)
 	config.set_value("session", "login", name_text)
+	var profile: Variant = account.get("profile")
+	if profile is Dictionary:
+		config.set_value("session", "display_name", str(profile.get("displayName", name_text)))
+	var character: Variant = account.get("character")
+	if character is Dictionary:
+		config.set_value("session", "character_name", str(character.get("name", "")))
 	var staged := path + ".%d.tmp" % OS.get_process_id()
 	if config.save(staged) != OK:
 		return false

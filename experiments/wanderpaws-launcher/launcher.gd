@@ -111,14 +111,6 @@ func _build() -> void:
 	_build_account()
 	_build_status()
 
-func _animate_menu_art(art: AtlasTexture, clock: Timer) -> void:
-	clock.timeout.connect(func() -> void:
-		var current := floori(art.region.position.x / 220.0) + floori(art.region.position.y / 169.0) * 6
-		var frame := (current + 1) % 29
-		art.region.position = Vector2((frame % 6) * 220, floori(frame / 6.0) * 169))
-	play_page.visibility_changed.connect(func() -> void:
-		clock.paused = not play_page.is_visible_in_tree())
-
 func _build_play() -> void:
 	var hero := PanelContainer.new()
 	hero.custom_minimum_size.y = 290
@@ -127,20 +119,11 @@ func _build_play() -> void:
 	hero.add_theme_stylebox_override("panel", _box(Color("#49513a"), GOLD, 13, 0))
 	play_page.add_child(hero)
 	var art := TextureRect.new()
-	var frame := AtlasTexture.new()
-	frame.atlas = preload("res://assets/menu-animation.webp")
-	frame.region = Rect2(0, 0, 220, 169)
-	frame.filter_clip = true
-	art.texture = frame
+	art.texture = preload("res://assets/menu-art.jpg")
 	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hero.add_child(art)
-	var clock := Timer.new()
-	clock.wait_time = 0.1
-	clock.autostart = true
-	art.add_child(clock)
-	_animate_menu_art(frame, clock)
 
 	var cards := HBoxContainer.new()
 	cards.add_theme_constant_override("separation", 12)
