@@ -4,7 +4,11 @@ const CLIP := &"ArmatureAction"
 const POSE_LIMIT_MIB := 128
 const POSE_LIMIT := POSE_LIMIT_MIB * 1024 * 1024
 
-enum Pose { IDLE, WALK, RUN, SIT }
+enum Pose { IDLE, WALK, RUN, SIT, STATIC }
+
+const POSE_FILES := ["idle", "walk", "run", "sit", "static"]
+const POSE_DIR := "user://character-poses"
+const BUNDLED_POSES := "res://assets/calico"
 
 @export var coat: Material
 @onready var walk_rig: Node3D = $Rig
@@ -20,6 +24,7 @@ var run_clip: StringName
 var sit_rig: Node3D
 var sit_player: AnimationPlayer
 var sit_clip: StringName
+var static_rig: Node3D
 var active_pose := Pose.IDLE
 
 func _ready() -> void:
@@ -35,7 +40,7 @@ func set_coat_texture(texture: Texture2D) -> void:
 	var material := coat.duplicate() as StandardMaterial3D
 	material.albedo_color = Color.WHITE
 	material.albedo_texture = texture
-	for rig in [walk_rig, idle_rig, run_rig, sit_rig]:
+	for rig in [walk_rig, idle_rig, run_rig, sit_rig, static_rig]:
 		if is_instance_valid(rig) and not rig.is_queued_for_deletion():
 			for mesh: MeshInstance3D in rig.find_children("*", "MeshInstance3D", true, false):
 				mesh.material_override = material
@@ -71,7 +76,25 @@ func _show_pose() -> void:
 		else:
 			players[i].stop()
 
-func replace_pose(path: String, pose: Pose) -> String:
+func load_player_poses() -> void:
+	for pose: Pose in [Pose.IDLE, Pose.WALK, Pose.RUN, Pose.SIT, Pose.STATIC]:
+		var local_path := _pose_path(pose)
+		if FileAccess.file_exists(local_path) and _replace_pose(local_path, pose, false).is_empty():
+			continue
+		var bundled := BUNDLED_POSES.path_join(POSE_FILES[pose] + ".bin")
+		if FileAccess.file_exists(bundled):
+			var error := _replace_pose(bundled, pose, false)
+			if not error.is_empty():
+				push_warning(error)
+
+func _pose_path(pose: Pose) -> String:
+	return POSE_DIR.path_join(POSE_FILES[pose] + ".glb")
+
+func import_pose(path: String, pose: Pose) -> String:
+	var error := _replace_pose(path, pose, true)
+	return error if not error.is_empty() else "Файл применён и сохранён на этом устройстве."
+
+func _replace_pose(path: String, pose: Pose, save: bool) -> String:
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
 		return "Не удалось открыть файл GLB."
@@ -79,7 +102,8 @@ func replace_pose(path: String, pose: Pose) -> String:
 		return "Размер GLB %.1f МиБ. Предел импорта — %d МиБ." % [file.get_length() / 1048576.0, POSE_LIMIT_MIB]
 	var document := GLTFDocument.new()
 	var state := GLTFState.new()
-	if document.append_from_buffer(file.get_buffer(file.get_length()), "", state) != OK:
+	var bytes := file.get_buffer(file.get_length())
+	if document.append_from_buffer(bytes, "", state) != OK:
 		return "Godot не смог открыть GLB."
 	var model := document.generate_scene(state) as Node3D
 	if model == null:
@@ -97,15 +121,20 @@ func replace_pose(path: String, pose: Pose) -> String:
 	var key: StringName
 	for candidate: AnimationPlayer in model.find_children("*", "AnimationPlayer", true, false):
 		for clip in candidate.get_animation_list():
-			if clip != "RESET" and (pose == Pose.IDLE or candidate.get_animation(clip).length > 0.01):
-				animation = candidate
-				key = clip
-				break
-		if animation:
-			break
-	if animation == null and pose != Pose.IDLE:
+			if clip != "RESET" and candidate.get_animation(clip).length > 0.01:
+				if animation == null:
+					animation = candidate
+					key = clip
+				if clip.to_lower() in ["cat_" + POSE_FILES[pose], POSE_FILES[pose]]:
+					animation = candidate
+					key = clip
+					break
+	if animation == null and pose not in [Pose.IDLE, Pose.STATIC]:
 		model.queue_free()
 		return "Файл движения должен содержать полноценный анимационный цикл."
+	if save and _save_pose(bytes, pose) != OK:
+		model.queue_free()
+		return "Не удалось сохранить GLB на устройстве."
 	var factor := 0.46 / bounds.size.y
 	model.scale = Vector3.ONE * factor
 	model.rotation.y = PI
@@ -137,7 +166,32 @@ func replace_pose(path: String, pose: Pose) -> String:
 			sit_rig = model
 			sit_player = animation
 			sit_clip = key
-	if animation:
+		Pose.STATIC:
+			if static_rig:
+				static_rig.hide()
+				static_rig.queue_free()
+			static_rig = model
+			static_rig.hide()
+	if animation and pose != Pose.STATIC:
 		animation.get_animation(key).loop_mode = Animation.LOOP_NONE if pose == Pose.SIT else Animation.LOOP_LINEAR
 	_show_pose()
-	return ["Поза покоя применена.", "Анимация ходьбы применена.", "Анимация бега применена.", "Анимация сидения применена."][pose]
+	return ""
+
+func _save_pose(bytes: PackedByteArray, pose: Pose) -> Error:
+	var directory := ProjectSettings.globalize_path(POSE_DIR)
+	var result := DirAccess.make_dir_recursive_absolute(directory)
+	if result != OK:
+		return result
+	var target := ProjectSettings.globalize_path(_pose_path(pose))
+	var pending := target + ".tmp"
+	var file := FileAccess.open(pending, FileAccess.WRITE)
+	if file == null:
+		return FileAccess.get_open_error()
+	if not file.store_buffer(bytes):
+		result = file.get_error()
+	file.close()
+	if result == OK:
+		result = DirAccess.rename_absolute(pending, target)
+	if result != OK:
+		DirAccess.remove_absolute(pending)
+	return result

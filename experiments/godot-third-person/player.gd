@@ -61,6 +61,8 @@ func _ready() -> void:
 	var model := player_model if player_model else Cat
 	cat_visual = model.instantiate()
 	visual.add_child(cat_visual)
+	if cat_visual.has_method("load_player_poses"):
+		cat_visual.load_player_poses()
 	yaw.position = Vector3(0, 1.19, 0)
 	add_child(yaw)
 	yaw.rotation.y = spawn_yaw
