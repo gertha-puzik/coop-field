@@ -19,7 +19,9 @@ var color_texture: ImageTexture
 var settings_texture: ImageTexture
 var density := DEFAULT_DENSITY
 var painted := false
-var extra_patches: Array[MultiMeshInstance3D] = []
+var patches: Array[MultiMeshInstance3D] = []
+var editor_focus := Vector2.INF
+var editor_range := 0.0
 var contacts: Array[Vector3] = []
 var contact_ages := PackedFloat32Array()
 var shader_contacts := PackedVector4Array()
@@ -100,23 +102,46 @@ func build(terrain: Node3D, ground: ShaderMaterial) -> void:
 		patch.multimesh = batch
 		patch.material_override = material
 		patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		# Godot culls by the batch center. Keep the batch until its nearest tuft has faded.
-		patch.visibility_range_end = FADE_END + batch.get_aabb().size.length() * 0.5 + 1.0
+		var bounds_box := batch.get_aabb()
+		var radius := bounds_box.size.length() * 0.5 + 1.0
+		patch.set_meta("range_radius", radius)
+		patch.set_meta("grass_center", Vector2(bounds_box.get_center().x, bounds_box.get_center().z))
+		patch.set_meta("extra_density", key.y >= meshes.size())
+		patch.visibility_range_end = FADE_END + radius
 		terrain.add_child(patch)
-		if key.y >= meshes.size():
-			extra_patches.append(patch)
-	_sync_extra_patches()
+		patches.append(patch)
+	_sync_patch_visibility()
 
-func _sync_extra_patches() -> void:
-	for patch in extra_patches:
-		patch.visible = painted or density > 1.0
+func set_editor_view(focus: Vector2, distance: float) -> void:
+	if not material.shader or (editor_focus == focus and is_equal_approx(editor_range, distance)):
+		return
+	var editing := focus != Vector2.INF
+	var changed_mode := editing != (editor_focus != Vector2.INF)
+	editor_focus = focus
+	editor_range = distance
+	material.set_shader_parameter("grass_editor_view", editing)
+	if editing:
+		material.set_shader_parameter("grass_editor_focus", focus)
+		material.set_shader_parameter("grass_editor_end", distance)
+	if changed_mode:
+		for patch in patches:
+			patch.visibility_range_end = 0.0 if editing else FADE_END + float(patch.get_meta("range_radius"))
+	_sync_patch_visibility()
+
+func _sync_patch_visibility() -> void:
+	for patch in patches:
+		var available := not bool(patch.get_meta("extra_density")) or painted or density > 1.0
+		if editor_focus != Vector2.INF:
+			var center: Vector2 = patch.get_meta("grass_center")
+			available = available and center.distance_to(editor_focus) <= editor_range + float(patch.get_meta("range_radius"))
+		patch.visible = available
 
 func set_paint(samples: Dictionary) -> void:
 	if paint_size == Vector2i.ZERO:
 		return
 	painted = not samples.is_empty()
 	material.set_shader_parameter("manual_grass", painted)
-	_sync_extra_patches()
+	_sync_patch_visibility()
 	if not painted:
 		return
 	var colors := Image.create_empty(paint_size.x, paint_size.y, false, Image.FORMAT_RGBA8)
@@ -153,7 +178,7 @@ func apply_style(style: Dictionary) -> void:
 	material.set_shader_parameter("grass_height", float(style.get("grass_height", DEFAULT_HEIGHT)))
 	density = float(style.get("grass_density", DEFAULT_DENSITY))
 	material.set_shader_parameter("grass_density", density)
-	_sync_extra_patches()
+	_sync_patch_visibility()
 	material.set_shader_parameter("bend_strength", bend_strength)
 	if bend_strength <= 0.0:
 		contacts.clear()

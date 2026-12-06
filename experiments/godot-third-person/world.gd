@@ -221,6 +221,7 @@ func _show_offline_valley() -> void:
 	weather_hud.set_place("Долина")
 
 func _online(map: Dictionary, caption: String) -> void:
+	player.camera.make_current()
 	var sanctuary: bool = map.get("sanctuary", false)
 	atmosphere.set_workshop_style(map.get("environment", {}) if sanctuary else {})
 	in_workshop = false
@@ -277,6 +278,16 @@ func _process(delta: float) -> void:
 		stream_elapsed = 0.0
 		terrain.update_scatter_streaming(player.global_position)
 	if terrain is Valley:
+		if workshop.active:
+			var camera: Camera3D = workshop.camera
+			var pivot: Vector3 = workshop.orbit_center
+			var center := get_viewport().get_visible_rect().size * 0.5
+			var origin := camera.project_ray_origin(center)
+			var ray := camera.project_ray_normal(center)
+			if ray.y < -0.001:
+				pivot = origin + ray * maxf(0.0, (pivot.y - origin.y) / ray.y)
+			var distance := clampf(camera.size * 0.78, 34.0, 62.0) if camera.projection == Camera3D.PROJECTION_ORTHOGONAL else 34.0
+			terrain.ground_grass.set_editor_view(Vector2(pivot.x, pivot.z), distance)
 		terrain.ground_grass.update_contact(player.global_position, not workshop.active and player.is_on_floor() and not player.swimming, delta)
 	var wind := 0.0
 	if not workshop.active and terrain is Valley and (in_workshop or terrain.map.get("sanctuary", false)):
@@ -331,11 +342,14 @@ func _editing_changed(enabled: bool) -> void:
 	room.set_process_unhandled_input(not enabled)
 	room.set_process_input(not enabled)
 	_sync_test_controls()
-	if returning_to_server:
-		return
 	if not enabled:
 		player.camera.make_current()
-		player.relocate(workshop_spawn, true)
+		if terrain is Valley:
+			terrain.ground_grass.set_editor_view(Vector2.INF, 0.0)
+		if not returning_to_server:
+			player.relocate(workshop_spawn, true)
+	if returning_to_server:
+		return
 	if terrain is Valley and in_workshop:
 		var optimized := not enabled and workshop.performance_tools.optimization.button_pressed
 		terrain.set_scatter_streaming(optimized)

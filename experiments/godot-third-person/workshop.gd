@@ -96,6 +96,7 @@ var brush_speed := SpinBox.new()
 var absolute_height := SpinBox.new()
 var grass_controls := VBoxContainer.new()
 var grass_color := ColorPickerButton.new()
+var grass_slope := SpinBox.new()
 var grass_height := SpinBox.new()
 var grass_density := SpinBox.new()
 var grass_erase := CheckButton.new()
@@ -331,6 +332,7 @@ func _ready() -> void:
 	grass_controls.add_child(grass_color)
 	_number(grass_controls, "Высота травы ×", grass_height, 0.2, 1.25, 0.05, 0.5)
 	_number(grass_controls, "Плотность травы ×", grass_density, 0.0, 2.0, 0.05, 1.25)
+	_number(grass_controls, "Предельный уклон, °", grass_slope, 0.0, 70.0, 1.0, 30.0)
 	grass_erase.text = "Стереть ручную траву"
 	grass_controls.add_child(grass_erase)
 	auto_stone.text = "Камень на крутых склонах"
@@ -1116,7 +1118,8 @@ func _apply_stroke(delta: float) -> void:
 			var tint := grass_color.color
 			changed = GrassBrush.paint(stroke_samples, at, Valley.SUBDIVISIONS, _map_size(), radius,
 				brush_strength.value * strength, brush_softness.value,
-				[tint.r, tint.g, tint.b, grass_height.value, grass_density.value, float(not grass_erase.button_pressed)])
+				[tint.r, tint.g, tint.b, grass_height.value, grass_density.value, float(not grass_erase.button_pressed)],
+				terrain.surface_gradient, grass_slope.value)
 		else:
 			changed = Sculpt.apply(stroke_samples, at, Valley.SUBDIVISIONS, _map_size(),
 				_tool(), radius, brush_strength.value, strength, stroke_level, terrain.legacy_height, preview, brush_softness.value)

@@ -20,6 +20,9 @@ uniform int contact_count = 0;
 uniform vec4 grass_contacts[4];
 uniform float fade_start = 16.0;
 uniform float fade_end = 34.0;
+uniform bool grass_editor_view = false;
+uniform vec2 grass_editor_focus;
+uniform float grass_editor_end = 34.0;
 uniform bool surface_painted;
 uniform bool auto_stone;
 uniform sampler2D surface_masks : filter_linear, repeat_disable;
@@ -54,7 +57,12 @@ void vertex() {
 		height_scale = height_scale * (1.0 - brush_color.a) + 1.25 * parameters.x;
 	}
 	float view_distance = length(root - CAMERA_POSITION_WORLD);
-	density *= 1.0 - smoothstep(fade_start, fade_end, view_distance);
+	if (grass_editor_view) {
+		float map_distance = distance(root.xz, grass_editor_focus);
+		density *= 1.0 - smoothstep(grass_editor_end * 0.72, grass_editor_end, map_distance);
+	} else {
+		density *= 1.0 - smoothstep(fade_start, fade_end, view_distance);
+	}
 	float rank = INSTANCE_CUSTOM.b;
 	float threshold = floor(rank) + fract(rank) * 0.82;
 	tuft_size = smoothstep(threshold, threshold + 0.18, density);

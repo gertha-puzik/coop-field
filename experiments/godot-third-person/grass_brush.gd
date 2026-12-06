@@ -4,16 +4,22 @@ const TOOL := 28
 const LIMITS := [1.0, 1.0, 1.0, 1.25, 2.0, 1.0]
 
 static func paint(samples: Dictionary, point: Vector2, subdivisions: int, size: Vector2i,
-		radius: float, strength: float, softness: float, settings: Array) -> bool:
+		radius: float, strength: float, softness: float, settings: Array, surface_gradient: Callable, slope_degrees: float) -> bool:
 	var first := Vector2i(((point - Vector2.ONE * radius) * subdivisions).floor()).max(Vector2i.ZERO)
 	var last := Vector2i(((point + Vector2.ONE * radius) * subdivisions).ceil()).min(size * subdivisions)
+	var maximum_grade := tan(deg_to_rad(slope_degrees))
 	var changed := false
 	for y in range(first.y, last.y + 1):
 		for x in range(first.x, last.x + 1):
-			var fraction := (Vector2(x, y) / subdivisions).distance_to(point) / radius
+			var sample := Vector2(x, y) / subdivisions
+			var fraction := sample.distance_to(point) / radius
 			if fraction >= 1.0:
 				continue
 			var weight := clampf(strength * (1.0 - smoothstep(1.0 - softness, 1.0, fraction)), 0, 1)
+			if settings[5] > 0.0:
+				var gradient: Vector2 = surface_gradient.call(sample)
+				if gradient.length() > maximum_grade + 0.00001:
+					continue
 			var key := "%d,%d" % [x, y]
 			var previous: Array = samples.get(key, [0, 0, 0, 0, 0, 0])
 			var opacity := snappedf(lerpf(previous[5], settings[5], weight), 0.001)
