@@ -5,6 +5,7 @@ render_mode cull_disabled;
 #include "res://shoreline.gdshaderinc"
 
 uniform bool reflection_clip = false;
+uniform bool riverbed_shading = false;
 uniform vec3 reflection_eye;
 uniform float reflection_plane = 0.0;
 varying vec3 ground_world;
@@ -92,6 +93,12 @@ void fragment() {
 			vec3 tinted_grass = tint_color * (0.45 + 1.5 * texture_light);
 			ALBEDO = mix(ALBEDO, tinted_grass, mask.a * 0.48);
 		}
+	}
+	if (riverbed_shading) {
+		vec2 shore = texture(shore_map, UV).rg;
+		float depth = max(0.0, shore.y - ground_world.y);
+		float riverbed = (1.0 - smoothstep(-0.06, 0.04, shore.x)) * smoothstep(0.015, 0.45, depth);
+		ALBEDO *= mix(vec3(1.0), vec3(0.64, 0.75, 0.67), riverbed);
 	}
 	float shore_wetness = 0.0;
 	if (shore_enabled) {

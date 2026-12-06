@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_always, cull_disabled, diffuse_burley, specular_schlick_ggx;
+render_mode unshaded, blend_mix, depth_draw_always, cull_disabled;
 
 #include "res://shoreline.gdshaderinc"
 
@@ -8,6 +8,7 @@ uniform sampler2D reflection_texture : filter_linear, repeat_disable;
 uniform mat4 reflection_projection;
 uniform float reflection_height = 0.0;
 uniform bool rain_ripples = false;
+uniform float water_scene_light = 0.72;
 uniform vec4 player_ripples[8];
 
 varying float still_water_height;
@@ -47,9 +48,6 @@ uniform sampler2D wave_noise_texture : hint_normal, filter_linear_mipmap, repeat
 uniform float normal_strength : hint_range(0.0, 2.0, 0.05) = 0.55;
 
 group_uniforms Surface_PBR;
-uniform float roughness : hint_range(0.0, 1.0, 0.01) = 0.06;
-uniform float metallic : hint_range(0.0, 1.0, 0.05) = 0.0;
-uniform float specular : hint_range(0.0, 1.0, 0.05) = 0.65;
 uniform float fresnel_power : hint_range(0.5, 8.0, 0.1) = 3.5;
 uniform vec3 fresnel_color : source_color = vec3(0.45, 0.58, 0.50);
 
@@ -112,7 +110,7 @@ void fragment() {
 	vec3 n1 = texture(wave_noise_texture, uv_offset1).rgb;
 	vec3 n2 = texture(wave_noise_texture, uv_offset2).rgb;
 	vec3 blended_normal_map = normalize(mix(n1, n2, 0.5));
-	vec2 normal_distortion = blended_normal_map.xy * 2.0 - 1.0;
+	vec2 normal_distortion = (blended_normal_map.xy * 2.0 - 1.0) * normal_strength;
 
 	// 2. Posição 3D da superfície da água e do fundo REAL (sem distorção)
 	float raw_depth_unrefracted = textureLod(depth_texture, SCREEN_UV, 0.0).r;
@@ -190,7 +188,7 @@ void fragment() {
 	// 7. Cena refratada no fundo + Cáusticas + Absorção da água
 	vec3 screen_bg = textureLod(screen_texture, refracted_uv, 0.0).rgb;
 	vec3 underwater_color = screen_bg + caustic_light * screen_bg;
-	vec3 final_water_color = mix(underwater_color, water_tint.rgb, water_tint.a);
+	vec3 final_water_color = mix(underwater_color, water_tint.rgb * water_scene_light, water_tint.a);
 
 	// 8. Espuma orgânica e estável em qualquer ângulo/distância
 	// Usamos coordenadas de mundo (surface_world_pos.xz) para o ruído e distância 3D euclidiana até o ponto submerso
@@ -214,25 +212,23 @@ void fragment() {
 	}
 
 	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), fresnel_power);
-	final_water_color = mix(final_water_color, fresnel_color, fresnel * 0.35);
+	final_water_color = mix(final_water_color, fresnel_color * water_scene_light, fresnel * 0.22);
 	if (reflection_enabled && abs(still_water_height - reflection_height) < 0.055) {
 		vec4 clip = reflection_projection * vec4(surface_world_pos.x, still_water_height, surface_world_pos.z, 1.0);
 		vec2 reflection_uv = clip.xy / max(clip.w, 0.001) * vec2(0.5, -0.5) + 0.5;
-		reflection_uv += normal_distortion * (rain_ripples ? 0.037 : 0.019);
+		reflection_uv += normal_distortion * (rain_ripples ? 0.021 : 0.009);
 		float edge = min(min(reflection_uv.x, reflection_uv.y), 1.0 - max(reflection_uv.x, reflection_uv.y));
 		if (clip.w > 0.0 && edge > 0.0) {
 			vec3 reflection = texture(reflection_texture, reflection_uv).rgb;
-			final_water_color = mix(final_water_color, reflection, (0.16 + fresnel * 0.63) * smoothstep(0.0, 0.06, edge));
+			final_water_color = mix(final_water_color, reflection, (0.13 + fresnel * 0.53) * smoothstep(0.0, 0.06, edge));
 		}
 	}
-	final_water_color += vec3(length(wake) * 0.075);
-
-	// 10. Saída PBR realista
-	ALBEDO = mix(final_water_color, foam_color.rgb, foam_mask);
+	final_water_color += vec3(length(wake) * 0.04 * water_scene_light);
+	vec3 result = mix(final_water_color, foam_color.rgb * water_scene_light, foam_mask);
+	// The scene capture and the underwater buffer are already lit.
+	float peak = max(result.r, max(result.g, result.b));
+	float excess = max(peak - 0.52, 0.0);
+	float limited = min(peak, 0.52) + excess / (1.0 + excess * 2.4);
+	ALBEDO = result * (limited / max(peak, 0.001));
 	ALPHA = 1.0;
-	NORMAL_MAP = vec3(clamp(blended_normal_map.xy + wake * 0.28, vec2(0.0), vec2(1.0)), blended_normal_map.z);
-	NORMAL_MAP_DEPTH = normal_strength;
-	ROUGHNESS = mix(roughness, 0.7, foam_mask);
-	METALLIC = metallic;
-	SPECULAR = specular;
 }

@@ -10,7 +10,6 @@ const ShorelineMap := preload("res://shoreline_map.gd")
 const STONE := preload("res://assets/terrain-stone.jpg")
 const GRASS := preload("res://assets/terrain-grass.jpg")
 const Packs = preload("res://workshop_packs.gd")
-const RIVERBED := preload("res://assets/renka/forest_riverbed.gdshader")
 const RENKA := preload("res://assets/renka/toon_realist_water.gdshader")
 const Sculpt = preload("res://terrain_sculpt.gd")
 const GroundGrass := preload("res://ground_grass.gd")
@@ -36,7 +35,6 @@ var ground_grass := GroundGrass.new()
 var scatter_chunks := ScatterChunks.new()
 var stream_scatter := false
 var ground_chunks: Array[Dictionary] = []
-var bed_material: ShaderMaterial
 var gameplay_volumes: Array[Node3D] = []
 var zone_preview := false
 var _object_cache := {}
@@ -591,10 +589,7 @@ func _build_ground_chunk(region: Rect2i, heights: PackedFloat32Array, width: int
 	terrain.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var pond := SurfaceTool.new()
 	pond.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var bed := SurfaceTool.new()
-	bed.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var style: Dictionary = map.get("environment", {})
-	var stylized_water := decorative_assets and int(style.get("water", 0)) == 1
 	var water_count := 0
 	var step := 1.0 / SUBDIVISIONS
 	for row in range(region.position.y, region.end.y):
@@ -625,7 +620,7 @@ func _build_ground_chunk(region: Rect2i, heights: PackedFloat32Array, width: int
 						_triangle(terrain, triangle, Color("#a18d57"), 0.0, has_grass, Vector2.INF, level)
 					else:
 						_triangle(terrain, triangle, tint, 0.0)
-					water_count += _water_triangle(pond, bed if stylized_water else null, triangle, level, rounded)
+					water_count += _water_triangle(pond, triangle, level, rounded)
 			elif not is_equal_approx(corner_heights.min(), corner_heights.max()):
 				for edge in range(4):
 					var next := (edge + 1) % 4
@@ -671,16 +666,6 @@ func _build_ground_chunk(region: Rect2i, heights: PackedFloat32Array, width: int
 	var pond_mesh := pond.commit()
 	if not pond_mesh or pond_mesh.get_surface_count() == 0:
 		return
-	if stylized_water:
-		if not bed_material:
-			bed_material = ShaderMaterial.new()
-			bed_material.shader = RIVERBED
-			bed_material.set_shader_parameter("noise_tex", _water_noise(false))
-			bed_material.set_shader_parameter("normal_tex", _water_noise(true))
-		var riverbed := bed.commit()
-		if riverbed:
-			var liner := _mesh(self, riverbed, Vector3.ZERO, bed_material)
-			liner.layers = 1 << 18
 	if not pond_material:
 		pond_material = _water_material()
 		apply_water_style(style)
@@ -786,7 +771,8 @@ func apply_water_style(style: Dictionary) -> void:
 	var clear := decorative_assets and int(style.get("water", 0)) == 1
 	pond_material.set_shader_parameter("shallow_color", (Color(0.20, 0.47, 0.48, 0.42) if clear else Color(0.29, 0.48, 0.56, 0.78)) * tint)
 	pond_material.set_shader_parameter("deep_color", Color(0.06, 0.19, 0.16, 0.92) * tint)
-	pond_material.set_shader_parameter("caustic_strength", 0.95 if clear else 0.0)
+	pond_material.set_shader_parameter("caustic_strength", 0.32 if clear else 0.0)
+	_ground_material.set_shader_parameter("riverbed_shading", clear and shore_texture != null)
 	pond_material.set_shader_parameter("normal_strength", 0.55 * float(style.get("wave_scale", 1.0)))
 	pond_material.set_shader_parameter("wave_speed", Vector2(0.025, 0.018) * (0.75 + float(style.get("wind", 0.45)) * 0.55))
 	for material in [pond_material, _ground_material]:
@@ -852,7 +838,7 @@ func _sample_offset(point: Vector2) -> float:
 		lerpf(Sculpt.value(height_samples, pixel + Vector2i.DOWN), Sculpt.value(height_samples, pixel + Vector2i.ONE), fraction.x),
 		fraction.y)
 
-func _water_triangle(builder: SurfaceTool, bed: SurfaceTool, ground: Array, level: float, extend_bank: bool) -> int:
+func _water_triangle(builder: SurfaceTool, ground: Array, level: float, extend_bank: bool) -> int:
 	# Beyond this height no crest can cover the ground. Use the same triangles
 	# for the actual shoreline and its small extension beneath the bank.
 	var flooded := _clip_under_level(ground, level + 0.16) if extend_bank else _clip_under_level(ground, level)
@@ -861,13 +847,6 @@ func _water_triangle(builder: SurfaceTool, bed: SurfaceTool, ground: Array, leve
 		for vertex: Vector3 in [flooded[0], flooded[index], flooded[index + 1]]:
 			surface.append(Vector3(vertex.x, level, vertex.z))
 		_triangle(builder, surface, Color.WHITE, 1.0)
-	if bed:
-		var outline := _clip_under_level(ground, level) if extend_bank else flooded
-		for index in range(1, outline.size() - 1):
-			var liner: Array[Vector3] = []
-			for vertex: Vector3 in [outline[0], outline[index], outline[index + 1]]:
-				liner.append(vertex + Vector3.UP * minf(0.004, maxf(0.0, level - vertex.y) * 0.2))
-			_triangle(bed, liner, Color.WHITE, 1.0)
 	return maxi(0, flooded.size() - 2)
 
 func _clip_under_level(ground: Array, level: float) -> Array[Vector3]:

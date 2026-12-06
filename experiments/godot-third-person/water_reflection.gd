@@ -11,17 +11,21 @@ var target: Node3D
 var elapsed := REFRESH_INTERVAL
 var ripples := PackedVector4Array()
 var last_step := Vector2.INF
+var last_view := Transform3D.IDENTITY
+var last_projection := Projection()
+var last_plane := INF
 
 func _ready() -> void:
 	viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	viewport.gui_disable_input = true
 	viewport.positional_shadow_atlas_size = 0
 	add_child(viewport)
+	camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	viewport.add_child(camera)
 	camera.make_current()
 	ripples.resize(MAX_RIPPLES)
 
-func update_water(terrain: Node3D, player: Node3D, source: Camera3D, raining: bool, editor: bool, delta: float, reflections_allowed := true) -> void:
+func update_water(terrain: Node3D, player: Node3D, source: Camera3D, raining: bool, editor: bool, delta: float, reflections_allowed := true, ambient_energy := 0.45) -> void:
 	if target != terrain:
 		target = terrain
 		ripples.fill(Vector4(0.0, 0.0, 0.0, RIPPLE_LIFETIME))
@@ -31,6 +35,7 @@ func update_water(terrain: Node3D, player: Node3D, source: Camera3D, raining: bo
 		return
 	var water: ShaderMaterial = terrain.pond_material
 	water.set_shader_parameter("rain_ripples", raining)
+	water.set_shader_parameter("water_scene_light", clampf(ambient_energy * 1.6, 0.23, 1.0))
 	for index in MAX_RIPPLES:
 		ripples[index].w = minf(RIPPLE_LIFETIME, ripples[index].w + delta)
 	if player.water_depth > 0 and not editor:
@@ -49,11 +54,18 @@ func update_water(terrain: Node3D, player: Node3D, source: Camera3D, raining: bo
 	water.set_shader_parameter("reflection_enabled", enabled)
 	terrain._ground_material.set_shader_parameter("reflection_clip", enabled)
 	if not enabled:
+		last_plane = INF
 		return
 	elapsed += delta
-	if elapsed < REFRESH_INTERVAL:
+	var actual := source.get_global_transform_interpolated()
+	actual.origin += actual.basis.x * source.h_offset + actual.basis.y * source.v_offset
+	var projection := source.get_camera_projection()
+	if elapsed < REFRESH_INTERVAL and actual.is_equal_approx(last_view) and projection == last_projection and is_equal_approx(plane, last_plane):
 		return
 	elapsed = 0.0
+	last_view = actual
+	last_projection = projection
+	last_plane = plane
 	viewport.world_3d = source.get_world_3d()
 	var resolution := 1024 if quality == 2 else 512
 	var frame_size := source.get_viewport().get_visible_rect().size
@@ -67,7 +79,6 @@ func update_water(terrain: Node3D, player: Node3D, source: Camera3D, raining: bo
 	camera.near = source.near
 	camera.far = source.far
 	camera.frustum_offset = source.frustum_offset
-	var actual := source.get_camera_transform()
 	var mirrored := Vector3(actual.origin.x, 2.0 * plane - actual.origin.y, actual.origin.z)
 	var forward := (-actual.basis.z).bounce(Vector3.UP)
 	var up := actual.basis.y.bounce(Vector3.UP)

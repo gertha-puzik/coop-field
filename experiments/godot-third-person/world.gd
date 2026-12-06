@@ -290,7 +290,7 @@ func _process(delta: float) -> void:
 				pivot = origin + ray * maxf(0.0, (pivot.y - origin.y) / ray.y)
 			var distance := clampf(camera.size * 0.78, 34.0, 62.0) if camera.projection == Camera3D.PROJECTION_ORTHOGONAL else 34.0
 			terrain.ground_grass.set_editor_view(Vector2(pivot.x, pivot.z), distance)
-		water_reflection.update_water(terrain, player, get_viewport().get_camera_3d(), atmosphere.weather == 2, workshop.active, delta, workshop.active or pause_menu.water_reflections.button_pressed)
+		water_reflection.update_water(terrain, player, get_viewport().get_camera_3d(), atmosphere.weather == 2, workshop.active, delta, workshop.active or pause_menu.water_reflections.button_pressed, atmosphere.environment.ambient_light_energy)
 		terrain.ground_grass.update_contact(player.global_position, not workshop.active and player.is_on_floor() and not player.swimming, delta)
 	var wind := 0.0
 	if not workshop.active and terrain is Valley and (in_workshop or terrain.map.get("sanctuary", false)):
