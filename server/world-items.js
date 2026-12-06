@@ -42,8 +42,8 @@ function byCat(room, id) {
   return null;
 }
 const foot = (cat) => ({
-  x: (cat.fm ? cat.fx : cat.x - 1) + (cat.freeFoot?.dx ?? 0.45),
-  y: (cat.fm ? cat.fy : cat.y - 1) + (cat.freeFoot?.dy ?? 0.95),
+  x: (cat.fm && Number.isFinite(cat.fx) ? cat.fx : cat.x - 1) + (cat.freeFoot?.dx ?? 0.45),
+  y: (cat.fm && Number.isFinite(cat.fy) ? cat.fy : cat.y - 1) + (cat.freeFoot?.dy ?? 0.95),
 });
 const close = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) <= range;
 const identity = (a) => `${a.accountId}:${a.characterId}`;
