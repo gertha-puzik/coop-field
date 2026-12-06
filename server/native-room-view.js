@@ -64,8 +64,8 @@ export function tickSanctuaryRest(rooms, now) {
   for (const room of rooms.values()) {
     for (const [ws, cat] of room.sockets) {
       if (!ws.wanderpawsNative || !cat.accountId || !cat.characterId || cat.locationId !== SANCTUARY_ID) continue;
-      const x = (cat.fm ? cat.fx : cat.x - 1) + (cat.freeFoot?.dx ?? 0.5);
-      const y = (cat.fm ? cat.fy : cat.y - 1) + (cat.freeFoot?.dy ?? 0.5);
+      const x = (cat.fm && Number.isFinite(cat.fx) ? cat.fx : cat.x - 1) + (cat.freeFoot?.dx ?? 0.5);
+      const y = (cat.fm && Number.isFinite(cat.fy) ? cat.fy : cat.y - 1) + (cat.freeFoot?.dy ?? 0.5);
       const previous = cat.nativeRest;
       cat.nativeRest = { x, y, at: now };
       const pose = now - (cat.nativeMotionAt ?? 0) < 1500 ? cat.nativePose?.pose : 0;
