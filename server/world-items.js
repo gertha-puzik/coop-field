@@ -6,6 +6,7 @@ import { testPointInIsland } from "./world.js";
 import { locationFromRoom } from "./location-world.js";
 import {
   inventoryView,
+  itemCatalogue,
   worldItemState,
   worldItemAction,
   transferMouth,
@@ -79,6 +80,8 @@ export function worldItemsView(accountId, characterId, catId) {
     return { room: null, selfId: null, ground: [], players: [], offers: [] };
   prune();
   const state = worldItemState(accountId, characterId, self.room.code);
+  const incoming = [...offers.values()].filter(o => identity(o.to) === identity(self) && o.to.catId === self.cat.id);
+  const items = incoming.length ? itemCatalogue() : [];
   return {
     room: self.room.code,
     selfId: self.cat.id,
@@ -92,17 +95,14 @@ export function worldItemsView(accountId, characterId, catId) {
         mouth: worldItemState(ws.account.id, c.characterId, self.room.code)
           .mouth,
       })),
-    offers: [...offers.values()]
-      .filter(
-        (o) => identity(o.to) === identity(self) && o.to.catId === self.cat.id,
-      )
-      .map((o) => ({
-        id: o.id,
-        fromId: o.from.catId,
-        name: o.name,
-        itemId: o.itemId,
-        until: o.until,
-      })),
+    offers: incoming.map(o => ({
+      id: o.id,
+      fromId: o.from.catId,
+      name: o.name,
+      itemId: o.itemId,
+      itemName: items.find(item => item.id === o.itemId)?.name,
+      until: o.until,
+    })),
   };
 }
 export function actOnWorldItem(accountId, characterId, raw) {

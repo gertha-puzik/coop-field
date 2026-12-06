@@ -1,3 +1,4 @@
+import { publishedSanctuary } from "./sanctuary-publication.js";
 import { SANCTUARY_ID, SANCTUARY_MAP, SANCTUARY_PLACE } from "./sanctuary.js";
 import { hasPermission } from "./access-roles.js";
 /** Location model mirror and trusted world travel. No client coordinates are accepted for arrival. */
@@ -114,7 +115,7 @@ function grassPng(){
   return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',ihdr),chunk('IDAT',deflateSync(pixels)),chunk('IEND',Buffer.alloc(0))]).toString('base64');
 }
 export function loadLocationMap(id) {
-    if (id === SANCTUARY_ID) return structuredClone(SANCTUARY_MAP);
+    if (id === SANCTUARY_ID) return structuredClone(publishedSanctuary()?.map ?? SANCTUARY_MAP);
     if (!knownLocation(id))
         throw new Error('Неизвестная локация');
     const file = locationFile(id);
