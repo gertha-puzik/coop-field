@@ -1,0 +1,95 @@
+extends RefCounted
+
+const SHADER := preload("res://assets/stylized_grass/grass.gdshader")
+const STEP := 0.40
+const CHUNK := 10.0
+const FADE_START := 16.0
+const FADE_END := 34.0
+const SCENES := ["res://assets/stylized_grass/grass.glb", "res://assets/stylized_grass/grass2.glb"]
+
+var material := ShaderMaterial.new()
+
+func build(terrain: Node3D, ground: ShaderMaterial) -> void:
+	var meshes: Array[Mesh] = []
+	var bounds: Array[AABB] = []
+	for path in SCENES:
+		var scene := load(path) as PackedScene
+		if not scene:
+			continue
+		var model := scene.instantiate()
+		var parts := model.find_children("*", "MeshInstance3D", true, false)
+		if not parts.is_empty() and parts[0].mesh:
+			meshes.append(parts[0].mesh)
+			bounds.append(parts[0].mesh.get_aabb())
+		model.free()
+	if meshes.is_empty():
+		return
+	material.shader = SHADER
+	var dimensions := Vector2(terrain.cols, terrain.rows) * float(terrain.CELL)
+	material.set_shader_parameter("map_size", dimensions)
+	material.set_shader_parameter("fade_start", FADE_START)
+	material.set_shader_parameter("fade_end", FADE_END)
+	var noise := NoiseTexture2D.new()
+	noise.width = 64
+	noise.height = 64
+	noise.seamless = true
+	noise.noise = FastNoiseLite.new()
+	material.set_shader_parameter("noise", noise)
+	apply_style(terrain.map.get("environment", {}))
+	sync_surface(ground)
+	var random := RandomNumberGenerator.new()
+	random.seed = 786235
+	var groups := {}
+	for z in ceili(dimensions.y / STEP):
+		for x in ceili(dimensions.x / STEP):
+			var point: Vector2 = (Vector2(x, z) + Vector2(random.randf(), random.randf())) * (STEP / terrain.CELL)
+			if not terrain.supports(point) or terrain.depth_at(point) > 0:
+				continue
+			var cell := Vector2i(point.floor())
+			var base := 0.0 if terrain.zones.get(cell) == "cells" or terrain.paths.has("%d,%d" % [cell.x, cell.y]) else 1.0
+			if terrain.paint and base > 0.0:
+				var paint: Image = terrain.paint
+				var pixel := Vector2i(point / Vector2(terrain.cols, terrain.rows) * Vector2(paint.get_size())).clamp(Vector2i.ZERO, paint.get_size() - Vector2i.ONE)
+				var color := paint.get_pixelv(pixel)
+				base *= smoothstep(-0.02, 0.07, color.g - color.r)
+			# The grid keeps coverage even while each tuft varies in position, size and rotation.
+			var variant := 0 if meshes.size() == 1 or random.randf() < 0.72 else 1
+			var scale := random.randf_range(0.29, 0.46) / bounds[variant].size.y
+			var basis := Basis(Vector3.UP, random.randf() * TAU).scaled(Vector3.ONE * scale)
+			var at := Vector3(point.x * terrain.CELL, terrain.ground_height(point) - 0.012, point.y * terrain.CELL)
+			var origin := Vector3(bounds[variant].get_center().x, bounds[variant].position.y, bounds[variant].get_center().z)
+			var key := Vector3i(floori(at.x / CHUNK), variant, floori(at.z / CHUNK))
+			if not groups.has(key):
+				groups[key] = []
+			var gradient: Vector2 = terrain.surface_gradient(point)
+			var normal_y := 1.0 / sqrt(1.0 + gradient.length_squared())
+			groups[key].append([Transform3D(basis, at - basis * origin), Color(base, normal_y, random.randf(), 1.0)])
+	for key: Vector3i in groups:
+		var batch := MultiMesh.new()
+		batch.transform_format = MultiMesh.TRANSFORM_3D
+		batch.use_custom_data = true
+		batch.mesh = meshes[key.y]
+		batch.instance_count = groups[key].size()
+		for i in batch.instance_count:
+			batch.set_instance_transform(i, groups[key][i][0])
+			batch.set_instance_custom_data(i, groups[key][i][1])
+		var patch := MultiMeshInstance3D.new()
+		patch.name = "GroundGrass"
+		patch.multimesh = batch
+		patch.material_override = material
+		patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# Godot culls by the batch center. Keep the batch until its nearest tuft has faded.
+		patch.visibility_range_end = FADE_END + batch.get_aabb().size.length() * 0.5 + 1.0
+		terrain.add_child(patch)
+
+func sync_surface(ground: ShaderMaterial) -> void:
+	if not material.shader:
+		return
+	for key in ["surface_painted", "auto_stone", "surface_masks", "surface_size"]:
+		var value: Variant = ground.get_shader_parameter(key)
+		if value != null:
+			material.set_shader_parameter(key, value)
+
+func apply_style(style: Dictionary) -> void:
+	if material.shader:
+		material.set_shader_parameter("wind", float(style.get("wind", 0.45)))

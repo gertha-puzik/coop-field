@@ -1,0 +1,183 @@
+shader_type spatial;
+render_mode blend_mix, depth_draw_always, cull_disabled, diffuse_burley, specular_schlick_ggx;
+
+group_uniforms Colors;
+uniform vec4 shallow_color : source_color = vec4(0.32, 0.52, 0.44, 0.18); // Verde musgo claro e cristalino
+uniform vec4 deep_color : source_color = vec4(0.06, 0.19, 0.16, 0.92);   // Verde floresta escuro profundo
+uniform float depth_distance : hint_range(0.1, 15.0, 0.1) = 3.2;
+uniform float beer_factor : hint_range(0.1, 5.0, 0.1) = 1.4;             // Absorção exponencial (Lei de Beer)
+
+group_uniforms Refraction_and_Caustics;
+uniform float refraction_strength : hint_range(0.0, 0.5, 0.01) = 0.12;   // Escala em metros (independente da distância da câmera)
+uniform vec3 caustic_color : source_color = vec3(0.85, 0.95, 0.65);      // Luz solar amarelada/esverdeada
+uniform float caustic_strength : hint_range(0.0, 3.0, 0.05) = 0.95;
+uniform float caustic_scale : hint_range(0.1, 10.0, 0.1) = 1.8;
+uniform float caustic_speed : hint_range(0.01, 1.0, 0.01) = 0.12;
+uniform float caustic_fade_depth : hint_range(0.5, 15.0, 0.1) = 4.5;
+
+group_uniforms Foam;
+uniform vec4 foam_color : source_color = vec4(0.92, 0.95, 0.88, 0.80);
+uniform float foam_distance : hint_range(0.01, 2.0, 0.01) = 0.22;
+uniform float foam_scale : hint_range(0.5, 20.0, 0.5) = 6.0;
+uniform float foam_speed : hint_range(0.01, 2.0, 0.01) = 0.08;
+uniform sampler2D foam_noise_texture : hint_default_white, filter_linear_mipmap, repeat_enable;
+
+group_uniforms Surface_Waves;
+uniform vec2 wave_speed = vec2(0.025, 0.018);
+uniform float wave_scale : hint_range(0.5, 20.0, 0.5) = 4.5;
+uniform sampler2D wave_noise_texture : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform float normal_strength : hint_range(0.0, 2.0, 0.05) = 0.55;
+uniform float wave_height : hint_range(0.0, 0.5, 0.01) = 0.02;
+uniform float wave_speed_vert : hint_range(0.1, 5.0, 0.1) = 1.0;
+
+group_uniforms Surface_PBR;
+uniform float roughness : hint_range(0.0, 1.0, 0.01) = 0.06;
+uniform float metallic : hint_range(0.0, 1.0, 0.05) = 0.0;
+uniform float specular : hint_range(0.0, 1.0, 0.05) = 0.65;
+uniform float fresnel_power : hint_range(0.5, 8.0, 0.1) = 3.5;
+uniform vec3 fresnel_color : source_color = vec3(0.45, 0.58, 0.50);
+
+// Buffers nativos da Godot 4 (filter_nearest no depth evita criar pontos fantasmas nas bordas!)
+uniform sampler2D depth_texture : hint_depth_texture, repeat_disable, filter_nearest;
+uniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_linear_mipmap;
+
+// Voronoi procedural para gerar malha de cáusticas luminosas no fundo do rio
+vec2 hash2(vec2 p) {
+	return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453);
+}
+
+float voronoi_caustics(vec2 uv, float time) {
+	vec2 i_st = floor(uv);
+	vec2 f_st = fract(uv);
+	float m_dist1 = 1.0;
+	float m_dist2 = 1.0;
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			vec2 neighbor = vec2(float(x), float(y));
+			vec2 point = hash2(i_st + neighbor);
+			point = 0.5 + 0.5 * sin(time + 6.2831 * point);
+			vec2 diff = neighbor + point - f_st;
+			float dist = length(diff);
+			if (dist < m_dist1) {
+				m_dist2 = m_dist1;
+				m_dist1 = dist;
+			} else if (dist < m_dist2) {
+				m_dist2 = dist;
+			}
+		}
+	}
+	float edge = m_dist2 - m_dist1;
+	return pow(clamp(1.0 - edge * 2.2, 0.0, 1.0), 3.0);
+}
+
+// Reconstrói a posição View-Space a partir de um UV e do Depth Buffer (Reverse-Z da Godot 4.3+)
+vec3 reconstruct_view_pos(vec2 uv, float raw_depth, mat4 inv_proj) {
+	#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	vec4 clip = vec4(vec3(uv, raw_depth) * 2.0 - 1.0, 1.0);
+#else
+	vec4 clip = vec4(uv * 2.0 - 1.0, raw_depth, 1.0);
+#endif
+	vec4 view = inv_proj * clip;
+	return view.xyz / view.w;
+}
+
+void vertex() {
+	float t = TIME * wave_speed_vert;
+	float w1 = sin(VERTEX.x * 1.5 + t) * cos(VERTEX.z * 1.1 + t * 0.8);
+	float w2 = sin(VERTEX.x * 2.7 - t * 0.6 + VERTEX.z * 2.0) * 0.4;
+	VERTEX.y += (w1 + w2) * wave_height;
+}
+
+void fragment() {
+	// 1. Normais de superfície em duas camadas cruzadas
+	vec2 uv_offset1 = UV * wave_scale + TIME * wave_speed;
+	vec2 uv_offset2 = UV * (wave_scale * 1.35) - TIME * (wave_speed * 0.75) + vec2(0.37, 0.61);
+	vec3 n1 = texture(wave_noise_texture, uv_offset1).rgb;
+	vec3 n2 = texture(wave_noise_texture, uv_offset2).rgb;
+	vec3 blended_normal_map = normalize(mix(n1, n2, 0.5));
+	vec2 normal_distortion = blended_normal_map.xy * 2.0 - 1.0;
+
+	// 2. Posição 3D da superfície da água e do fundo REAL (sem distorção)
+	float raw_depth_unrefracted = textureLod(depth_texture, SCREEN_UV, 0.0).r;
+	vec3 view_pos_unrefracted = reconstruct_view_pos(SCREEN_UV, raw_depth_unrefracted, INV_PROJECTION_MATRIX);
+	vec3 world_pos_unrefracted = (INV_VIEW_MATRIX * vec4(view_pos_unrefracted, 1.0)).xyz;
+	vec3 surface_world_pos = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+
+	// Distância ao longo do raio de visão e distância vertical real em metros no mundo (independente do ângulo da câmera!)
+	float ray_depth_unrefracted = max(0.0, VERTEX.z - view_pos_unrefracted.z);
+	float vertical_depth_unrefracted = max(0.0, surface_world_pos.y - world_pos_unrefracted.y);
+	// Usa uma combinação estável da profundidade vertical e do raio para que nem olhando de cima nem de lado dê saltos
+	float water_depth = mix(vertical_depth_unrefracted, ray_depth_unrefracted, 0.35);
+
+	// 3. Refração escalada pela distância da câmera (-VERTEX.z) e pela profundidade da água
+	// Assim, quando você afasta a câmera, a refração diminui proporcionalmente na tela e não atravessa o pilar!
+	float camera_dist = max(0.5, -VERTEX.z);
+	float refraction_depth_scale = clamp(water_depth / 0.5, 0.0, 1.0);
+	vec2 uv_offset = (normal_distortion * refraction_strength * refraction_depth_scale) / camera_dist;
+	vec2 refracted_uv = clamp(SCREEN_UV + uv_offset, vec2(0.001), vec2(0.999));
+
+	// 4. Verifica a profundidade do ponto refratado
+	float raw_depth_refracted = textureLod(depth_texture, refracted_uv, 0.0).r;
+	vec3 view_pos_refracted = reconstruct_view_pos(refracted_uv, raw_depth_refracted, INV_PROJECTION_MATRIX);
+	vec3 world_pos_refracted = (INV_VIEW_MATRIX * vec4(view_pos_refracted, 1.0)).xyz;
+
+	// Se o pixel refratado bater em algo ACIMA da superfície da água (ou mais perto da câmera que a água),
+	// fazemos um fallback suave para o ponto sem refração
+	float is_underwater = step(world_pos_refracted.y, surface_world_pos.y + 0.01) * step(view_pos_refracted.z, VERTEX.z + 0.01);
+	refracted_uv = mix(SCREEN_UV, refracted_uv, is_underwater);
+	vec3 final_bottom_world_pos = mix(world_pos_unrefracted, world_pos_refracted, is_underwater);
+
+	float refracted_ray_depth = max(0.0, VERTEX.z - view_pos_refracted.z);
+	float refracted_vert_depth = max(0.0, surface_world_pos.y - world_pos_refracted.y);
+	float final_water_depth = mix(water_depth, mix(refracted_vert_depth, refracted_ray_depth, 0.35), is_underwater);
+
+	// 5. Gradiente Água Rasa -> Profunda com absorção exponencial (Beer's Law)
+	float depth_normalized = clamp(final_water_depth / depth_distance, 0.0, 1.0);
+	float water_absorption = 1.0 - exp(-depth_normalized * beer_factor * 2.5);
+	vec4 water_tint = mix(shallow_color, deep_color, water_absorption);
+
+	// 6. Cáusticas projetadas no fundo submerso
+	// Atenua as cáusticas em paredes totalmente verticais (usando derivadas dFdx/dFdy da posição do mundo)
+	vec3 bottom_dx = dFdx(final_bottom_world_pos);
+	vec3 bottom_dy = dFdy(final_bottom_world_pos);
+	vec3 bottom_normal_world = normalize(cross(bottom_dx, bottom_dy));
+	float upward_surface_mask = clamp(abs(bottom_normal_world.y), 0.15, 1.0);
+
+	vec2 caustic_uv = final_bottom_world_pos.xz * caustic_scale + normal_distortion * 0.12;
+	float c1 = voronoi_caustics(caustic_uv, TIME * caustic_speed * 6.0);
+	float c2 = voronoi_caustics(caustic_uv * 1.4 + vec2(2.3, 1.7), -TIME * caustic_speed * 4.5);
+	float caustics = (c1 + c2 * 0.6) * upward_surface_mask;
+
+	float caustic_depth_mask = smoothstep(0.05, 0.35, final_water_depth) * (1.0 - smoothstep(0.5, caustic_fade_depth, final_water_depth));
+	vec3 caustic_light = caustic_color * caustics * caustic_strength * caustic_depth_mask;
+
+	// 7. Cena refratada no fundo + Cáusticas + Absorção da água
+	vec3 screen_bg = textureLod(screen_texture, refracted_uv, 0.0).rgb;
+	vec3 underwater_color = screen_bg + caustic_light * screen_bg;
+	vec3 final_water_color = mix(underwater_color, water_tint.rgb, water_tint.a);
+
+	// 8. Espuma orgânica e estável em qualquer ângulo/distância
+	// Usamos coordenadas de mundo (surface_world_pos.xz) para o ruído e distância 3D euclidiana até o ponto submerso
+	float world_dist_to_geometry = length(surface_world_pos - world_pos_unrefracted);
+	vec2 world_uv = surface_world_pos.xz * (foam_scale * 0.15);
+	vec2 foam_uv1 = world_uv + vec2(TIME * foam_speed, TIME * (foam_speed * 0.6));
+	vec2 foam_uv2 = world_uv * 1.6 - vec2(TIME * (foam_speed * 0.5), TIME * foam_speed);
+	float foam_noise = (texture(foam_noise_texture, foam_uv1).r + texture(foam_noise_texture, foam_uv2).r) * 0.5;
+
+	float shore_factor = 1.0 - smoothstep(0.0, foam_distance, world_dist_to_geometry);
+	float foam_mask = smoothstep(0.35, 0.85, shore_factor * (0.55 + 0.65 * foam_noise));
+	foam_mask *= shore_factor * foam_color.a;
+
+	// 9. Efeito Fresnel (reflexo suave da atmosfera da floresta em ângulos rasantes)
+	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), fresnel_power);
+	final_water_color = mix(final_water_color, fresnel_color, fresnel * 0.35);
+
+	// 10. Saída PBR realista
+	ALBEDO = mix(final_water_color, foam_color.rgb, foam_mask);
+	ALPHA = 1.0;
+	NORMAL_MAP = blended_normal_map;
+	NORMAL_MAP_DEPTH = normal_strength;
+	ROUGHNESS = mix(roughness, 0.7, foam_mask);
+	METALLIC = metallic;
+	SPECULAR = specular;
+}

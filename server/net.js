@@ -1,3 +1,6 @@
+import { publishedSanctuary } from "./sanctuary-publication.js";
+import { NATIVE_VIEW, NATIVE_VIEW_LIMIT, nativeRoomView, tickSanctuaryRest } from "./native-room-view.js";
+import { SANCTUARY_ID } from "./sanctuary.js";
 import { tickWaterEnergy } from "./water.js";
 import { checkpointStats, trainActiveSkills, flushSkillTraining } from './inventory-store.js';
 import { handleInventoryHttp } from './inventory-http.js';
@@ -35,8 +38,8 @@ import { dummyToggle, dummyMove, dummyGrab, dummyDrop, rabToggle, rabHit } from 
 import { atmo, atmoset, tickAtmosphere } from "./atmo.js";
 import { setMap, testMap, MAP_FILE, saveTestMap } from "./testmap.js";
 import { flushCatBook } from "./persist.js";
-import { handleAuthHttp, handleAuthFrame, handshake, flushAuth, COOKIE } from "./auth.js";
-import { handleCfgHttp } from "./runtime-config.js";
+import { handleAuthHttp, handleAuthFrame, handshake, flushAuth, COOKIE, sessionFromRequest } from "./auth.js";
+import { handleCfgHttp, json } from "./runtime-config.js";
 // F2: per-room admin-роуты (те же гейты /cfg-зоны: роль admin на сервере,
 // host-гейт public ниже прячет /cfg/rooms* целиком, CSRF-щит — общий apiZone).
 import { handleRoomCfgHttp } from "./room-config.js";
@@ -118,6 +121,10 @@ function dispatchMessage(ws, raw) {
     return;
   }
   const event = Array.isArray(msg) ? msg[0] : msg && msg.event;
+  if (event === NATIVE_VIEW) {
+    if (bytes <= NATIVE_VIEW_LIMIT) nativeRoomView(ws, Array.isArray(msg) ? msg[1] : msg);
+    return;
+  }
   // Размерный лимит на НЕ-setmap кадры: имя события известно только после
   // парса (мягкая реализация), зато после проверки кадр до обработчиков не
   // доходит — как если бы его отбросили до JSON.parse. setmap — единственное
@@ -149,7 +156,7 @@ function dispatchMessage(ws, raw) {
   else if (event === EV.FREEMOVE) freeMove(ws, payload || {});
   else if (event === EV.CELLSYNC) cellsync(ws, payload || {});
   else if (event === EV.JUMP) jump(ws, payload || {});
-  else if (event === EV.SETMAP) setMap(ws, payload || {});
+  else if (event === EV.SETMAP && locationFromRoom(ws.room?.code) !== SANCTUARY_ID) setMap(ws, payload || {});
   else if (event === EV.ROOMS) roomsInfo(ws, payload || {});
   else if (event === EV.AUTH) {
     Promise.resolve(handleAuthFrame(ws, payload || {}, ws.clientIp || "0")).catch((e) => {
@@ -308,6 +315,7 @@ export function startServer() {
         p.startsWith("/cfg/announcements/") ||
         p === "/cfg/inventory" || p.startsWith("/cfg/inventory/") || p === "/cfg/items" || p.startsWith("/cfg/items/") ||
         p === "/cfg/site-design" || p.startsWith("/cfg/site-design/") ||
+        p === "/cfg/sanctuary-map" ||
         p === "/cfg/console" || p.startsWith("/cfg/console/") ||
         p === "/cfg/admin" ||
         p.startsWith("/cfg/admin/") ||
@@ -416,6 +424,14 @@ export function startServer() {
       }
     }
     observeAdminChanges(req, res);
+    if (p === "/cfg/sanctuary-map" && req.method === "GET") {
+      if (!sessionFromRequest(req)?.account) return json(res, 401, { ok: false, reason: "auth_required" });
+      const published = publishedSanctuary();
+      if (!published || url.searchParams.get("version") !== published.map.seed)
+        return json(res, 404, { ok: false, reason: "not_found" });
+      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "private, no-store" });
+      return res.end(published.body);
+    }
     if (p === "/cfg/inventory" || p.startsWith("/cfg/inventory/") || p === "/cfg/items" || p.startsWith("/cfg/items/")) return handleInventoryHttp(req,res);
     if (p === "/cfg/site-design" || p.startsWith("/cfg/site-design/")) return handleSiteDesignHttp(req, res);
     if (p === "/cfg/console" || p.startsWith("/cfg/console/")) return handleAdminConsoleHttp(req, res);
@@ -547,6 +563,10 @@ export function startServer() {
   wss.on("connection", (ws, req) => {
     ws.isAlive = true;
     ws.hbMisses = 0;
+    // Browser WebSocket APIs cannot supply this header. The cookie continues
+    // to authenticate the player; the header only selects the native client.
+    ws.wanderpawsNative = req.headers["x-wanderpaws-client"] === "godot" &&
+      req.headers["sec-fetch-mode"] !== "websocket";
     handshake(ws, req); // назначает ws.clientIp (loopback+XFF → реальный адрес)
     const ip = ws.clientIp || String(req.socket.remoteAddress || "0");
     let counted = false;
@@ -622,6 +642,7 @@ export function startServer() {
     if (now >= nextSkillFlush) {
       nextSkillFlush = now + 1000;
       flushSkillTraining(now,false);
+      tickSanctuaryRest(rooms, now);
     }
   }, 250).unref();
 

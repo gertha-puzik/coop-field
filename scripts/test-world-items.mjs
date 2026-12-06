@@ -196,6 +196,21 @@ try {
   const ca = await connect(a),
     cb = await connect(b),
     cc = await connect(c);
+  const fromSlot = { area: "bag", index: 0 };
+  const hold = { action: "hold", from: fromSlot, expectedItemId: "nugget" };
+  assert.equal((await act(a, { ...hold, version: -1 })).reason, "stale_inventory");
+  assert.equal((await act(a, { ...hold, expectedItemId: "old-item" })).reason, "stale_inventory");
+  const held = await act(a, hold);
+  assert.equal(held.status, 200);
+  assert.equal(held.inventory.mouth.quantity, 1);
+  assert.equal(held.inventory.bag[0].quantity, 9);
+  assert.equal(held.inventory.weight, 27);
+  assert.equal((await world(a)).ground.length, 0);
+  assert.equal((await act(a, hold)).reason, "mouth_full");
+  const putBack = await act(a, { action: "stash", to: fromSlot, expectedItemId: "nugget" });
+  assert.equal(putBack.status, 200);
+  assert.equal(putBack.inventory.bag[0].quantity, 10);
+
   await move(ca, 2, 5);
   await move(cb, 3, 5);
   await move(cc, 8, 8);

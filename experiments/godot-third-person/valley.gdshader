@@ -1,8 +1,30 @@
 shader_type spatial;
 render_mode cull_disabled;
 
+#include "res://terrain_surface.gdshaderinc"
+
 uniform bool painted;
+uniform bool surface_painted;
+uniform bool auto_stone;
+uniform sampler2D surface_masks : filter_linear, repeat_disable;
+uniform vec2 surface_size = vec2(1.0);
+varying vec3 terrain_normal;
+uniform bool show_sculpt_preview;
+uniform sampler2D sculpt_preview : filter_linear, repeat_disable;
+uniform vec2 sculpt_size = vec2(1.0);
 uniform sampler2D map_paint : source_color, filter_linear_mipmap, repeat_disable;
+
+uniform sampler2D grass : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+varying vec2 grass_uv;
+
+void vertex() {
+	if (show_sculpt_preview) {
+		vec2 pixel_uv = (UV * (sculpt_size - vec2(1.0)) + vec2(0.5)) / sculpt_size;
+		VERTEX.y += texture(sculpt_preview, pixel_uv).r;
+	}
+	grass_uv = VERTEX.xz / 3.5;
+	terrain_normal = NORMAL;
+}
 
 void fragment() {
 	vec3 tint = COLOR.rgb;
@@ -10,6 +32,39 @@ void fragment() {
 		vec4 brush = texture(map_paint, UV);
 		tint = brush.rgb;
 	}
-	ALBEDO = tint;
+	float green = smoothstep(-0.02, 0.07, tint.g - tint.r);
+	float coverage = UV2.x * (painted ? green : 1.0);
+	vec3 blades = texture(grass, grass_uv).rgb;
+	float grain = texture(grass, grass_uv * 5.2).r;
+	float blotch = texture(grass, grass_uv * 0.63).g;
+	float soil_pattern = 0.89 + blotch * 0.14 + grain * 0.075;
+	float drift = texture(grass, grass_uv * 0.27 + vec2(0.15)).r;
+	float ripple = sin(dot(grass_uv, vec2(57.0, 81.0)) + drift * 8.0 + blotch * 2.5);
+	float sand_pattern = 0.93 + ripple * (0.012 + 0.024 * drift) + grain * 0.07;
+	float sand_color = painted ? smoothstep(0.55, 0.68, tint.r) : 0.0;
+	vec3 base_ground = tint * mix(soil_pattern, sand_pattern, sand_color);
+	vec3 green_ground = tint * mix(vec3(0.72), blades * 2.0, 0.72);
+	ALBEDO = mix(base_ground, mix(tint, green_ground, 0.7), coverage);
+	if (surface_painted || auto_stone) {
+		float flecks = texture(grass, grass_uv * 2.1).r;
+		vec3 stone = vec3(0.47, 0.45, 0.40) * (0.78 + flecks * 0.40);
+		if (auto_stone) {
+			ALBEDO = mix(ALBEDO, stone, 1.0 - smoothstep(0.65, 0.78, normalize(terrain_normal).y));
+		}
+		if (surface_painted) {
+			vec2 mask_uv = (UV * (surface_size - vec2(1.0)) + vec2(0.5)) / surface_size;
+			vec2 world_xz = grass_uv * 3.5;
+			vec4 weights = terrain_surface_weights(texture(surface_masks, mask_uv), world_xz);
+			vec3 green_paint = vec3(0.44, 0.52, 0.27) * (0.73 + flecks * 0.4);
+			float patches = terrain_noise(world_xz * 0.83 + vec2(7.2));
+			float texture_marks = terrain_noise(world_xz * vec2(5.0, 12.0));
+			vec3 dirt = mix(vec3(0.37, 0.24, 0.16), vec3(0.56, 0.41, 0.29), patches);
+			dirt *= soil_pattern * mix(0.88, 1.10, texture_marks);
+			vec3 sand = vec3(0.75, 0.65, 0.43) * sand_pattern;
+			float total = dot(weights, vec4(1.0));
+			ALBEDO = ALBEDO * (1.0 - clamp(total, 0.0, 1.0))
+				+ (weights.x * green_paint + weights.y * dirt + weights.z * sand + weights.w * stone) / max(1.0, total);
+		}
+	}
 	ROUGHNESS = 0.95;
 }

@@ -201,6 +201,18 @@ export function drainEnergy(accountId, characterId, cost, now) {
   if (spent > 0) setPlayerStats(key, gainSkill({...stats,energy:stats.energy-spent},"energy",spent));
 }
 
+export function recoverZoneEnergy(resting, now) {
+  let updated;
+  for (const [key, amount] of resting) {
+    const stats = persistedStats(key, now);
+    const energy = Math.min(energyLimit(key), stats.energy + amount);
+    if (energy <= stats.energy) continue;
+    updated ??= { ...store.playerStats };
+    updated[key] = { ...stats, energy };
+  }
+  if (updated) commit({ ...store, playerStats: updated });
+}
+
 export function setCharacterStat(accountId, characterId, stat, value) {
   if ((stat !== "energy" && stat !== "comfort") || !Number.isFinite(value) || value < 0 || value > 100)
     return false;
@@ -668,6 +680,21 @@ export function worldItemAction(accountId, characterId, room, raw) {
       quantity: (other?.quantity || 0) + 1,
     };
     inventory.mouth = null;
+  } else if (raw.action === "hold") {
+    if (inventory.mouth) return { error: "mouth_full" };
+    const { area, index } = raw.from || {};
+    if (
+      !["bag", "hotbar"].includes(area) ||
+      !Number.isInteger(index) ||
+      index < 0 ||
+      index >= inventory[area].length
+    ) return { error: "invalid_slot" };
+    const stack = inventory[area][index];
+    if (!stack) return { error: "empty_slot" };
+    if (raw.expectedItemId && raw.expectedItemId !== stack.itemId)
+      return { error: "stale_inventory", status: 409 };
+    inventory.mouth = { itemId: stack.itemId, quantity: 1 };
+    if (--stack.quantity === 0) inventory[area][index] = null;
   } else if (raw.action === "drop") {
     let itemId;
     if (raw.from === "mouth") {
