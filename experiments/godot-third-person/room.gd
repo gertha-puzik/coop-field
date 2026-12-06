@@ -34,6 +34,7 @@ var inventory := Inventory.new()
 var actors := Node3D.new()
 var peers: Dictionary = {}
 var own_id := ""
+var account_logins := {}
 var connected := false
 var last_position := Vector2.ZERO
 var last_supported := Vector2.ZERO
@@ -115,6 +116,7 @@ func _clear_room() -> void:
 	coat_wait = 0.0
 	pose_wait = 0.0
 	own_id = ""
+	account_logins.clear()
 	was_moving = false
 	jump_sent = false
 	for child in actors.get_children():
@@ -140,16 +142,16 @@ func _join_failed(text: String) -> void:
 	connection_status.emit(text, false)
 
 func _on_frame(event: String, data: Variant) -> void:
+	if not pending_field.is_empty() and event in ["move", "update cat", "freemove", "atmo", "chat", "chatlog"]:
+		if pending_world_frames.size() < 512:
+			pending_world_frames.append([event, data])
+		return
 	if event == "chatlog" and data is Array:
 		for row in data:
 			if row is Dictionary:
 				_append_chat(row)
 		return
 	if not data is Dictionary:
-		return
-	if not pending_field.is_empty() and event in ["move", "update cat", "freemove", "atmo"]:
-		if pending_world_frames.size() < 512:
-			pending_world_frames.append([event, data])
 		return
 	match event:
 		"whoami":
@@ -283,6 +285,8 @@ func _feet(cat: Dictionary) -> Vector2:
 
 func _update_cat(cat: Dictionary) -> void:
 	var id := str(cat.get("id", ""))
+	if not id.is_empty() and cat.has("accountLogin"):
+		account_logins[id] = str(cat.accountLogin)
 	if id.is_empty() or id == own_id:
 		return
 	if int(cat.x) == 0 and int(cat.y) == 0:
@@ -299,17 +303,40 @@ func _update_cat(cat: Dictionary) -> void:
 		cat_model.name = "CatModel"
 		actor.add_child(cat_model)
 		cat_model.load_player_poses(false)
-		var label := Label3D.new()
-		label.name = "Nameplate"
-		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		label.position.y = 1.1
-		label.pixel_size = 0.006
-		actor.add_child(label)
+		_add_nameplate_line(actor, "Nameplate", 28)
+		_add_nameplate_line(actor, "AccountLogin", 23)
+		_add_nameplate_line(actor, "ServerStatus", 23)
 		peers[id] = actor
 	var peer: Node3D = peers[id]
-	var label: Label3D = peer.get_node("Nameplate")
-	label.text = str(cat.get("login", label.text))
+	var nickname: Label3D = peer.get_node("Nameplate")
+	var login: Label3D = peer.get_node("AccountLogin")
+	var status: Label3D = peer.get_node("ServerStatus")
+	if cat.has("login"):
+		var name_text := str(cat.login).strip_edges()
+		nickname.text = "‹ %s ›" % name_text if not name_text.is_empty() else ""
+	login.text = account_logins.get(id, "")
+	if cat.has("status"):
+		status.text = str(cat.status).strip_edges()
+	var height := 0.52
+	for line: Label3D in [status, login, nickname]:
+		line.visible = not line.text.is_empty()
+		line.position.y = height
+		if line.visible:
+			height += 0.066
 	_set_target(peer, target)
+
+func _add_nameplate_line(actor: Node3D, line_name: String, font_size: int) -> void:
+	var line := Label3D.new()
+	line.name = line_name
+	line.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	line.font_size = font_size
+	line.pixel_size = 0.0025
+	line.outline_size = 6
+	line.no_depth_test = true
+	line.render_priority = 8
+	line.outline_render_priority = 7
+	line.layers = 1 << 18
+	actor.add_child(line)
 
 func _set_target(actor: Node3D, target: Vector3) -> void:
 	actor.set_meta("target", target)
@@ -412,7 +439,7 @@ func _send_chat(value: String) -> void:
 	message.release_focus()
 
 func _append_chat(row: Dictionary) -> void:
-	chat_panel.append(row)
+	chat_panel.append(row, account_logins.get(str(row.get("id", "")), ""))
 
 func _add_line(line: String) -> void:
 	chat_panel.append_line(line)

@@ -65,7 +65,7 @@ func _select(value: String) -> void:
 		tabs[key].set_pressed_no_signal(key == value)
 	_render()
 
-func append(row: Dictionary) -> void:
+func append(row: Dictionary, known_login := "") -> void:
 	var key := "global" if row.get("channel") == "global" else "near"
 	var identity := "%s:%s:%s" % [key, "" if key == "global" else str(row.get("room", "")), str(row.get("seq", ""))]
 	if row.has("seq") and seen.has(identity):
@@ -73,7 +73,17 @@ func append(row: Dictionary) -> void:
 	seen[identity] = true
 	if seen.size() > 300:
 		seen.erase(seen.keys()[0])
-	append_line("%s — %s" % [row.get("login", ""), row.get("text", "")], key)
+	var nickname := str(row.get("login", "")).strip_edges()
+	var account := str(row.get("accountLogin", known_login)).strip_edges()
+	var author := nickname if account.is_empty() else account
+	if not account.is_empty() and not nickname.is_empty():
+		author = "%s - %s" % [account, nickname]
+	var clock := ""
+	if row.has("ts"):
+		var seconds := int(row.ts) / 1000.0
+		var local := Time.get_datetime_dict_from_unix_time(int(seconds) + int(Time.get_time_zone_from_system().bias) * 60)
+		clock = "[%02d:%02d] " % [local.hour, local.minute]
+	append_line("%s%s: %s" % [clock, author, row.get("text", "")], key)
 
 func append_line(line: String, target := "") -> void:
 	var key := channel if target.is_empty() else target
