@@ -44,7 +44,7 @@ export function nativeRoomView(ws, raw, now = Date.now()) {
     view = { coat: raw.coat };
   } else if (raw.type === "motion") {
     if (now - (cat.nativeMotionAt ?? 0) < 40 ||
-        ![0, 1, 2, 3, 5, 6, 7].includes(raw.pose) ||
+        ![0, 1, 2, 3, 5, 6, 7, 8, 9].includes(raw.pose) ||
         ![raw.height, raw.yaw, raw.roll].every(Number.isFinite)) return;
     cat.nativeMotionAt = now;
     view = cat.nativePose = {
