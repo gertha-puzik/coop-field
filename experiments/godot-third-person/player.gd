@@ -32,6 +32,9 @@ var arm := SpringArm3D.new()
 var camera := Camera3D.new()
 var collider := CollisionShape3D.new()
 var jump_requested := false
+var request_online_jump: Callable
+var online_jump_approved := false
+var airborne_jump := false
 var facing := 0.0
 var support_normal := Vector3.UP
 var cat_visual: Node3D
@@ -212,17 +215,21 @@ func _walk(input: Vector2, delta: float, run_requested := false) -> void:
 	if swimming:
 		var target_height := water_rules.float_height(surface, bed, water_depth) if water_rules else maxf(bed, surface - WaterRules.SWIM_FLOAT_HEIGHT)
 		velocity.y = clampf((target_height - position.y) * 7.0, -2.0, 2.5)
-	elif jump_requested and is_on_floor() and water_depth <= 1 and (not local_stats or local_stats.can_jump()):
+	elif is_on_floor() and water_depth <= 1 and _try_jump(local_stats):
 		jump_phase = 1
 		jump_phase_left = CatMotion.JUMP_CLIPS[0].length
 		velocity.y = sqrt(2.0 * GRAVITY * terrain_step * 2.0) + GRAVITY / Engine.physics_ticks_per_second if terrain_step > 0.0 else JUMP_SPEED
+		airborne_jump = true
 	elif not is_on_floor():
 		velocity.y -= GRAVITY * delta
 	jump_requested = false
+	online_jump_approved = false
 	var before := global_position
 	var motion := Vector3(planar.x, 0, planar.y) * delta
 	var stepped := terrain_step > 0.0 and (is_on_floor() or swimming or was_swimming) and velocity.y <= 0.0 and _step_up(motion)
 	move_and_slide()
+	if is_on_floor() or swimming:
+		airborne_jump = false
 	if stepped:
 		apply_floor_snap()
 	_align_to_surface(delta)
@@ -247,6 +254,15 @@ func _walk(input: Vector2, delta: float, run_requested := false) -> void:
 	if is_instance_valid(footprints):
 		var stride := actual_speed * delta if is_on_floor() and water_depth == 0 and actual_speed > 0.16 else 0.0
 		footprints.observe(water_map, global_position, facing, stride)
+
+func _try_jump(local_stats: PlayerStats) -> bool:
+	if input_blocked:
+		return false
+	if local_respawn:
+		return jump_requested and (not local_stats or local_stats.can_jump())
+	if jump_requested and not online_jump_approved and request_online_jump.is_valid():
+		request_online_jump.call()
+	return online_jump_approved
 
 func _update_jump_pose(delta: float) -> void:
 	if swimming:
@@ -313,6 +329,8 @@ func _respawn() -> void:
 	reset_physics_interpolation()
 	velocity = Vector3.ZERO
 	jump_requested = false
+	online_jump_approved = false
+	airborne_jump = false
 	facing = spawn_yaw
 	support_normal = Vector3.UP
 	visual.rotation = Vector3(0, facing, 0)

@@ -30,8 +30,7 @@ var energy_text := Label.new()
 var comfort_text := Label.new()
 var detail_energy := Label.new()
 var detail_comfort := Label.new()
-var notice := Label.new()
-var notice_timer := Timer.new()
+var energy_flash := Timer.new()
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -41,9 +40,6 @@ func _ready() -> void:
 	offset_right = -16
 	offset_top = -192
 	offset_bottom = -16
-	_label(notice, "", Vector2(0, -27), Vector2(366, 24), 14)
-	notice.add_theme_color_override("font_shadow_color", Color("#241d2e"))
-	notice.add_theme_constant_override("shadow_offset_y", 2)
 	for request in [fetch, history_fetch]:
 		request.max_redirects = 0
 		request.timeout = 5
@@ -55,12 +51,9 @@ func _ready() -> void:
 	poll.wait_time = 2.0
 	poll.timeout.connect(_refresh_online)
 	poll.start()
-	add_child(notice_timer)
-	notice_timer.one_shot = true
-	notice_timer.timeout.connect(func() -> void: notice.text = "")
-	stats.energy_refused.connect(func(message: String) -> void:
-		notice.text = message
-		notice_timer.start(2.5))
+	add_child(energy_flash)
+	energy_flash.one_shot = true
+	stats.energy_refused.connect(func() -> void: energy_flash.start(0.85))
 	var details := Button.new()
 	details.text = "Подробнее  ⌃"
 	details.tooltip_text = "Характеристики игрока"
@@ -196,7 +189,10 @@ func _draw() -> void:
 		return
 	draw_style_box(Olive.box(Color("#2d301ce9"), Color("#b49d5b"), 20), Rect2(0, 38, 366, 138))
 	draw_style_box(Olive.box(Color("#363b22"), Color("#b49d5b"), 16), Rect2(266, 5, 91, 166))
-	draw_style_box(Olive.box(Color("#242819"), Color("#827641"), 6), ENERGY_TRACK)
+	var flashing := not energy_flash.is_stopped()
+	var track_color := Color("#6d211e") if flashing else Color("#242819")
+	var border_color := Color("#ff7568") if flashing else Color("#827641")
+	draw_style_box(Olive.box(track_color, border_color, 6), ENERGY_TRACK)
 	draw_style_box(Olive.box(Color("#262c18"), Color("#827641"), 7), COMFORT_TRACK)
 	var online := is_instance_valid(room) and bool(room.connected)
 	var energy := float(online_stats.get("energy", 0.0)) if online else stats.energy
@@ -204,7 +200,7 @@ func _draw() -> void:
 	var inner := ENERGY_TRACK.grow(-2)
 	inner.size.x *= clampf(energy / maxf(1.0, maximum), 0.0, 1.0)
 	if inner.size.x > 0.0:
-		draw_texture_rect(energy_fill, inner, false)
+		draw_texture_rect(energy_fill, inner, false, Color("#ff6258") if flashing else Color.WHITE)
 	var track := COMFORT_TRACK.grow(-2)
 	draw_texture_rect(comfort_fill, track, false)
 	if not online or not online_stats.is_empty():

@@ -41,12 +41,15 @@ var last_supported := Vector2.ZERO
 var move_elapsed := 0.0
 var was_moving := false
 var jump_sent := false
+var jump_request_id := 0
+var jump_request_deadline := 0
 var chat_panel := preload("res://chat_dock.gd").new()
 var message: LineEdit = chat_panel.message
 var can_open_admin := false
 
 func _ready() -> void:
 	layer = 3
+	player.request_online_jump = _request_jump
 	session.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(session)
 	map_fetch.process_mode = Node.PROCESS_MODE_ALWAYS
@@ -119,6 +122,8 @@ func _clear_room() -> void:
 	account_logins.clear()
 	was_moving = false
 	jump_sent = false
+	jump_request_deadline = 0
+	player.online_jump_approved = false
 	for child in actors.get_children():
 		actors.remove_child(child)
 		child.queue_free()
@@ -171,7 +176,13 @@ func _on_frame(event: String, data: Variant) -> void:
 				_set_target(peer, _actor_position(point))
 		NATIVE_VIEW:
 			if connected:
-				_apply_native_view(data)
+				if data.has("jumpApproved"):
+					if jump_request_deadline > Time.get_ticks_msec() and int(data.jumpApproved) == jump_request_id:
+						jump_request_deadline = 0
+						jump_sent = true
+						player.online_jump_approved = true
+				else:
+					_apply_native_view(data)
 		"atmo":
 			if connected:
 				atmosphere.sync_room(data)
@@ -185,9 +196,15 @@ func _on_frame(event: String, data: Variant) -> void:
 				_join_failed("Вход в комнату отклонён (%s)." % reason)
 		"refuse":
 			if connected:
-				if data.get("code") == "sprint_energy":
-					player.online_can_sprint = false
-				_add_line(str(data.get("text", "Сервер отклонил действие.")))
+				match str(data.get("code", "")):
+					"jump_energy":
+						jump_request_deadline = 0
+						player.stats.energy_refused.emit()
+					"sprint_energy":
+						player.online_can_sprint = false
+						player.stats.energy_refused.emit()
+					_:
+						_add_line(str(data.get("text", "Сервер отклонил действие.")))
 
 func _join(data: Dictionary) -> void:
 	var map: Variant = data.get("map")
@@ -387,6 +404,19 @@ func _send_native_view(point: Vector2) -> void:
 			sent_coat = model.applied_coat
 	coat_wait = 1.1
 
+func _request_jump() -> void:
+	if not connected or jump_sent or jump_request_deadline > Time.get_ticks_msec():
+		return
+	var point := Vector2(player.position.x, player.position.z) / Valley.CELL
+	if not terrain.supports(point):
+		return
+	jump_request_id += 1
+	if session.send_event("freemove", {"x": point.x - FOOT.x, "y": point.y - FOOT.y,
+			"foot": {"dx": FOOT.x, "dy": FOOT.y}, "jp": 1, "jumpRequest": jump_request_id}) == OK:
+		jump_request_deadline = Time.get_ticks_msec() + 1500
+		# Send a grounded frame after a timed-out or cancelled request.
+		jump_sent = true
+
 func _process(delta: float) -> void:
 	if not connected:
 		return
@@ -414,9 +444,11 @@ func _process(delta: float) -> void:
 	if move_elapsed < MOVE_INTERVAL:
 		return
 	move_elapsed = 0.0
+	if jump_request_deadline > Time.get_ticks_msec() or player.online_jump_approved:
+		return
 	var point := Vector2(player.position.x, player.position.z) / Valley.CELL
 	var supported := terrain.supports(point)
-	var jumping := player.water_depth <= 1 and not player.swimming and (player.velocity.y > 0.1 or (jump_sent and not player.is_on_floor() and player.position.y > -2.0))
+	var jumping := player.airborne_jump
 	var moving := point.distance_squared_to(last_position) > 0.000001
 	if not jumping and not supported:
 		player.relocate(_actor_position(last_supported), false)

@@ -1,6 +1,6 @@
 extends Node
 
-signal energy_refused(message: String)
+signal energy_refused
 
 # Browser defaults and settlement rules from server/player-stats.js.
 const SAVE_PATH := "user://player-stats.cfg"
@@ -14,7 +14,7 @@ const BONUS_PERCENT := 4.0
 const REGEN_SECONDS := 20.0
 const AFK_SECONDS := 600.0
 const TRAVEL_COST := 10.0
-const JUMP_COST := 2.0
+const JUMP_COST := 1.0
 const SPRINT_COST := 2.0
 const SPRINT_SECONDS := 3.0
 
@@ -117,14 +117,14 @@ func spend(cost: float) -> bool:
 func can_jump() -> bool:
 	if spend(JUMP_COST):
 		return true
-	energy_refused.emit("Для прыжка нужно 2 ед. энергии.")
+	energy_refused.emit()
 	return false
 
 func can_run(delta: float) -> bool:
 	if sprint_credit <= 1e-9:
 		if not spend(SPRINT_COST):
 			if not sprint_refused:
-				energy_refused.emit("Не хватает энергии для бега.")
+				energy_refused.emit()
 			sprint_refused = true
 			return false
 		sprint_credit = SPRINT_SECONDS
