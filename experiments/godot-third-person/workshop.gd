@@ -149,6 +149,7 @@ func _ready() -> void:
 	layout = _load_layout()
 	_normalize_ids(layout)
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	camera.size = _map_size().y * Valley.CELL * 1.7
 	orbit_center = Vector3(_map_size().x, 0, _map_size().y) * Valley.CELL * 0.5
 	camera.h_offset = 3.5
