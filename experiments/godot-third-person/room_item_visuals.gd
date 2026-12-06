@@ -6,6 +6,7 @@ var textures := {}
 var pending := {}
 var retry_at := {}
 var ground := {}
+var ground_materials := {}
 var mouths := {}
 var origin := ""
 
@@ -58,6 +59,9 @@ func sync(rows: Array, actors: Array, definitions: Dictionary, room: CanvasLayer
 			sprite.position = surface_position(room.terrain, point) + Vector3.UP * 0.15
 			ground[id] = sprite
 		_set_texture(ground[id], definitions, str(row.itemId), 0.29)
+		var item: Sprite3D = ground[id]
+		if item.texture:
+			item.material_override = _ground_material(item.texture)
 	_remove_missing(ground, present)
 
 	present.clear()
@@ -100,6 +104,19 @@ func _set_texture(sprite: Sprite3D, definitions: Dictionary, id: String, size: f
 		sprite.texture = texture
 		if texture:
 			sprite.pixel_size = size / maxf(texture.get_width(), texture.get_height())
+
+func _ground_material(texture: Texture2D) -> StandardMaterial3D:
+	if not ground_materials.has(texture):
+		var material := StandardMaterial3D.new()
+		material.albedo_texture = texture
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		material.alpha_scissor_threshold = 0.12
+		material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		material.emission_enabled = true
+		material.emission_texture = texture
+		material.emission_energy_multiplier = 0.38
+		ground_materials[texture] = material
+	return ground_materials[texture]
 
 func _remove_missing(sprites: Dictionary, present: Dictionary) -> void:
 	for id in sprites.keys():

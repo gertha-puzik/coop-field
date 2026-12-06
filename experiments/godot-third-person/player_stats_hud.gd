@@ -210,7 +210,6 @@ func _draw() -> void:
 	if not online or not online_stats.is_empty():
 		var comfort := float(online_stats.get("comfort", 0.0)) if online else stats.comfort
 		var center := Vector2(track.get_center().x, lerpf(track.end.y - 3.0, track.position.y + 3.0, clampf(comfort / 100.0, 0.0, 1.0)))
-		draw_circle(center, 11.0, Color("#363b22"), true, -1, true)
 		draw_arc(center, 11.0, 0, TAU, 40, GOLD, 1.0, true)
 		draw_texture_rect(PAW, Rect2(center - Vector2(9, 9), Vector2(18, 18)), false, GOLD)
 

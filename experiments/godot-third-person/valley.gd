@@ -958,6 +958,7 @@ func _add_rock_shelter(cave: bool, at: Vector3, factor: float, angle: float) -> 
 	root.position = at
 	root.rotation_degrees.y = angle
 	workshop_nodes[_object_index] = root
+	root.set_meta("rain_shelter", AABB(Vector3(-0.65, 0.0, -1.18) * factor, Vector3(1.30, 1.7, 2.28) * factor))
 	var stones := [
 		[Vector3(-1.18, 0.94, 0), Vector3(1.05, 2.0, 2.4), 0.10],
 		[Vector3(1.18, 0.94, 0), Vector3(1.05, 2.0, 2.4), -0.10],

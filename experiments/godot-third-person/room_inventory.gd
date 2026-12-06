@@ -46,7 +46,9 @@ var mouth_text := Label.new()
 var heading: Label
 var heading_font: Font
 var mouth_caption := Label.new()
-var offers := HBoxContainer.new()
+var offer_popup := PanelContainer.new()
+var offer_caption := Label.new()
+var incoming_offer := {}
 var status_ttl := 0.0
 var render_elapsed := 0.0
 var active_slot := 0
@@ -55,7 +57,6 @@ var fetch_path := ""
 var submitting := false
 var submitted_action := ""
 var target := ""
-var last_offer := ""
 
 func build(host: CanvasLayer) -> void:
 	room = host
@@ -77,6 +78,7 @@ func build(host: CanvasLayer) -> void:
 	_build_backdrop()
 	_build_hotbar()
 	_build_panel()
+	_build_offer_popup()
 	context.theme = theme
 	context.add_theme_stylebox_override("panel", _frame(Color("#35361b"), Color("#a09249"), 14, 8))
 	context.add_theme_font_size_override("font_size", 18)
@@ -208,7 +210,6 @@ func _build_panel() -> void:
 	mouth_status.add_child(mouth_slot)
 	mouth_status.add_child(mouth_caption)
 	mouth_caption.text = "В пасти пусто"
-	contents.add_child(offers)
 
 func set_pobeda_enabled(enabled: bool) -> void:
 	if is_instance_valid(heading):
@@ -390,6 +391,8 @@ func _committed(result: int, code: int, _headers: PackedStringArray, body: Packe
 	if code == 200 and data is Dictionary and data.get("ok") == true:
 		if data.get("inventory") is Dictionary:
 			_apply_inventory(data.inventory)
+		if submitted_action in ["accept", "cancel"]:
+			_refresh_offers([])
 		source.clear()
 		_status("Готово.")
 	else:
@@ -486,8 +489,10 @@ func _offer() -> void:
 	var best := 1.5
 	var point: Vector2 = Vector2(room.player.position.x, room.player.position.z) / room.terrain.CELL
 	for actor: Dictionary in field.get("players", []):
+		if str(actor.id) == room.own_id or actor.get("x") == null or actor.get("y") == null:
+			continue
 		var distance := point.distance_to(Vector2(float(actor.x), float(actor.y)))
-		if str(actor.id) != room.own_id and distance < best:
+		if distance < best:
 			best = distance
 			nearest = actor
 	if nearest.is_empty():
@@ -495,20 +500,55 @@ func _offer() -> void:
 	else:
 		_world_action({"action": "offer", "targetId": int(nearest.id)})
 
+func _build_offer_popup() -> void:
+	offer_popup.add_theme_stylebox_override("panel", _frame(Color("#333720f5"), Olive.GOLD, 12, 9))
+	offer_popup.custom_minimum_size.x = 260
+	add_child(offer_popup)
+	var content := VBoxContainer.new()
+	offer_popup.add_child(content)
+	content.add_child(offer_caption)
+	offer_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	offer_caption.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var actions := HBoxContainer.new()
+	actions.alignment = BoxContainer.ALIGNMENT_CENTER
+	content.add_child(actions)
+	_button(actions, "Принять", _answer_offer.bind("accept"))
+	_button(actions, "Отклонить", _answer_offer.bind("cancel"))
+	for button: Button in actions.get_children():
+		button.focus_mode = Control.FOCUS_NONE
+	var tip := Label.new()
+	tip.text = "Alt — показать курсор"
+	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tip.add_theme_font_size_override("font_size", 12)
+	content.add_child(tip)
+	offer_popup.hide()
+
+func _answer_offer(action: String) -> void:
+	if not incoming_offer.is_empty() and not submitting:
+		_world_action({"action": action, "offerId": incoming_offer.id})
+
 func _refresh_offers(list: Array) -> void:
-	var offer: Dictionary = {} if list.is_empty() else list[0]
-	var id := str(offer.get("id", ""))
-	if id == last_offer:
+	incoming_offer = {} if list.is_empty() else list[0]
+	if not incoming_offer.is_empty():
+		var item: Dictionary = definitions.get(str(incoming_offer.get("itemId", "")), {})
+		offer_caption.text = "%s хочет передать вам предмет «%s»" % [
+			incoming_offer.get("name", "Игрок"), incoming_offer.get("itemName", item.get("name", "Предмет"))]
+	else:
+		offer_popup.hide()
+
+func _position_offer() -> void:
+	var camera := get_viewport().get_camera_3d()
+	var peer: Node3D = room.peers.get(str(incoming_offer.get("fromId", "")))
+	offer_popup.visible = not panel.visible and not room.menu_open and not submitting and is_instance_valid(peer) and camera != null
+	if not offer_popup.visible:
 		return
-	last_offer = id
-	for child in offers.get_children():
-		offers.remove_child(child)
-		child.queue_free()
-	if id.is_empty():
-		return
-	_status("%s предлагает предмет. Открой инвентарь." % offer.get("name", "Игрок"))
-	_button(offers, "Принять", func() -> void: _world_action({"action": "accept", "offerId": id}))
-	_button(offers, "Отклонить", func() -> void: _world_action({"action": "cancel", "offerId": id}))
+	var nameplate := peer.get_node_or_null("Nameplate") as Node3D
+	var anchor := nameplate.global_position + Vector3.UP * 0.22 if nameplate else peer.global_position + Vector3.UP
+	var screen := camera.unproject_position(anchor)
+	var viewport := get_viewport_rect()
+	offer_popup.visible = not camera.is_position_behind(anchor) and viewport.has_point(screen)
+	offer_popup.position = (screen - Vector2(offer_popup.size.x * 0.5, offer_popup.size.y)).clamp(
+		Vector2(8, 8), viewport.size - offer_popup.size - Vector2(8, 8))
 
 func _process(delta: float) -> void:
 	if not visible or not room.connected:
@@ -518,6 +558,7 @@ func _process(delta: float) -> void:
 		notice.hide()
 	render_elapsed += delta
 	_position_mouth_proxy()
+	_position_offer()
 	if render_elapsed < 0.12:
 		return
 	render_elapsed = 0.0

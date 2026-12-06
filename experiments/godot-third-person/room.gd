@@ -25,6 +25,10 @@ var menu_open := false
 var player: Player
 var atmosphere: Node3D
 var terrain: Valley
+var workshop: Workshop
+var map_fetch := HTTPRequest.new()
+var pending_field := {}
+var pending_world_frames: Array = []
 var session := Session.new()
 var inventory := Inventory.new()
 var actors := Node3D.new()
@@ -44,6 +48,12 @@ func _ready() -> void:
 	layer = 3
 	session.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(session)
+	map_fetch.process_mode = Node.PROCESS_MODE_ALWAYS
+	map_fetch.timeout = 15.0
+	map_fetch.max_redirects = 0
+	map_fetch.body_size_limit = 12 * 1024 * 1024
+	map_fetch.request_completed.connect(_map_downloaded)
+	add_child(map_fetch)
 	actors.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(actors)
 	session.received.connect(_on_frame)
@@ -95,6 +105,9 @@ func leave_room() -> void:
 	_update_input()
 
 func _clear_room() -> void:
+	map_fetch.cancel_request()
+	pending_field.clear()
+	pending_world_frames.clear()
 	inventory.stop()
 	connected = false
 	sent_pose.clear()
@@ -133,6 +146,10 @@ func _on_frame(event: String, data: Variant) -> void:
 				_append_chat(row)
 		return
 	if not data is Dictionary:
+		return
+	if not pending_field.is_empty() and event in ["move", "update cat", "freemove", "atmo"]:
+		if pending_world_frames.size() < 512:
+			pending_world_frames.append([event, data])
 		return
 	match event:
 		"whoami":
@@ -173,20 +190,47 @@ func _on_frame(event: String, data: Variant) -> void:
 func _join(data: Dictionary) -> void:
 	var map: Variant = data.get("map")
 	if not map is Dictionary or not map.has("cols") or not map.has("rows"):
-		_join_failed("Сервер не прислал карту Долины.")
+		_join_failed("Сервер не прислал карту комнаты.")
 		return
-	var sanctuary := str(data.get("room", "")) == Session.SANCTUARY_ROOM
-	if sanctuary:
-		var signature := "sanctuary-" + FileAccess.get_sha256(Workshop.SANCTUARY_PATH).left(16)
-		if map.get("seed") != signature:
-			_join_failed("Версия карты Святилища отличается от серверной. Проверь обновления игры.")
-			return
-		var detailed: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(Workshop.SANCTUARY_PATH))
-		if int(detailed.get("cols", 0)) != int(map.cols) or int(detailed.get("rows", 0)) != int(map.rows):
-			_join_failed("Не удалось сверить размеры карты Святилища.")
-			return
-		detailed.sanctuary = true
-		map = detailed
+	if str(data.get("room", "")) != Session.SANCTUARY_ROOM:
+		_join_with_map(data, map, false)
+		return
+	var version := str(map.get("seed", ""))
+	var signature := "sanctuary-" + FileAccess.get_sha256(Workshop.SANCTUARY_PATH).left(16)
+	if version == signature:
+		_finish_sanctuary(data, JSON.parse_string(FileAccess.get_file_as_string(Workshop.SANCTUARY_PATH)))
+		return
+	map_fetch.cancel_request()
+	pending_world_frames.clear()
+	pending_field = data
+	if session.sanctuary_request(map_fetch, version) == OK:
+		connection_status.emit("Загрузка карты Грибного святилища…", true)
+	else:
+		_join_failed("Не удалось запросить карту Грибного святилища.")
+
+func _map_downloaded(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	var data := pending_field
+	pending_field = {}
+	if data.is_empty():
+		return
+	var digest := HashingContext.new()
+	digest.start(HashingContext.HASH_SHA256)
+	digest.update(body)
+	var version := "sanctuary-" + digest.finish().hex_encode().left(16)
+	if result != HTTPRequest.RESULT_SUCCESS or code != 200 or version != data.map.seed:
+		_join_failed("Не удалось загрузить опубликованную карту Грибного святилища.")
+		return
+	_finish_sanctuary(data, JSON.parse_string(body.get_string_from_utf8()))
+
+func _finish_sanctuary(data: Dictionary, raw: Variant) -> void:
+	var detailed := workshop.decode_layout(raw)
+	if detailed.is_empty() or int(detailed.cols) != int(data.map.cols) or int(detailed.rows) != int(data.map.rows):
+		_join_failed("Опубликованная карта несовместима с этой версией игры.")
+		return
+	detailed.sanctuary = true
+	_join_with_map(data, detailed, true)
+
+func _join_with_map(data: Dictionary, map: Dictionary, sanctuary: bool) -> void:
 	var cats: Array = data.get("cats", [])
 	var own: Dictionary = {}
 	for cat in cats:
@@ -197,6 +241,7 @@ func _join(data: Dictionary) -> void:
 		_join_failed("Сервер не прислал позицию вашего персонажа.")
 		return
 	var identity := own_id
+	var queued := pending_world_frames.duplicate()
 	_clear_room()
 	own_id = identity
 	var caption := str(data.get("location", {}).get("name", "Грибное святилище" if sanctuary else "Долина"))
@@ -215,6 +260,8 @@ func _join(data: Dictionary) -> void:
 		_update_cat(cat)
 	atmosphere.sync_room(data.get("atmo", {}))
 	connected = true
+	for frame: Array in queued:
+		_on_frame(frame[0], frame[1])
 	session.send_event(NATIVE_VIEW, {"type": "sync"})
 	inventory.start()
 	chat_panel.show()
@@ -303,13 +350,14 @@ func _send_native_view(point: Vector2) -> void:
 	if model.applied_coat:
 		var image: Image = model.applied_coat.get_image()
 		if not image.is_empty():
+			image.convert(Image.FORMAT_RGBA8)
 			var factor := minf(1.0, 256.0 / maxi(image.get_width(), image.get_height()))
 			if factor < 1.0:
 				image.resize(maxi(1, roundi(image.get_width() * factor)), maxi(1, roundi(image.get_height() * factor)), Image.INTERPOLATE_LANCZOS)
 			encoded = Marshalls.raw_to_base64(image.save_png_to_buffer())
 	if encoded.length() <= 359800:
-		session.send_event(NATIVE_VIEW, {"type": "coat", "coat": encoded})
-	sent_coat = model.applied_coat
+		if session.send_event(NATIVE_VIEW, {"type": "coat", "coat": encoded}) == OK:
+			sent_coat = model.applied_coat
 	coat_wait = 1.1
 
 func _process(delta: float) -> void:

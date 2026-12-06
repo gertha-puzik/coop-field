@@ -47,6 +47,7 @@ func _open() -> void:
 	_socket = WebSocketPeer.new()
 	_socket.handshake_headers = PackedStringArray(["Cookie: " + _cookie, "Origin: " + _origin, "X-Wanderpaws-Client: godot"])
 	_socket.inbound_buffer_size = 32 * 1024 * 1024
+	_socket.outbound_buffer_size = 512 * 1024
 	var scheme := "wss" if _origin.begins_with("https") else "ws"
 	var error := _socket.connect_to_url(scheme + _origin.substr(_origin.find(":")) + "/ws")
 	if error != OK:
@@ -68,9 +69,16 @@ func inventory_request(http: HTTPRequest, path: String, method := HTTPClient.MET
 	var headers := PackedStringArray(["Cookie: " + _cookie, "Origin: " + _origin, "Content-Type: application/json"])
 	return http.request(_origin + path, headers, method, JSON.stringify(data) if method == HTTPClient.METHOD_POST else "")
 
-func send_event(event: String, payload: Dictionary) -> void:
+func sanctuary_request(http: HTTPRequest, version: String) -> Error:
+	if _cookie.is_empty():
+		return ERR_UNAUTHORIZED
+	return http.request(_origin + "/cfg/sanctuary-map?version=" + version.uri_encode(),
+		PackedStringArray(["Cookie: " + _cookie, "Origin: " + _origin]))
+
+func send_event(event: String, payload: Dictionary) -> Error:
 	if _socket and _socket.get_ready_state() == WebSocketPeer.STATE_OPEN:
-		_socket.send_text(JSON.stringify([event, payload]))
+		return _socket.send_text(JSON.stringify([event, payload]))
+	return ERR_UNAVAILABLE
 
 func _process(_delta: float) -> void:
 	if not _socket:

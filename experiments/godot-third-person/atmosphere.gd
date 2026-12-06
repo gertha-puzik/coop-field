@@ -1,5 +1,6 @@
 extends Node3D
 
+const RAIN_SHELTERS := 24
 const WORKSHOP_SKY := preload("res://workshop_sky.gdshader")
 const Packs = preload("res://workshop_packs.gd")
 const PHASE_SECONDS := 7.0 * 60.0
@@ -31,6 +32,8 @@ var custom_sky: ShaderMaterial
 var source_sky := false
 var rain_panel: BoxMesh
 var rain_base: Mesh
+var rain_material := ShaderMaterial.new()
+var rain_shelter_tick := 0.0
 var _style_generation := -1
 var _workshop_style: Dictionary = {}
 var sun := DirectionalLight3D.new()
@@ -71,7 +74,10 @@ func _process(delta: float) -> void:
 			cloud.position.x = wrapf(cloud.position.x + delta * float(_workshop_style.get("wind", 0.63 if weather == 2 else 0.37)), -48, 114)
 	if is_instance_valid(player):
 		rain.global_position = player.global_position + Vector3.UP * 5.5
-		rain.visible = not player.sheltered
+		rain_shelter_tick -= delta
+		if rain.emitting and rain_shelter_tick <= 0.0:
+			rain_shelter_tick = 0.12
+			_update_rain_shelters()
 
 func sync_room(anchor: Dictionary) -> void:
 	if not anchor.has("t") or not anchor.has("cs"):
@@ -213,12 +219,10 @@ func set_workshop_style(style: Dictionary) -> void:
 		custom_sky.shader = WORKSHOP_SKY
 		custom_sky.set_shader_parameter("cloud_style", float(style.get("cloud", 0)))
 	environment.sky.sky_material = custom_sky if custom_sky else sky
-	var effect := Packs.material("rain.gdshader", "near_fade") if int(style.get("rain", 0)) == 1 else null
-	if effect:
-		rain_panel.material = effect
-		rain.mesh = rain_panel
-	else:
-		rain.mesh = rain_base
+	var wide_drops := int(style.get("rain", 0)) == 1
+	rain.mesh = rain_panel if wide_drops else rain_base
+	rain_material.set_shader_parameter("fade_near_camera", wide_drops)
+	rain_material.set_shader_parameter("drop_color", Color(0.68, 0.81, 0.94, 0.36 if wide_drops else 0.43))
 	_render(floori(clock / phase_duration), 1.0)
 
 func _build_rain() -> void:
@@ -233,19 +237,55 @@ func _build_rain() -> void:
 	rain.initial_velocity_max = 12.0
 	var drop := BoxMesh.new()
 	drop.size = Vector3(0.009, 0.29, 0.009)
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.albedo_color = Color(0.68, 0.81, 0.94, 0.43)
-	drop.material = material
+	rain_material.shader = preload("res://shelter_rain.gdshader")
+	drop.material = rain_material
 	rain_base = drop
 	rain_panel = BoxMesh.new()
 	rain_panel.size = Vector3(0.035, 0.40, 0.035)
-	rain.color = Color(0.68, 0.81, 0.94, 0.63)
+	rain_panel.material = rain_material
 	rain.mesh = rain_base
 	rain.emitting = false
 	add_child(rain)
 
+
+func _update_rain_shelters() -> void:
+	var map: Node3D = player.water_map
+	var candidates := []
+	if is_instance_valid(map):
+		for volume: Node3D in map.gameplay_volumes:
+			var bounds: AABB
+			if volume.has_meta("rain_shelter"):
+				bounds = volume.get_meta("rain_shelter")
+			elif volume.get_meta("gameplay_zone", {}).get("type") == "shelter":
+				bounds = volume.get_meta("zone_bounds")
+			else:
+				continue
+			if not bounds.has_volume():
+				continue
+			var world_bounds: AABB = volume.global_transform * bounds
+			if world_bounds.grow(12.0).has_point(player.global_position):
+				candidates.append([world_bounds.get_center().distance_squared_to(player.global_position), volume, bounds])
+	candidates.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	var x := PackedVector4Array()
+	var y := PackedVector4Array()
+	var z := PackedVector4Array()
+	x.resize(RAIN_SHELTERS)
+	y.resize(RAIN_SHELTERS)
+	z.resize(RAIN_SHELTERS)
+	var count := mini(RAIN_SHELTERS, candidates.size())
+	for index in count:
+		var volume: Node3D = candidates[index][1]
+		var bounds: AABB = candidates[index][2]
+		var inverse := volume.global_transform.affine_inverse()
+		var origin := inverse.origin - bounds.get_center()
+		var scale := Vector3(2.0, 2.0, 2.0) / bounds.size
+		x[index] = Vector4(inverse.basis.x.x, inverse.basis.y.x, inverse.basis.z.x, origin.x) * scale.x
+		y[index] = Vector4(inverse.basis.x.y, inverse.basis.y.y, inverse.basis.z.y, origin.y) * scale.y
+		z[index] = Vector4(inverse.basis.x.z, inverse.basis.y.z, inverse.basis.z.z, origin.z) * scale.z
+	rain_material.set_shader_parameter("shelter_count", count)
+	rain_material.set_shader_parameter("shelter_x", x)
+	rain_material.set_shader_parameter("shelter_y", y)
+	rain_material.set_shader_parameter("shelter_z", z)
 
 func _build_clouds() -> void:
 	add_child(clouds)

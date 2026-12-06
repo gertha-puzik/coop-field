@@ -82,6 +82,7 @@ func _ready() -> void:
 	_build_water_status(weather_layer)
 	room.name = "Room"
 	room.player = player
+	room.workshop = workshop
 	room.atmosphere = atmosphere
 	room.map_received.connect(_online)
 	add_child(room)

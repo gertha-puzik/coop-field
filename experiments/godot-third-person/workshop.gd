@@ -647,7 +647,9 @@ func _read_layout(path: String) -> Dictionary:
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null or file.get_length() > 12 * 1024 * 1024:
 		return {}
-	var data: Variant = JSON.parse_string(file.get_as_text())
+	return decode_layout(JSON.parse_string(file.get_as_text()))
+
+func decode_layout(data: Variant) -> Dictionary:
 	if not data is Dictionary:
 		return {}
 	var cols: Variant = data.get("cols")
