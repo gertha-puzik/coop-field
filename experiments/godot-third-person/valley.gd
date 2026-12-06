@@ -1,5 +1,7 @@
 extends Node3D
 
+signal grass_build_tick
+
 const MAP_PATH := "res://assets/valley.json"
 const TERRAIN_SHADER := preload("res://valley.gdshader")
 const TREE := preload("res://assets/tree.obj")
@@ -686,7 +688,14 @@ func _build_ground_chunk(region: Rect2i, heights: PackedFloat32Array, width: int
 	pond_surface.layers = 1 << 18
 	pond_surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
+func _process(_delta: float) -> void:
+	if ground_grass.building:
+		grass_build_tick.emit()
+
 func _exit_tree() -> void:
+	ground_grass.build_cancelled = true
+	if ground_grass.building:
+		grass_build_tick.emit()
 	for chunk: Dictionary in ground_chunks:
 		if is_instance_valid(chunk.body) and not chunk.body.get_parent():
 			chunk.body.free()

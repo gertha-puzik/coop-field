@@ -28,6 +28,8 @@ var contact_ages := PackedFloat32Array()
 var shader_contacts := PackedVector4Array()
 var contact_elapsed := CONTACT_INTERVAL
 var bend_strength := DEFAULT_BEND
+var build_cancelled := false
+var building := false
 
 func build(terrain: Node3D, ground: ShaderMaterial, staged := false) -> void:
 	terrain_material = ground
@@ -66,12 +68,13 @@ func build(terrain: Node3D, ground: ShaderMaterial, staged := false) -> void:
 	var random := RandomNumberGenerator.new()
 	random.seed = 786235
 	var groups := {}
-	var tree := terrain.get_tree()
+	building = staged
 	var deadline := Time.get_ticks_usec() + 5500
 	for z in ceili(dimensions.y * 2.0 / STEP):
 		if staged and Time.get_ticks_usec() >= deadline:
-			await tree.process_frame
-			if not is_instance_valid(terrain) or not terrain.is_inside_tree():
+			await terrain.grass_build_tick
+			if build_cancelled or not is_instance_valid(terrain) or not terrain.is_inside_tree():
+				building = false
 				return
 			deadline = Time.get_ticks_usec() + 5500
 		var tier := z % 2
@@ -100,8 +103,9 @@ func build(terrain: Node3D, ground: ShaderMaterial, staged := false) -> void:
 			groups[key].append([Transform3D(basis, at - basis * origin), Color(base, normal_y, tier + random.randf(), bounds[variant].size.y)])
 	for key: Vector3i in groups:
 		if staged and Time.get_ticks_usec() >= deadline:
-			await tree.process_frame
-			if not is_instance_valid(terrain) or not terrain.is_inside_tree():
+			await terrain.grass_build_tick
+			if build_cancelled or not is_instance_valid(terrain) or not terrain.is_inside_tree():
+				building = false
 				return
 			deadline = Time.get_ticks_usec() + 5500
 		var batch := MultiMesh.new()
@@ -129,6 +133,7 @@ func build(terrain: Node3D, ground: ShaderMaterial, staged := false) -> void:
 		terrain.add_child(patch)
 		patches.append(patch)
 	_sync_patch_visibility()
+	building = false
 
 func set_editor_view(focus: Vector2, distance: float) -> void:
 	if not material.shader or (editor_focus == focus and is_equal_approx(editor_range, distance)):
