@@ -696,6 +696,7 @@ function setMap(ws, payload = {}) {
  * nested field/catalog calls. Never hold this scope across an await.
  */
 const locationWorlds=new Map();
+export const invalidateLocationWorld = id => locationWorlds.delete(id);
 export function locationWater(id) {
   return id === activeLocationId ? testMap.water : locationWorlds.get(id)?.testMap.water;
 }
