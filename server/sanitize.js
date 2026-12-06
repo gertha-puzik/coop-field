@@ -83,6 +83,7 @@ function chat(ws, payload = {}) {
   if (!room.chat) room.chat = [];
   if(global)globalChatSeq++;else room.chatSeq=(room.chatSeq || 0)+1;
   const entry={seq:global?globalChatSeq:room.chatSeq,id:cat.id,login:cat.login,color:cat.color,text,ts:now,channel:global?'global':'near',room:room.code,...(ws.account?{characterId:ws.account.activeCharacterId}:{})};
+  if (cat.accountLogin) entry.accountLogin = cat.accountLogin;
   const history=global?globalChat:room.chat;history.push(entry);
   if(history.length>CHAT_HISTORY)history.splice(0,history.length-CHAT_HISTORY);
   if(global){for(const target of rooms.values())if(target.fmt==='test')for(const peer of target.sockets.keys())if(peer.account)send(peer,EV.CHAT,entry);}
