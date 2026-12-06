@@ -46,6 +46,7 @@ var mouth_text := Label.new()
 var heading: Label
 var heading_font: Font
 var mouth_caption := Label.new()
+var offer_center := CenterContainer.new()
 var offer_popup := PanelContainer.new()
 var offer_caption := Label.new()
 var incoming_offer := {}
@@ -502,13 +503,18 @@ func _offer() -> void:
 
 func _build_offer_popup() -> void:
 	offer_popup.add_theme_stylebox_override("panel", _frame(Color("#333720f5"), Olive.GOLD, 12, 9))
-	offer_popup.custom_minimum_size.x = 260
-	add_child(offer_popup)
+	offer_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(offer_center)
+	offer_center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	offer_popup.custom_minimum_size.x = 330
+	offer_center.add_child(offer_popup)
 	var content := VBoxContainer.new()
 	offer_popup.add_child(content)
 	content.add_child(offer_caption)
 	offer_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	offer_caption.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	offer_caption.max_lines_visible = 4
+	offer_caption.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	var actions := HBoxContainer.new()
 	actions.alignment = BoxContainer.ALIGNMENT_CENTER
 	content.add_child(actions)
@@ -536,20 +542,6 @@ func _refresh_offers(list: Array) -> void:
 	else:
 		offer_popup.hide()
 
-func _position_offer() -> void:
-	var camera := get_viewport().get_camera_3d()
-	var peer: Node3D = room.peers.get(str(incoming_offer.get("fromId", "")))
-	offer_popup.visible = not panel.visible and not room.menu_open and not submitting and is_instance_valid(peer) and camera != null
-	if not offer_popup.visible:
-		return
-	var nameplate := peer.get_node_or_null("Nameplate") as Node3D
-	var anchor := nameplate.global_position + Vector3.UP * 0.22 if nameplate else peer.global_position + Vector3.UP
-	var screen := camera.unproject_position(anchor)
-	var viewport := get_viewport_rect()
-	offer_popup.visible = not camera.is_position_behind(anchor) and viewport.has_point(screen)
-	offer_popup.position = (screen - Vector2(offer_popup.size.x * 0.5, offer_popup.size.y)).clamp(
-		Vector2(8, 8), viewport.size - offer_popup.size - Vector2(8, 8))
-
 func _process(delta: float) -> void:
 	if not visible or not room.connected:
 		return
@@ -558,7 +550,7 @@ func _process(delta: float) -> void:
 		notice.hide()
 	render_elapsed += delta
 	_position_mouth_proxy()
-	_position_offer()
+	offer_popup.visible = not incoming_offer.is_empty() and not panel.visible and not room.menu_open and not submitting
 	if render_elapsed < 0.12:
 		return
 	render_elapsed = 0.0

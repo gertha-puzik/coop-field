@@ -105,16 +105,11 @@ func _set_texture(sprite: Sprite3D, definitions: Dictionary, id: String, size: f
 		if texture:
 			sprite.pixel_size = size / maxf(texture.get_width(), texture.get_height())
 
-func _ground_material(texture: Texture2D) -> StandardMaterial3D:
+func _ground_material(texture: Texture2D) -> ShaderMaterial:
 	if not ground_materials.has(texture):
-		var material := StandardMaterial3D.new()
-		material.albedo_texture = texture
-		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-		material.alpha_scissor_threshold = 0.12
-		material.cull_mode = BaseMaterial3D.CULL_DISABLED
-		material.emission_enabled = true
-		material.emission_texture = texture
-		material.emission_energy_multiplier = 0.38
+		var material := ShaderMaterial.new()
+		material.shader = preload("res://ground_item.gdshader")
+		material.set_shader_parameter("sprite_texture", texture)
 		ground_materials[texture] = material
 	return ground_materials[texture]
 
