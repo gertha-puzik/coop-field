@@ -115,6 +115,7 @@ var terrain_cursor := Vector2.INF
 var stroke_active := false
 var stroke_samples := {}
 var stroke_field := ""
+var stroke_grass_erasures := {}
 var grass_preview_elapsed := 0.0
 var stroke_point := Vector2.INF
 var stroke_previous := Vector2.INF
@@ -254,7 +255,7 @@ func _ready() -> void:
 	list.add_child(brushes)
 	list.add_child(environment_panel)
 	environment_panel.hide()
-	var sections := {"Объекты": [3, 0, ScatterBrush.TOOL, 4, CAVE, ARCH], "Поверхность": [SurfaceBrush.TOOL, GrassBrush.TOOL, WATER_LASSO, WATER_LEVEL, 7, 8, 11, 12], "Высоты": [Sculpt.RAISE, Sculpt.LOWER, Sculpt.SMOOTH, Sculpt.LEVEL, Sculpt.NOISE, Sculpt.ABSOLUTE, Sculpt.CLIFF], "Мир": [9], "Зоны": [ZONE_TOOL, 3, 4, WATER_LASSO, WATER_LEVEL]}
+	var sections := {"Объекты": [3, 0, ScatterBrush.TOOL, 4, CAVE, ARCH], "Поверхность": [SurfaceBrush.TOOL, GrassBrush.TOOL, WATER_LASSO, WATER_LEVEL, 7, 8], "Высоты": [Sculpt.RAISE, Sculpt.LOWER, Sculpt.SMOOTH, Sculpt.LEVEL, Sculpt.NOISE, Sculpt.ABSOLUTE, Sculpt.CLIFF], "Мир": [9], "Зоны": [ZONE_TOOL, 3, 4, WATER_LASSO, WATER_LEVEL]}
 	for caption in sections:
 		var indexes: Array = sections[caption]
 		var show_palette: bool = caption == "Объекты"
@@ -333,7 +334,7 @@ func _ready() -> void:
 	_number(grass_controls, "Высота травы ×", grass_height, 0.2, 1.25, 0.05, 0.5)
 	_number(grass_controls, "Плотность травы ×", grass_density, 0.0, 2.0, 0.05, 1.25)
 	_number(grass_controls, "Предельный уклон, °", grass_slope, 0.0, 70.0, 1.0, 30.0)
-	grass_erase.text = "Стереть ручную траву"
+	grass_erase.text = "Убрать объёмную траву"
 	grass_controls.add_child(grass_erase)
 	auto_stone.text = "Камень на крутых склонах"
 	sculpt_controls.add_child(auto_stone)
@@ -764,6 +765,10 @@ func decode_layout(data: Variant) -> Dictionary:
 	if grass_samples == null:
 		return {}
 	data.grass_samples = grass_samples
+	var grass_erasures: Variant = GrassBrush.validate(data.get("grass_erase_samples", {}), size * Valley.SUBDIVISIONS, true)
+	if grass_erasures == null:
+		return {}
+	data.grass_erase_samples = grass_erasures
 	data.auto_stone = data.get("auto_stone", false) == true
 	var levels: Variant = data.get("pond_levels", {})
 	if not levels is Dictionary or levels.size() > size.x * size.y:
@@ -819,9 +824,9 @@ func _crop_map(source: Dictionary, size: Vector2i) -> Dictionary:
 	next.spawns = next.spawns.filter(func(spawn: Dictionary) -> bool: return _valid_cell(spawn.c, spawn.r, size))
 	if next.spawns.is_empty():
 		next.spawns = [{"c": size.x >> 1, "r": size.y >> 1}]
-	for field in ["paths", "elev", "water", "water_detail", "height_samples", "surface_samples", "grass_samples", "pond_levels"]:
+	for field in ["paths", "elev", "water", "water_detail", "height_samples", "surface_samples", "grass_samples", "grass_erase_samples", "pond_levels"]:
 		var limit := size if field in ["paths", "elev", "water"] else size * Valley.SUBDIVISIONS
-		if field in ["height_samples", "surface_samples", "grass_samples"]:
+		if field in ["height_samples", "surface_samples", "grass_samples", "grass_erase_samples"]:
 			limit += Vector2i.ONE
 		var values: Dictionary = next.get(field, {})
 		for key: String in values.keys():
@@ -840,7 +845,7 @@ func _resize_requested() -> void:
 	var next := _crop_map(layout, pending_size)
 	var removed: int = layout.objects.size() - next.objects.size()
 	var details := 0
-	for field in ["paths", "elev", "water", "water_detail", "height_samples", "surface_samples", "grass_samples", "pond_levels"]:
+	for field in ["paths", "elev", "water", "water_detail", "height_samples", "surface_samples", "grass_samples", "grass_erase_samples", "pond_levels"]:
 		details += layout.get(field, {}).size() - next.get(field, {}).size()
 	var lost_names := PackedStringArray()
 	for object: Dictionary in layout.objects:
@@ -1066,6 +1071,8 @@ func _begin_stroke(point: Vector2) -> void:
 	stroke_active = true
 	stroke_field = {SurfaceBrush.TOOL: "surface_samples", GrassBrush.TOOL: "grass_samples"}.get(_tool(), "height_samples")
 	stroke_samples = layout.get(stroke_field, {}).duplicate()
+	if _tool() == GrassBrush.TOOL:
+		stroke_grass_erasures = layout.get("grass_erase_samples", {}).duplicate()
 	grass_preview_elapsed = 0.08
 	scatter_items.clear()
 	scatter_last = Vector2.INF
@@ -1119,7 +1126,7 @@ func _apply_stroke(delta: float) -> void:
 			changed = GrassBrush.paint(stroke_samples, at, Valley.SUBDIVISIONS, _map_size(), radius,
 				brush_strength.value * strength, brush_softness.value,
 				[tint.r, tint.g, tint.b, grass_height.value, grass_density.value, float(not grass_erase.button_pressed)],
-				terrain.surface_gradient, grass_slope.value)
+				terrain.surface_gradient, grass_slope.value, stroke_grass_erasures)
 		else:
 			changed = Sculpt.apply(stroke_samples, at, Valley.SUBDIVISIONS, _map_size(),
 				_tool(), radius, brush_strength.value, strength, stroke_level, terrain.legacy_height, preview, brush_softness.value)
@@ -1129,7 +1136,7 @@ func _apply_stroke(delta: float) -> void:
 	elif _tool() == GrassBrush.TOOL:
 		grass_preview_elapsed += delta
 		if stroke_changed and grass_preview_elapsed >= 0.08:
-			terrain.ground_grass.set_paint(stroke_samples)
+			terrain.ground_grass.set_paint(stroke_samples, stroke_grass_erasures)
 			grass_preview_elapsed = 0.0
 	else:
 		terrain.preview_sculpt(preview)
@@ -1150,6 +1157,7 @@ func _finish_stroke() -> void:
 				note.text = "Поверхность обновлена. Ctrl+Z отменяет мазок."
 			GrassBrush.TOOL:
 				layout.grass_samples = stroke_samples
+				layout.grass_erase_samples = stroke_grass_erasures
 				recovery_clock.start()
 				note.text = "Трава обновлена. Ctrl+Z отменяет мазок."
 			_:
@@ -1163,12 +1171,13 @@ func _cancel_stroke() -> void:
 		terrain.clear_sculpt_preview()
 		terrain.apply_surface_samples(layout.get("surface_samples", {}))
 		if stroke_field == "grass_samples":
-			terrain.ground_grass.set_paint(layout.get("grass_samples", {}))
+			terrain.ground_grass.set_paint(layout.get("grass_samples", {}), layout.get("grass_erase_samples", {}))
 	scatter_preview = []
 	scatter_items = []
 	stroke_active = false
 	stroke_changed = false
 	stroke_samples = {}
+	stroke_grass_erasures = {}
 	stroke_previous = Vector2.INF
 	terrain_cursor = Vector2.INF
 	lasso_overlay.queue_redraw()

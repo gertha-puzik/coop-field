@@ -6,6 +6,9 @@ render_mode cull_disabled;
 uniform bool painted;
 uniform bool surface_painted;
 uniform bool auto_stone;
+uniform bool grass_tint_enabled;
+uniform sampler2D grass_tint_masks : filter_linear, repeat_disable;
+uniform vec2 grass_paint_size = vec2(1.0);
 uniform sampler2D surface_masks : filter_linear, repeat_disable;
 uniform vec2 surface_size = vec2(1.0);
 varying vec3 terrain_normal;
@@ -68,6 +71,16 @@ void fragment() {
 			float total = dot(weights, vec4(1.0));
 			ALBEDO = ALBEDO * (1.0 - clamp(total, 0.0, 1.0))
 				+ (weights.x * green_paint + weights.y * dirt + weights.z * sand + weights.w * stone) / max(1.0, total);
+		}
+	}
+	if (grass_tint_enabled) {
+		vec2 brush_uv = (UV * (grass_paint_size - vec2(1.0)) + vec2(0.5)) / grass_paint_size;
+		vec4 mask = texture(grass_tint_masks, brush_uv);
+		if (mask.a > 0.0) {
+			vec3 tint_color = pow(mask.rgb / mask.a, vec3(2.2));
+			float texture_light = dot(blades, vec3(0.2126, 0.7152, 0.0722));
+			vec3 tinted_grass = tint_color * (0.45 + 1.5 * texture_light);
+			ALBEDO = mix(ALBEDO, tinted_grass, mask.a * 0.48);
 		}
 	}
 	ROUGHNESS = 0.95;

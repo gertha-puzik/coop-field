@@ -52,8 +52,8 @@ void vertex() {
 	if (manual_grass) {
 		vec2 brush_uv = (map_uv * (paint_size - vec2(1.0)) + vec2(0.5)) / paint_size;
 		brush_color = texture(grass_colors, brush_uv);
-		vec2 parameters = texture(grass_settings, brush_uv).rg;
-		density = density * (1.0 - brush_color.a) + 2.0 * parameters.y;
+		vec3 parameters = texture(grass_settings, brush_uv).rgb;
+		density = (density * (1.0 - brush_color.a) + 2.0 * parameters.y) * (1.0 - parameters.z);
 		height_scale = height_scale * (1.0 - brush_color.a) + 1.25 * parameters.x;
 	}
 	float view_distance = length(root - CAMERA_POSITION_WORLD);

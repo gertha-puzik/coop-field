@@ -15,6 +15,7 @@ const SCENES := ["res://assets/stylized_grass/grass.glb", "res://assets/stylized
 
 var material := ShaderMaterial.new()
 var paint_size := Vector2i.ZERO
+var terrain_material: ShaderMaterial
 var color_texture: ImageTexture
 var settings_texture: ImageTexture
 var density := DEFAULT_DENSITY
@@ -29,6 +30,7 @@ var contact_elapsed := CONTACT_INTERVAL
 var bend_strength := DEFAULT_BEND
 
 func build(terrain: Node3D, ground: ShaderMaterial) -> void:
+	terrain_material = ground
 	shader_contacts.resize(CONTACT_COUNT)
 	var meshes: Array[Mesh] = []
 	var bounds: Array[AABB] = []
@@ -49,7 +51,8 @@ func build(terrain: Node3D, ground: ShaderMaterial) -> void:
 	material.set_shader_parameter("map_size", dimensions)
 	paint_size = Vector2i(terrain.cols, terrain.rows) * terrain.SUBDIVISIONS + Vector2i.ONE
 	material.set_shader_parameter("paint_size", Vector2(paint_size))
-	set_paint(terrain.map.get("grass_samples", {}))
+	terrain_material.set_shader_parameter("grass_paint_size", Vector2(paint_size))
+	set_paint(terrain.map.get("grass_samples", {}), terrain.map.get("grass_erase_samples", {}))
 	material.set_shader_parameter("fade_start", FADE_START)
 	material.set_shader_parameter("fade_end", FADE_END)
 	var noise := NoiseTexture2D.new()
@@ -136,11 +139,12 @@ func _sync_patch_visibility() -> void:
 			available = available and center.distance_to(editor_focus) <= editor_range + float(patch.get_meta("range_radius"))
 		patch.visible = available
 
-func set_paint(samples: Dictionary) -> void:
+func set_paint(samples: Dictionary, erasures := {}) -> void:
 	if paint_size == Vector2i.ZERO:
 		return
-	painted = not samples.is_empty()
+	painted = not samples.is_empty() or not erasures.is_empty()
 	material.set_shader_parameter("manual_grass", painted)
+	terrain_material.set_shader_parameter("grass_tint_enabled", not samples.is_empty())
 	_sync_patch_visibility()
 	if not painted:
 		return
@@ -153,6 +157,12 @@ func set_paint(samples: Dictionary) -> void:
 		var alpha: float = value[5]
 		colors.set_pixelv(at, Color(value[0] * alpha, value[1] * alpha, value[2] * alpha, alpha))
 		settings.set_pixelv(at, Color(value[3] * alpha / 1.25, value[4] * alpha / 2.0, 0, 1))
+	for key: String in erasures:
+		var parts := key.split(",")
+		var at := Vector2i(int(parts[0]), int(parts[1]))
+		var parameters := settings.get_pixelv(at)
+		parameters.b = erasures[key]
+		settings.set_pixelv(at, parameters)
 	if color_texture:
 		color_texture.update(colors)
 		settings_texture.update(settings)
@@ -160,6 +170,7 @@ func set_paint(samples: Dictionary) -> void:
 		color_texture = ImageTexture.create_from_image(colors)
 		settings_texture = ImageTexture.create_from_image(settings)
 		material.set_shader_parameter("grass_colors", color_texture)
+		terrain_material.set_shader_parameter("grass_tint_masks", color_texture)
 		material.set_shader_parameter("grass_settings", settings_texture)
 
 func sync_surface(ground: ShaderMaterial) -> void:
