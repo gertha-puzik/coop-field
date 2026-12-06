@@ -57,8 +57,10 @@ func update_water(terrain: Node3D, player: Node3D, source: Camera3D, raining: bo
 		last_plane = INF
 		return
 	elapsed += delta
-	var actual := source.get_global_transform_interpolated()
-	actual.origin += actual.basis.x * source.h_offset + actual.basis.y * source.v_offset
+	var actual := source.get_camera_transform()
+	if source.physics_interpolation_mode != Node.PHYSICS_INTERPOLATION_MODE_OFF:
+		actual = source.get_global_transform_interpolated()
+		actual.origin += actual.basis.x * source.h_offset + actual.basis.y * source.v_offset
 	var projection := source.get_camera_projection()
 	if elapsed < REFRESH_INTERVAL and actual.is_equal_approx(last_view) and projection == last_projection and is_equal_approx(plane, last_plane):
 		return
