@@ -1,5 +1,6 @@
 extends Node3D
 
+const SwimMotion := preload("res://cat_swim_motion.gd")
 const CLIP := &"ArmatureAction"
 const JUMP_CLIPS := [
 	preload("res://assets/calico/jumpstart.res"),
@@ -9,9 +10,9 @@ const JUMP_CLIPS := [
 const POSE_LIMIT_MIB := 128
 const POSE_LIMIT := POSE_LIMIT_MIB * 1024 * 1024
 
-enum Pose { IDLE, WALK, RUN, SIT, STATIC, TAKEOFF, AIR, LAND }
+enum Pose { IDLE, WALK, RUN, SIT, STATIC, TAKEOFF, AIR, LAND, SWIM, SWIM_IDLE }
 
-const POSE_FILES := ["idle", "walk", "run", "sit", "static"]
+const POSE_FILES := ["idle", "walk", "run", "sit", "static", "takeoff", "air", "land", "swim", "swim_idle"]
 const POSE_DIR := "user://character-poses"
 const BUNDLED_POSES := "res://assets/calico"
 static var bundled_scenes := {}
@@ -31,6 +32,7 @@ var sit_rig: Node3D
 var sit_player: AnimationPlayer
 var sit_clip: StringName
 var static_rig: Node3D
+var swim_poses := {}
 var active_pose := Pose.IDLE
 var coat_key := ""
 var applied_coat: Texture2D
@@ -78,14 +80,14 @@ func set_coat_texture(texture: Texture2D) -> void:
 	material.albedo_color = Color.WHITE
 	material.albedo_texture = texture
 	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
-	for rig in [walk_rig, idle_rig, run_rig, sit_rig, static_rig]:
+	for rig in [walk_rig, idle_rig, run_rig, sit_rig, static_rig, swim_poses.get(Pose.SWIM, {}).get("rig"), swim_poses.get(Pose.SWIM_IDLE, {}).get("rig")]:
 		if is_instance_valid(rig) and not rig.is_queued_for_deletion():
 			for mesh: MeshInstance3D in rig.find_children("*", "MeshInstance3D", true, false):
 				if not mesh.has_meta("original_coat_material"):
 					mesh.set_meta("original_coat_material", [mesh.material_override])
 				mesh.material_override = material if texture else mesh.get_meta("original_coat_material")[0]
 
-func set_walk_speed(speed: float, sprinting := false, sitting := false, jump_phase := 0) -> void:
+func set_walk_speed(speed: float, sprinting := false, sitting := false, jump_phase := 0, swim_state := 0) -> void:
 	walking = speed > (0.12 if walking else 0.22)
 	var next := Pose.SIT if sitting and has_sit_pose() else Pose.IDLE
 	if walking and next != Pose.SIT:
@@ -93,7 +95,11 @@ func set_walk_speed(speed: float, sprinting := false, sitting := false, jump_pha
 		if next == Pose.WALK:
 			walk_rate = clampf(speed / 3.2, 0.55, 1.7)
 			walk_player.speed_scale = walk_rate
-	if jump_phase > 0 and shared_clips.has(Pose.TAKEOFF + jump_phase - 1):
+	if swim_state > 0:
+		var stroke := Pose.SWIM if swim_state == 1 else Pose.SWIM_IDLE
+		if swim_poses.has(stroke) or shared_clips.has(stroke):
+			next = stroke
+	elif jump_phase > 0 and shared_clips.has(Pose.TAKEOFF + jump_phase - 1):
 		next = Pose.TAKEOFF + jump_phase - 1
 	if is_instance_valid(blend_player) and next == active_pose:
 		blend_player.speed_scale = walk_rate if next == Pose.WALK else 1.0
@@ -124,7 +130,15 @@ func _show_pose(previous := -1) -> void:
 				players[i].advance(0.0)
 		else:
 			players[i].stop(true)
-
+	for pose in swim_poses:
+		var entry: Dictionary = swim_poses[pose]
+		entry.rig.visible = pose == active_pose and not shared
+		if entry.rig.visible:
+			if not entry.player.is_playing():
+				entry.player.play(entry.clip)
+				entry.player.advance(0.0)
+		else:
+			entry.player.stop(true)
 	if shared:
 		_play_shared(previous)
 
@@ -141,7 +155,7 @@ func _play_shared(previous: int) -> void:
 			blend_duration = 0.14
 		elif active_pose == Pose.LAND:
 			blend_duration = 0.16
-		elif previous >= Pose.TAKEOFF or active_pose == Pose.TAKEOFF:
+		elif previous in [Pose.TAKEOFF, Pose.AIR, Pose.LAND] or active_pose == Pose.TAKEOFF:
 			blend_duration = 0.12
 		else:
 			blend_duration = 0.3 if previous == Pose.SIT or active_pose == Pose.SIT else 0.2
@@ -189,6 +203,19 @@ func _build_shared_poses() -> void:
 		shared_clips.clear()
 		return
 	_add_jump_animations(library)
+	for pose in [Pose.SWIM, Pose.SWIM_IDLE]:
+		var key: StringName = POSE_FILES[pose]
+		if swim_poses.has(pose):
+			var entry: Dictionary = swim_poses[pose]
+			var clip: Animation = entry.player.get_animation(entry.clip)
+			if not _compatible_clip(entry.player, clip, root) or not _matching_model(entry.rig):
+				continue
+			library.add_animation(key, clip)
+		elif coat_key == "calico":
+			library.add_animation(key, SwimMotion.build(idle_player.get_animation(idle_clip), blend_skeleton, pose == Pose.SWIM))
+		else:
+			continue
+		shared_clips[pose] = key
 	blend_player = AnimationPlayer.new()
 	blend_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 	blend_player.root_node = NodePath("../" + str(get_path_to(root)))
@@ -240,7 +267,7 @@ func _compatible_clip(source: AnimationPlayer, clip: Animation, target_root: Nod
 	return clip.get_track_count() > 0
 
 func load_player_poses(include_local := true) -> void:
-	for pose: Pose in [Pose.IDLE, Pose.WALK, Pose.RUN, Pose.SIT, Pose.STATIC]:
+	for pose: Pose in [Pose.IDLE, Pose.WALK, Pose.RUN, Pose.SIT, Pose.STATIC, Pose.SWIM, Pose.SWIM_IDLE]:
 		var local_path := _pose_path(pose)
 		if include_local and FileAccess.file_exists(local_path) and _replace_pose(local_path, pose, false).is_empty():
 			continue
@@ -262,6 +289,8 @@ func import_pose(path: String, pose: Pose) -> String:
 		return error
 	_build_shared_poses()
 	_show_pose()
+	if applied_coat:
+		set_coat_texture(applied_coat)
 	return "Файл применён и сохранён на этом устройстве."
 
 func _replace_pose(path: String, pose: Pose, save: bool) -> String:
@@ -353,6 +382,12 @@ func _replace_pose(path: String, pose: Pose, save: bool) -> String:
 			sit_rig = model
 			sit_player = animation
 			sit_clip = key
+		Pose.SWIM, Pose.SWIM_IDLE:
+			if swim_poses.has(pose):
+				var previous: Node3D = swim_poses[pose].rig
+				previous.hide()
+				previous.queue_free()
+			swim_poses[pose] = {"rig": model, "player": animation, "clip": key}
 		Pose.STATIC:
 			if static_rig:
 				static_rig.hide()
@@ -390,6 +425,7 @@ func mouth_point() -> Vector3:
 			Pose.WALK: rig = walk_rig
 			Pose.RUN: rig = run_rig
 			Pose.SIT: rig = sit_rig
+			Pose.SWIM, Pose.SWIM_IDLE: rig = swim_poses.get(active_pose, {}).get("rig", idle_rig)
 	if is_instance_valid(rig) and rig != mouth_rig:
 		mouth_rig = rig
 		var skeletons := rig.find_children("*", "Skeleton3D", true, false)

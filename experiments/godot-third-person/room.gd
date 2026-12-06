@@ -379,7 +379,7 @@ func _process(delta: float) -> void:
 			actor.rotation.y = lerp_angle(actor.rotation.y, float(native.yaw), weight)
 			actor.rotation.z = lerpf(actor.rotation.z, float(native.roll), weight)
 			var pose := int(native.pose)
-			cat_model.set_walk_speed(3.3 if pose == 2 else (1.76 if pose == 1 else 0.0), pose == 2, pose == 3, maxi(0, pose - 4) if pose >= 5 else 0)
+			cat_model.set_walk_speed(3.3 if pose == 2 else (1.76 if pose == 1 else 0.0), pose == 2, pose == 3, pose - 4 if pose >= 5 and pose <= 7 else 0, pose - 7 if pose in [8, 9] else 0)
 		actor.position = actor.position.lerp(target, weight)
 	coat_wait = maxf(0.0, coat_wait - delta)
 	pose_wait = maxf(0.0, pose_wait - delta)

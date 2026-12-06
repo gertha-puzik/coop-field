@@ -11,6 +11,10 @@ uniform float noiseScale = 20.0;
 uniform float wind = 0.45;
 uniform float grass_height = 0.5;
 uniform float grass_density = 1.0;
+uniform bool manual_grass = false;
+uniform sampler2D grass_colors : filter_linear, repeat_disable;
+uniform sampler2D grass_settings : filter_linear, repeat_disable;
+uniform vec2 paint_size = vec2(1.0);
 uniform float bend_strength = 0.65;
 uniform int contact_count = 0;
 uniform vec4 grass_contacts[4];
@@ -24,6 +28,7 @@ uniform vec2 map_size = vec2(1.0);
 
 varying vec3 worldPos;
 varying float tuft_size;
+varying vec4 brush_color;
 
 void vertex() {
 	vec3 root = MODEL_MATRIX[3].xyz;
@@ -38,13 +43,24 @@ void vertex() {
 		vec4 weights = terrain_surface_weights(texture(surface_masks, mask_uv), root.xz);
 		coverage = base * (1.0 - clamp(dot(weights, vec4(1.0)), 0.0, 1.0)) + weights.x;
 	}
+	float density = coverage * grass_density;
+	float height_scale = grass_height;
+	brush_color = vec4(0.0);
+	if (manual_grass) {
+		vec2 brush_uv = (map_uv * (paint_size - vec2(1.0)) + vec2(0.5)) / paint_size;
+		brush_color = texture(grass_colors, brush_uv);
+		vec2 parameters = texture(grass_settings, brush_uv).rg;
+		density = density * (1.0 - brush_color.a) + 2.0 * parameters.y;
+		height_scale = height_scale * (1.0 - brush_color.a) + 1.25 * parameters.x;
+	}
 	float view_distance = length(root - CAMERA_POSITION_WORLD);
-	float density = coverage * grass_density * (1.0 - smoothstep(fade_start, fade_end, view_distance));
-	float threshold = INSTANCE_CUSTOM.b * 0.82;
+	density *= 1.0 - smoothstep(fade_start, fade_end, view_distance);
+	float rank = INSTANCE_CUSTOM.b;
+	float threshold = floor(rank) + fract(rank) * 0.82;
 	tuft_size = smoothstep(threshold, threshold + 0.18, density);
 	float tip = clamp(VERTEX.y / max(INSTANCE_CUSTOM.a, 0.001), 0.0, 1.0);
 	VERTEX *= tuft_size;
-	VERTEX.y *= grass_height;
+	VERTEX.y *= height_scale;
 	float height = max(VERTEX.y, 0.0);
 	float sway = sin(TIME * (1.5 + wind * 0.6) + root.x * 0.31 + root.z * 0.26);
 	VERTEX.x += height * height * sway * wind * 0.09;
@@ -79,6 +95,8 @@ void fragment() {
 	}
 	float noiseLevel = texture(noise, worldPos.xz / noiseScale).r;
 	vec3 blade = mix(color, color2, 1.0 - UV.y);
+	vec3 tint = pow(brush_color.rgb / max(brush_color.a, 0.001), vec3(2.2));
+	blade = blade * (1.0 - brush_color.a) + tint * brush_color.a * mix(0.62, 1.35, 1.0 - UV.y);
 	ALBEDO = blade * mix(vec3(0.72, 0.78, 0.63), vec3(1.0), noiseLevel);
 	ROUGHNESS = 1.0;
 	if (!FRONT_FACING) {

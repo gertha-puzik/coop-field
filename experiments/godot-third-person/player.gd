@@ -230,7 +230,7 @@ func _walk(input: Vector2, delta: float, run_requested := false) -> void:
 		sitting = false
 	_update_jump_pose(delta)
 	if cat_visual.has_method("set_walk_speed"):
-		cat_visual.set_walk_speed(actual_speed if is_on_floor() and not swimming else 0.0, running or coasting and actual_speed > BASE_SPEED * WALK_FACTOR, sitting, jump_phase)
+		cat_visual.set_walk_speed(actual_speed if is_on_floor() and not swimming else 0.0, running or coasting and actual_speed > BASE_SPEED * WALK_FACTOR, sitting, jump_phase, (1 if wants_motion else 2) if swimming else 0)
 	var lean_target := 0.0
 	if actual_speed > 0.15:
 		var target := atan2(-actual.x, -actual.z)

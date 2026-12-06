@@ -146,7 +146,7 @@ func _ready() -> void:
 	status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	footer.add_child(status)
 	_button(footer, "UV-развёртка", func() -> void: _show_uv(not uv_mode))
-	for label in ["Покой", "Ходьба", "Бег", "Сидение"]:
+	for label in ["Покой", "Ходьба", "Бег", "Сидение", "Плывёт", "На воде"]:
 		var slot := pose_buttons.size()
 		var button := Button.new()
 		button.text = label
@@ -304,6 +304,25 @@ func _build_preview(model: Node3D) -> void:
 	for i in sources.size():
 		pose_buttons[i].disabled = not is_instance_valid(sources[i])
 		previews.append(null if pose_buttons[i].disabled else sources[i].duplicate(0) as Node3D)
+	for pose in [Cat.Pose.SWIM, Cat.Pose.SWIM_IDLE]:
+		var entry: Dictionary = model.swim_poses.get(pose, {})
+		var imported := not entry.is_empty()
+		var shared: bool = model.shared_clips.has(pose)
+		var preview: Node3D
+		var clip: StringName = &""
+		if imported:
+			preview = entry.rig.duplicate(0) as Node3D
+			clip = entry.clip
+		elif shared:
+			preview = model.idle_rig.duplicate(0) as Node3D
+			var animation := preview.find_children("*", "AnimationPlayer", true, false)[0] as AnimationPlayer
+			var library := AnimationLibrary.new()
+			library.add_animation(&"cycle", model.blend_player.get_animation(model.shared_clips[pose]))
+			animation.add_animation_library(&"swim_preview", library)
+			clip = &"swim_preview/cycle"
+		pose_buttons[previews.size()].disabled = preview == null
+		previews.append(preview)
+		animations.append(clip)
 	var material := StandardMaterial3D.new()
 	material.albedo_texture = texture
 	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR

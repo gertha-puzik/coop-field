@@ -15,6 +15,10 @@ uniform vec2 sculpt_size = vec2(1.0);
 uniform sampler2D map_paint : source_color, filter_linear_mipmap, repeat_disable;
 
 uniform sampler2D grass : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D dirt_tile : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D stony_dirt_tile : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D sand_tile : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D stone_tile : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 varying vec2 grass_uv;
 
 void vertex() {
@@ -47,7 +51,7 @@ void fragment() {
 	ALBEDO = mix(base_ground, mix(tint, green_ground, 0.7), coverage);
 	if (surface_painted || auto_stone) {
 		float flecks = texture(grass, grass_uv * 2.1).r;
-		vec3 stone = vec3(0.47, 0.45, 0.40) * (0.78 + flecks * 0.40);
+		vec3 stone = texture(stone_tile, grass_uv).rgb * (0.88 + flecks * 0.21);
 		if (auto_stone) {
 			ALBEDO = mix(ALBEDO, stone, 1.0 - smoothstep(0.65, 0.78, normalize(terrain_normal).y));
 		}
@@ -57,10 +61,10 @@ void fragment() {
 			vec4 weights = terrain_surface_weights(texture(surface_masks, mask_uv), world_xz);
 			vec3 green_paint = vec3(0.44, 0.52, 0.27) * (0.73 + flecks * 0.4);
 			float patches = terrain_noise(world_xz * 0.83 + vec2(7.2));
-			float texture_marks = terrain_noise(world_xz * vec2(5.0, 12.0));
-			vec3 dirt = mix(vec3(0.37, 0.24, 0.16), vec3(0.56, 0.41, 0.29), patches);
-			dirt *= soil_pattern * mix(0.88, 1.10, texture_marks);
-			vec3 sand = vec3(0.75, 0.65, 0.43) * sand_pattern;
+			vec3 dirt = texture(dirt_tile, grass_uv).rgb;
+			vec3 gravel = texture(stony_dirt_tile, grass_uv * 1.53 + vec2(0.37)).rgb;
+			dirt = mix(dirt, gravel, smoothstep(0.22, 0.82, patches)) * soil_pattern;
+			vec3 sand = texture(sand_tile, grass_uv * 0.88).rgb * sand_pattern;
 			float total = dot(weights, vec4(1.0));
 			ALBEDO = ALBEDO * (1.0 - clamp(total, 0.0, 1.0))
 				+ (weights.x * green_paint + weights.y * dirt + weights.z * sand + weights.w * stone) / max(1.0, total);

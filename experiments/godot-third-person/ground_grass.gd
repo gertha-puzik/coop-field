@@ -14,6 +14,12 @@ const FADE_END := 34.0
 const SCENES := ["res://assets/stylized_grass/grass.glb", "res://assets/stylized_grass/grass2.glb"]
 
 var material := ShaderMaterial.new()
+var paint_size := Vector2i.ZERO
+var color_texture: ImageTexture
+var settings_texture: ImageTexture
+var density := DEFAULT_DENSITY
+var painted := false
+var extra_patches: Array[MultiMeshInstance3D] = []
 var contacts: Array[Vector3] = []
 var contact_ages := PackedFloat32Array()
 var shader_contacts := PackedVector4Array()
@@ -39,6 +45,9 @@ func build(terrain: Node3D, ground: ShaderMaterial) -> void:
 	material.shader = SHADER
 	var dimensions := Vector2(terrain.cols, terrain.rows) * float(terrain.CELL)
 	material.set_shader_parameter("map_size", dimensions)
+	paint_size = Vector2i(terrain.cols, terrain.rows) * terrain.SUBDIVISIONS + Vector2i.ONE
+	material.set_shader_parameter("paint_size", Vector2(paint_size))
+	set_paint(terrain.map.get("grass_samples", {}))
 	material.set_shader_parameter("fade_start", FADE_START)
 	material.set_shader_parameter("fade_end", FADE_END)
 	var noise := NoiseTexture2D.new()
@@ -52,9 +61,10 @@ func build(terrain: Node3D, ground: ShaderMaterial) -> void:
 	var random := RandomNumberGenerator.new()
 	random.seed = 786235
 	var groups := {}
-	for z in ceili(dimensions.y / STEP):
+	for z in ceili(dimensions.y * 2.0 / STEP):
+		var tier := z % 2
 		for x in ceili(dimensions.x / STEP):
-			var point: Vector2 = (Vector2(x, z) + Vector2(random.randf_range(0.15, 0.85), random.randf_range(0.15, 0.85))) * (STEP / terrain.CELL)
+			var point: Vector2 = (Vector2(x + tier * 0.5, z * 0.5) + Vector2(random.randf_range(0.22, 0.78), random.randf_range(0.22, 0.78))) * (STEP / terrain.CELL)
 			if not terrain.supports(point) or terrain.depth_at(point) > 0:
 				continue
 			var cell := Vector2i(point.floor())
@@ -70,17 +80,17 @@ func build(terrain: Node3D, ground: ShaderMaterial) -> void:
 			var basis := Basis(Vector3.UP, random.randf() * TAU).scaled(Vector3(1.34, 1.0, 1.34) * scale)
 			var at := Vector3(point.x * terrain.CELL, terrain.ground_height(point) - 0.012, point.y * terrain.CELL)
 			var origin := Vector3(bounds[variant].get_center().x, bounds[variant].position.y, bounds[variant].get_center().z)
-			var key := Vector3i(floori(at.x / CHUNK), variant, floori(at.z / CHUNK))
+			var key := Vector3i(floori(at.x / CHUNK), variant + tier * meshes.size(), floori(at.z / CHUNK))
 			if not groups.has(key):
 				groups[key] = []
 			var gradient: Vector2 = terrain.surface_gradient(point)
 			var normal_y := 1.0 / sqrt(1.0 + gradient.length_squared())
-			groups[key].append([Transform3D(basis, at - basis * origin), Color(base, normal_y, random.randf(), bounds[variant].size.y)])
+			groups[key].append([Transform3D(basis, at - basis * origin), Color(base, normal_y, tier + random.randf(), bounds[variant].size.y)])
 	for key: Vector3i in groups:
 		var batch := MultiMesh.new()
 		batch.transform_format = MultiMesh.TRANSFORM_3D
 		batch.use_custom_data = true
-		batch.mesh = meshes[key.y]
+		batch.mesh = meshes[key.y % meshes.size()]
 		batch.instance_count = groups[key].size()
 		for i in batch.instance_count:
 			batch.set_instance_transform(i, groups[key][i][0])
@@ -93,6 +103,39 @@ func build(terrain: Node3D, ground: ShaderMaterial) -> void:
 		# Godot culls by the batch center. Keep the batch until its nearest tuft has faded.
 		patch.visibility_range_end = FADE_END + batch.get_aabb().size.length() * 0.5 + 1.0
 		terrain.add_child(patch)
+		if key.y >= meshes.size():
+			extra_patches.append(patch)
+	_sync_extra_patches()
+
+func _sync_extra_patches() -> void:
+	for patch in extra_patches:
+		patch.visible = painted or density > 1.0
+
+func set_paint(samples: Dictionary) -> void:
+	if paint_size == Vector2i.ZERO:
+		return
+	painted = not samples.is_empty()
+	material.set_shader_parameter("manual_grass", painted)
+	_sync_extra_patches()
+	if not painted:
+		return
+	var colors := Image.create_empty(paint_size.x, paint_size.y, false, Image.FORMAT_RGBA8)
+	var settings := Image.create_empty(paint_size.x, paint_size.y, false, Image.FORMAT_RGBA8)
+	for key: String in samples:
+		var parts := key.split(",")
+		var at := Vector2i(int(parts[0]), int(parts[1]))
+		var value: Array = samples[key]
+		var alpha: float = value[5]
+		colors.set_pixelv(at, Color(value[0] * alpha, value[1] * alpha, value[2] * alpha, alpha))
+		settings.set_pixelv(at, Color(value[3] * alpha / 1.25, value[4] * alpha / 2.0, 0, 1))
+	if color_texture:
+		color_texture.update(colors)
+		settings_texture.update(settings)
+	else:
+		color_texture = ImageTexture.create_from_image(colors)
+		settings_texture = ImageTexture.create_from_image(settings)
+		material.set_shader_parameter("grass_colors", color_texture)
+		material.set_shader_parameter("grass_settings", settings_texture)
 
 func sync_surface(ground: ShaderMaterial) -> void:
 	if not material.shader:
@@ -108,7 +151,9 @@ func apply_style(style: Dictionary) -> void:
 	bend_strength = float(style.get("grass_bend", DEFAULT_BEND))
 	material.set_shader_parameter("wind", float(style.get("wind", 0.45)))
 	material.set_shader_parameter("grass_height", float(style.get("grass_height", DEFAULT_HEIGHT)))
-	material.set_shader_parameter("grass_density", float(style.get("grass_density", DEFAULT_DENSITY)))
+	density = float(style.get("grass_density", DEFAULT_DENSITY))
+	material.set_shader_parameter("grass_density", density)
+	_sync_extra_patches()
 	material.set_shader_parameter("bend_strength", bend_strength)
 	if bend_strength <= 0.0:
 		contacts.clear()

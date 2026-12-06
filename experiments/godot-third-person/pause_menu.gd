@@ -443,6 +443,8 @@ func _build_character_poses() -> void:
 	_button(character_poses, "Загрузить позу ходьбы · GLB", func() -> void: _open_pose(CatVisual.Pose.WALK))
 	_button(character_poses, "Загрузить анимацию бега · GLB", func() -> void: _open_pose(CatVisual.Pose.RUN))
 	_button(character_poses, "Загрузить анимацию сидения · GLB", func() -> void: _open_pose(CatVisual.Pose.SIT))
+	_button(character_poses, "Плавание в движении · GLB", func() -> void: _open_pose(CatVisual.Pose.SWIM))
+	_button(character_poses, "Плавание на месте · GLB", func() -> void: _open_pose(CatVisual.Pose.SWIM_IDLE))
 	pose_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	pose_status.custom_minimum_size.x = 300
 	character_poses.add_child(pose_status)

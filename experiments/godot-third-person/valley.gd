@@ -3,7 +3,7 @@ extends Node3D
 const MAP_PATH := "res://assets/valley.json"
 const TERRAIN_SHADER := preload("res://valley.gdshader")
 const TREE := preload("res://assets/tree.obj")
-const GRASS := preload("res://assets/grass-ground.png")
+const GRASS := preload("res://assets/terrain-grass.jpg")
 const Packs = preload("res://workshop_packs.gd")
 const RIVERBED := preload("res://assets/renka/forest_riverbed.gdshader")
 const RENKA := preload("res://assets/renka/toon_realist_water.gdshader")
@@ -528,6 +528,10 @@ func _build_terrain() -> void:
 	material.shader = TERRAIN_SHADER
 	material.set_shader_parameter("painted", paint != null)
 	material.set_shader_parameter("grass", GRASS)
+	material.set_shader_parameter("dirt_tile", preload("res://assets/terrain-soil.jpg"))
+	material.set_shader_parameter("stony_dirt_tile", preload("res://assets/terrain-soil-stony.jpg"))
+	material.set_shader_parameter("sand_tile", preload("res://assets/terrain-sand.jpg"))
+	material.set_shader_parameter("stone_tile", preload("res://assets/terrain-stone.jpg"))
 	if paint != null:
 		paint.generate_mipmaps()
 		material.set_shader_parameter("map_paint", ImageTexture.create_from_image(paint))

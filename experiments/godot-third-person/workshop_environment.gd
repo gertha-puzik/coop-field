@@ -23,7 +23,7 @@ const VALUES := {
 }
 const GroundGrass := preload("res://ground_grass.gd")
 const GRASS_VALUES := {
-	"grass_density": ["Плотность покрытия", GroundGrass.DEFAULT_DENSITY, 0.0, 1.0, 0.05],
+	"grass_density": ["Плотность покрытия", GroundGrass.DEFAULT_DENSITY, 0.0, 2.0, 0.05],
 	"grass_height": ["Высота пучков ×", GroundGrass.DEFAULT_HEIGHT, 0.2, 1.25, 0.05],
 	"grass_bend": ["Приминание под лапами", GroundGrass.DEFAULT_BEND, 0.0, 1.0, 0.05],
 }

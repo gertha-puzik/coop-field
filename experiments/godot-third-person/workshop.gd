@@ -17,6 +17,7 @@ const TerrainPreview = preload("res://terrain_preview.gd")
 const Sculpt = preload("res://terrain_sculpt.gd")
 const ScatterWindow := preload("res://scatter_window.gd")
 const ScatterBrush = preload("res://scatter_brush.gd")
+const GrassBrush := preload("res://grass_brush.gd")
 const SurfaceBrush = preload("res://surface_brush.gd")
 const WATER_LEVEL := 24
 const CAVE := 25
@@ -31,7 +32,7 @@ const MAX_OBJECTS := 4096
 const SANCTUARY_PATH := "res://assets/sanctuary.json"
 const HEIGHT := 20
 const WATER_LASSO := 14
-const TOOLS := ["Дерево", "Камень", "Растение", "Переместить", "Удалить", "Поднять землю", "Опустить землю", "Вода", "Убрать воду", "Точка появления", "Пучок травы", "Нарисовать тропу", "Вернуть траву", "Изменить размер и поворот", "Вода · лассо", "Насыпь", "Выемка", "Сгладить", "Выровнять", "Скальный уступ", "Scatter Brush", "Шум", "Установить высоту", "Кисть поверхностей", "Уровень водоёма", "Пещера", "Каменный навес", "Разместить зону"]
+const TOOLS := ["Дерево", "Камень", "Растение", "Переместить", "Удалить", "Поднять землю", "Опустить землю", "Вода", "Убрать воду", "Точка появления", "Пучок травы", "Нарисовать тропу", "Вернуть траву", "Изменить размер и поворот", "Вода · лассо", "Насыпь", "Выемка", "Сгладить", "Выровнять", "Скальный уступ", "Scatter Brush", "Шум", "Установить высоту", "Кисть поверхностей", "Уровень водоёма", "Пещера", "Каменный навес", "Разместить зону", "Кисть травы"]
 
 var stage_three := StageThree.new()
 var layout: Dictionary
@@ -93,6 +94,11 @@ var brush_strength := SpinBox.new()
 var brush_softness := SpinBox.new()
 var brush_speed := SpinBox.new()
 var absolute_height := SpinBox.new()
+var grass_controls := VBoxContainer.new()
+var grass_color := ColorPickerButton.new()
+var grass_height := SpinBox.new()
+var grass_density := SpinBox.new()
+var grass_erase := CheckButton.new()
 var surface_channel := OptionButton.new()
 var auto_stone := CheckButton.new()
 var water_level := SpinBox.new()
@@ -107,6 +113,8 @@ var cliff_height := SpinBox.new()
 var terrain_cursor := Vector2.INF
 var stroke_active := false
 var stroke_samples := {}
+var stroke_field := ""
+var grass_preview_elapsed := 0.0
 var stroke_point := Vector2.INF
 var stroke_previous := Vector2.INF
 var stroke_level := 0.0
@@ -245,7 +253,7 @@ func _ready() -> void:
 	list.add_child(brushes)
 	list.add_child(environment_panel)
 	environment_panel.hide()
-	var sections := {"Объекты": [3, 0, ScatterBrush.TOOL, 4, CAVE, ARCH], "Поверхность": [SurfaceBrush.TOOL, WATER_LASSO, WATER_LEVEL, 7, 8, 11, 12], "Высоты": [Sculpt.RAISE, Sculpt.LOWER, Sculpt.SMOOTH, Sculpt.LEVEL, Sculpt.NOISE, Sculpt.ABSOLUTE, Sculpt.CLIFF], "Мир": [9], "Зоны": [ZONE_TOOL, 3, 4, WATER_LASSO, WATER_LEVEL]}
+	var sections := {"Объекты": [3, 0, ScatterBrush.TOOL, 4, CAVE, ARCH], "Поверхность": [SurfaceBrush.TOOL, GrassBrush.TOOL, WATER_LASSO, WATER_LEVEL, 7, 8, 11, 12], "Высоты": [Sculpt.RAISE, Sculpt.LOWER, Sculpt.SMOOTH, Sculpt.LEVEL, Sculpt.NOISE, Sculpt.ABSOLUTE, Sculpt.CLIFF], "Мир": [9], "Зоны": [ZONE_TOOL, 3, 4, WATER_LASSO, WATER_LEVEL]}
 	for caption in sections:
 		var indexes: Array = sections[caption]
 		var show_palette: bool = caption == "Объекты"
@@ -313,6 +321,18 @@ func _ready() -> void:
 	for name_text in SurfaceBrush.COLORS:
 		surface_channel.add_item(name_text)
 	sculpt_controls.add_child(surface_channel)
+	sculpt_controls.add_child(grass_controls)
+	var color_label := Label.new()
+	color_label.text = "Цвет травы"
+	grass_controls.add_child(color_label)
+	grass_color.color = Color("#799543")
+	grass_color.edit_alpha = false
+	grass_color.custom_minimum_size.y = 30
+	grass_controls.add_child(grass_color)
+	_number(grass_controls, "Высота травы ×", grass_height, 0.2, 1.25, 0.05, 0.5)
+	_number(grass_controls, "Плотность травы ×", grass_density, 0.0, 2.0, 0.05, 1.25)
+	grass_erase.text = "Стереть ручную траву"
+	grass_controls.add_child(grass_erase)
 	auto_stone.text = "Камень на крутых склонах"
 	sculpt_controls.add_child(auto_stone)
 	auto_stone.toggled.connect(func(enabled: bool) -> void:
@@ -467,6 +487,7 @@ func _select_mode() -> void:
 	scatter_button.visible = _tool() == ScatterBrush.TOOL
 	if not scatter_button.visible:
 		scatter_window.hide()
+	grass_controls.visible = _tool() == GrassBrush.TOOL
 	surface_channel.visible = _tool() == SurfaceBrush.TOOL
 	auto_stone.visible = surface_channel.visible
 	auto_stone.set_pressed_no_signal(bool(layout.get("auto_stone", false)))
@@ -737,6 +758,10 @@ func decode_layout(data: Variant) -> Dictionary:
 	if textures == null:
 		return {}
 	data.surface_samples = textures
+	var grass_samples: Variant = GrassBrush.validate(data.get("grass_samples", {}), size * Valley.SUBDIVISIONS)
+	if grass_samples == null:
+		return {}
+	data.grass_samples = grass_samples
 	data.auto_stone = data.get("auto_stone", false) == true
 	var levels: Variant = data.get("pond_levels", {})
 	if not levels is Dictionary or levels.size() > size.x * size.y:
@@ -792,9 +817,9 @@ func _crop_map(source: Dictionary, size: Vector2i) -> Dictionary:
 	next.spawns = next.spawns.filter(func(spawn: Dictionary) -> bool: return _valid_cell(spawn.c, spawn.r, size))
 	if next.spawns.is_empty():
 		next.spawns = [{"c": size.x >> 1, "r": size.y >> 1}]
-	for field in ["paths", "elev", "water", "water_detail", "height_samples", "surface_samples", "pond_levels"]:
+	for field in ["paths", "elev", "water", "water_detail", "height_samples", "surface_samples", "grass_samples", "pond_levels"]:
 		var limit := size if field in ["paths", "elev", "water"] else size * Valley.SUBDIVISIONS
-		if field in ["height_samples", "surface_samples"]:
+		if field in ["height_samples", "surface_samples", "grass_samples"]:
 			limit += Vector2i.ONE
 		var values: Dictionary = next.get(field, {})
 		for key: String in values.keys():
@@ -813,7 +838,7 @@ func _resize_requested() -> void:
 	var next := _crop_map(layout, pending_size)
 	var removed: int = layout.objects.size() - next.objects.size()
 	var details := 0
-	for field in ["paths", "elev", "water", "water_detail", "height_samples", "surface_samples", "pond_levels"]:
+	for field in ["paths", "elev", "water", "water_detail", "height_samples", "surface_samples", "grass_samples", "pond_levels"]:
 		details += layout.get(field, {}).size() - next.get(field, {}).size()
 	var lost_names := PackedStringArray()
 	for object: Dictionary in layout.objects:
@@ -1033,11 +1058,13 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _is_brush() -> bool:
-	return _tool() in [Sculpt.RAISE, Sculpt.LOWER, Sculpt.SMOOTH, Sculpt.LEVEL, Sculpt.NOISE, Sculpt.ABSOLUTE, SurfaceBrush.TOOL, ScatterBrush.TOOL]
+	return _tool() in [Sculpt.RAISE, Sculpt.LOWER, Sculpt.SMOOTH, Sculpt.LEVEL, Sculpt.NOISE, Sculpt.ABSOLUTE, SurfaceBrush.TOOL, GrassBrush.TOOL, ScatterBrush.TOOL]
 
 func _begin_stroke(point: Vector2) -> void:
 	stroke_active = true
-	stroke_samples = layout.get("surface_samples", {}).duplicate(true) if _tool() == SurfaceBrush.TOOL else layout.height_samples.duplicate()
+	stroke_field = {SurfaceBrush.TOOL: "surface_samples", GrassBrush.TOOL: "grass_samples"}.get(_tool(), "height_samples")
+	stroke_samples = layout.get(stroke_field, {}).duplicate()
+	grass_preview_elapsed = 0.08
 	scatter_items.clear()
 	scatter_last = Vector2.INF
 	stroke_point = point
@@ -1085,12 +1112,22 @@ func _apply_stroke(delta: float) -> void:
 		if _tool() == SurfaceBrush.TOOL:
 			changed = SurfaceBrush.paint(stroke_samples, at, Valley.SUBDIVISIONS, _map_size(),
 				surface_channel.selected, radius, brush_strength.value * strength, brush_softness.value)
+		elif _tool() == GrassBrush.TOOL:
+			var tint := grass_color.color
+			changed = GrassBrush.paint(stroke_samples, at, Valley.SUBDIVISIONS, _map_size(), radius,
+				brush_strength.value * strength, brush_softness.value,
+				[tint.r, tint.g, tint.b, grass_height.value, grass_density.value, float(not grass_erase.button_pressed)])
 		else:
 			changed = Sculpt.apply(stroke_samples, at, Valley.SUBDIVISIONS, _map_size(),
 				_tool(), radius, brush_strength.value, strength, stroke_level, terrain.legacy_height, preview, brush_softness.value)
 		stroke_changed = stroke_changed or changed
 	if _tool() == SurfaceBrush.TOOL and stroke_changed:
 		terrain.apply_surface_samples(stroke_samples)
+	elif _tool() == GrassBrush.TOOL:
+		grass_preview_elapsed += delta
+		if stroke_changed and grass_preview_elapsed >= 0.08:
+			terrain.ground_grass.set_paint(stroke_samples)
+			grass_preview_elapsed = 0.0
 	else:
 		terrain.preview_sculpt(preview)
 	stroke_previous = stroke_point
@@ -1108,6 +1145,10 @@ func _finish_stroke() -> void:
 				terrain.apply_surface_samples(stroke_samples)
 				recovery_clock.start()
 				note.text = "Поверхность обновлена. Ctrl+Z отменяет мазок."
+			GrassBrush.TOOL:
+				layout.grass_samples = stroke_samples
+				recovery_clock.start()
+				note.text = "Трава обновлена. Ctrl+Z отменяет мазок."
 			_:
 				layout.height_samples = stroke_samples
 				layout_changed.emit(layout)
@@ -1118,6 +1159,8 @@ func _cancel_stroke() -> void:
 	if stroke_active and is_instance_valid(terrain):
 		terrain.clear_sculpt_preview()
 		terrain.apply_surface_samples(layout.get("surface_samples", {}))
+		if stroke_field == "grass_samples":
+			terrain.ground_grass.set_paint(layout.get("grass_samples", {}))
 	scatter_preview = []
 	scatter_items = []
 	stroke_active = false
