@@ -21,6 +21,12 @@ const VALUES := {
 	"saturation": ["Насыщенность", 1.0, 0.0, 2.0, 0.05],
 	"fixed_time": ["Остановить течение времени", false],
 }
+const GroundGrass := preload("res://ground_grass.gd")
+const GRASS_VALUES := {
+	"grass_density": ["Плотность покрытия", GroundGrass.DEFAULT_DENSITY, 0.0, 1.0, 0.05],
+	"grass_height": ["Высота пучков ×", GroundGrass.DEFAULT_HEIGHT, 0.2, 1.25, 0.05],
+	"grass_bend": ["Приминание под лапами", GroundGrass.DEFAULT_BEND, 0.0, 1.0, 0.05],
+}
 const PATH := "user://workshop-environment-presets.json"
 const BUILT_INS := {
 	"Туманный лес": {"phase": 0, "weather": 1, "fog": 4.8, "fog_color": "#a0b8ab", "sun_power": 0.65, "saturation": 0.8, "wind_audio": 0.3},
@@ -42,9 +48,9 @@ static func sanitize(raw: Variant) -> Dictionary:
 		var value: Variant = raw.get(key)
 		if (value is float or value is int) and is_finite(float(value)):
 			result[key] = clampi(int(value), 0, OPTIONS[key])
-	for key in VALUES:
+	for key in VALUES.merged(GRASS_VALUES):
 		var value: Variant = raw.get(key)
-		var rule: Array = VALUES[key]
+		var rule: Array = VALUES.get(key, GRASS_VALUES.get(key))
 		if rule[1] is bool and value is bool:
 			result[key] = value
 		elif rule[1] is String and value is String and Color.html_is_valid(value):
@@ -75,6 +81,15 @@ func build(host: CanvasLayer, panel: VBoxContainer) -> void:
 				if key is String and not BUILT_INS.has(key):
 					presets[key] = sanitize(raw[key])
 	_refresh("")
+	var grass_title := Label.new()
+	grass_title.text = "Автоматическая трава"
+	panel.add_child(grass_title)
+	for key in GRASS_VALUES:
+		var rule: Array = GRASS_VALUES[key]
+		var number := SpinBox.new()
+		editor._number(panel, rule[0], number, rule[2], rule[3], rule[4], rule[1])
+		inputs[key] = number
+	editor._button(panel, "Применить настройки травы", _apply_controls)
 	for key in VALUES:
 		var rule: Array = VALUES[key]
 		if rule[1] is bool:
@@ -100,7 +115,8 @@ func build(host: CanvasLayer, panel: VBoxContainer) -> void:
 func sync(style: Dictionary) -> void:
 	for key in inputs:
 		var control: Control = inputs[key]
-		var value: Variant = style.get(key, VALUES[key][1])
+		var rule: Array = VALUES.get(key, GRASS_VALUES.get(key))
+		var value: Variant = style.get(key, rule[1])
 		if control is CheckButton:
 			control.set_pressed_no_signal(value)
 		elif control is ColorPickerButton:

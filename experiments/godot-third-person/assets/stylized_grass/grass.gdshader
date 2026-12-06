@@ -9,6 +9,11 @@ uniform vec3 color2 : source_color = vec3(0.63, 0.74, 0.33);
 uniform sampler2D noise : filter_linear, repeat_enable;
 uniform float noiseScale = 20.0;
 uniform float wind = 0.45;
+uniform float grass_height = 0.5;
+uniform float grass_density = 1.0;
+uniform float bend_strength = 0.65;
+uniform int contact_count = 0;
+uniform vec4 grass_contacts[4];
 uniform float fade_start = 16.0;
 uniform float fade_end = 34.0;
 uniform bool surface_painted;
@@ -34,13 +39,37 @@ void vertex() {
 		coverage = base * (1.0 - clamp(dot(weights, vec4(1.0)), 0.0, 1.0)) + weights.x;
 	}
 	float view_distance = length(root - CAMERA_POSITION_WORLD);
-	float density = coverage * (1.0 - smoothstep(fade_start, fade_end, view_distance));
+	float density = coverage * grass_density * (1.0 - smoothstep(fade_start, fade_end, view_distance));
 	float threshold = INSTANCE_CUSTOM.b * 0.82;
 	tuft_size = smoothstep(threshold, threshold + 0.18, density);
+	float tip = clamp(VERTEX.y / max(INSTANCE_CUSTOM.a, 0.001), 0.0, 1.0);
 	VERTEX *= tuft_size;
+	VERTEX.y *= grass_height;
 	float height = max(VERTEX.y, 0.0);
 	float sway = sin(TIME * (1.5 + wind * 0.6) + root.x * 0.31 + root.z * 0.26);
 	VERTEX.x += height * height * sway * wind * 0.09;
+	vec3 push = vec3(0.0);
+	float nearest = 0.0;
+	for (int i = 0; i < contact_count; i++) {
+		vec4 contact = grass_contacts[i];
+		vec2 away = root.xz - contact.xz;
+		float distance_to_paw = length(away);
+		float weight = contact.w * (1.0 - smoothstep(0.12, 0.58, distance_to_paw));
+		weight *= 1.0 - smoothstep(0.28, 0.60, abs(root.y - contact.y));
+		if (weight > nearest) {
+			nearest = weight;
+			push.xz = away / max(distance_to_paw, 0.08) * 0.16;
+		}
+	}
+	if (nearest > 0.0) {
+		vec3 right = MODEL_MATRIX[0].xyz;
+		vec3 up = MODEL_MATRIX[1].xyz;
+		vec3 forward = MODEL_MATRIX[2].xyz;
+		push.y = -height * length(up) * 0.62;
+		vec3 local_push = vec3(dot(push, right) / dot(right, right),
+			dot(push, up) / dot(up, up), dot(push, forward) / dot(forward, forward));
+		VERTEX += local_push * nearest * bend_strength * tip * tip * tuft_size;
+	}
 	worldPos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 

@@ -1,15 +1,27 @@
 extends RefCounted
 
 const SHADER := preload("res://assets/stylized_grass/grass.gdshader")
-const STEP := 0.40
+const STEP := 0.26
+const DEFAULT_HEIGHT := 0.5
+const DEFAULT_DENSITY := 1.0
+const DEFAULT_BEND := 0.65
+const CONTACT_COUNT := 4
+const CONTACT_INTERVAL := 0.10
+const CONTACT_LIFETIME := 0.40
 const CHUNK := 10.0
 const FADE_START := 16.0
 const FADE_END := 34.0
 const SCENES := ["res://assets/stylized_grass/grass.glb", "res://assets/stylized_grass/grass2.glb"]
 
 var material := ShaderMaterial.new()
+var contacts: Array[Vector3] = []
+var contact_ages := PackedFloat32Array()
+var shader_contacts := PackedVector4Array()
+var contact_elapsed := CONTACT_INTERVAL
+var bend_strength := DEFAULT_BEND
 
 func build(terrain: Node3D, ground: ShaderMaterial) -> void:
+	shader_contacts.resize(CONTACT_COUNT)
 	var meshes: Array[Mesh] = []
 	var bounds: Array[AABB] = []
 	for path in SCENES:
@@ -42,7 +54,7 @@ func build(terrain: Node3D, ground: ShaderMaterial) -> void:
 	var groups := {}
 	for z in ceili(dimensions.y / STEP):
 		for x in ceili(dimensions.x / STEP):
-			var point: Vector2 = (Vector2(x, z) + Vector2(random.randf(), random.randf())) * (STEP / terrain.CELL)
+			var point: Vector2 = (Vector2(x, z) + Vector2(random.randf_range(0.15, 0.85), random.randf_range(0.15, 0.85))) * (STEP / terrain.CELL)
 			if not terrain.supports(point) or terrain.depth_at(point) > 0:
 				continue
 			var cell := Vector2i(point.floor())
@@ -53,9 +65,9 @@ func build(terrain: Node3D, ground: ShaderMaterial) -> void:
 				var color := paint.get_pixelv(pixel)
 				base *= smoothstep(-0.02, 0.07, color.g - color.r)
 			# The grid keeps coverage even while each tuft varies in position, size and rotation.
-			var variant := 0 if meshes.size() == 1 or random.randf() < 0.72 else 1
+			var variant := 0 if meshes.size() == 1 or random.randf() < 0.30 else 1
 			var scale := random.randf_range(0.29, 0.46) / bounds[variant].size.y
-			var basis := Basis(Vector3.UP, random.randf() * TAU).scaled(Vector3.ONE * scale)
+			var basis := Basis(Vector3.UP, random.randf() * TAU).scaled(Vector3(1.34, 1.0, 1.34) * scale)
 			var at := Vector3(point.x * terrain.CELL, terrain.ground_height(point) - 0.012, point.y * terrain.CELL)
 			var origin := Vector3(bounds[variant].get_center().x, bounds[variant].position.y, bounds[variant].get_center().z)
 			var key := Vector3i(floori(at.x / CHUNK), variant, floori(at.z / CHUNK))
@@ -63,7 +75,7 @@ func build(terrain: Node3D, ground: ShaderMaterial) -> void:
 				groups[key] = []
 			var gradient: Vector2 = terrain.surface_gradient(point)
 			var normal_y := 1.0 / sqrt(1.0 + gradient.length_squared())
-			groups[key].append([Transform3D(basis, at - basis * origin), Color(base, normal_y, random.randf(), 1.0)])
+			groups[key].append([Transform3D(basis, at - basis * origin), Color(base, normal_y, random.randf(), bounds[variant].size.y)])
 	for key: Vector3i in groups:
 		var batch := MultiMesh.new()
 		batch.transform_format = MultiMesh.TRANSFORM_3D
@@ -91,5 +103,42 @@ func sync_surface(ground: ShaderMaterial) -> void:
 			material.set_shader_parameter(key, value)
 
 func apply_style(style: Dictionary) -> void:
-	if material.shader:
-		material.set_shader_parameter("wind", float(style.get("wind", 0.45)))
+	if not material.shader:
+		return
+	bend_strength = float(style.get("grass_bend", DEFAULT_BEND))
+	material.set_shader_parameter("wind", float(style.get("wind", 0.45)))
+	material.set_shader_parameter("grass_height", float(style.get("grass_height", DEFAULT_HEIGHT)))
+	material.set_shader_parameter("grass_density", float(style.get("grass_density", DEFAULT_DENSITY)))
+	material.set_shader_parameter("bend_strength", bend_strength)
+	if bend_strength <= 0.0:
+		contacts.clear()
+		contact_ages.clear()
+
+func update_contact(point: Vector3, grounded: bool, delta: float) -> void:
+	if not material.shader or bend_strength <= 0.0:
+		return
+	contact_elapsed += delta
+	for index in range(contacts.size() - 1, -1, -1):
+		contact_ages[index] += delta
+		if contact_ages[index] >= CONTACT_LIFETIME:
+			contacts.remove_at(index)
+			contact_ages.remove_at(index)
+	if grounded and contact_elapsed >= CONTACT_INTERVAL:
+		contacts.push_front(point)
+		contact_ages.insert(0, 0.0)
+		if contacts.size() >= CONTACT_COUNT:
+			contacts.pop_back()
+			contact_ages.remove_at(contact_ages.size() - 1)
+		contact_elapsed = 0.0
+	for index in CONTACT_COUNT:
+		shader_contacts[index] = Vector4.ZERO
+	var count := contacts.size()
+	for index in count:
+		var at := contacts[index]
+		var weight := 1.0 - smoothstep(0.0, CONTACT_LIFETIME, contact_ages[index])
+		shader_contacts[index] = Vector4(at.x, at.y, at.z, weight)
+	if grounded:
+		shader_contacts[count] = Vector4(point.x, point.y, point.z, 1.0)
+		count += 1
+	material.set_shader_parameter("contact_count", count)
+	material.set_shader_parameter("grass_contacts", shader_contacts)

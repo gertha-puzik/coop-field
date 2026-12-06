@@ -276,6 +276,8 @@ func _process(delta: float) -> void:
 	if not workshop.active and stream_elapsed >= 0.2 and terrain is Valley and terrain.stream_scatter:
 		stream_elapsed = 0.0
 		terrain.update_scatter_streaming(player.global_position)
+	if terrain is Valley:
+		terrain.ground_grass.update_contact(player.global_position, not workshop.active and player.is_on_floor() and not player.swimming, delta)
 	var wind := 0.0
 	if not workshop.active and terrain is Valley and (in_workshop or terrain.map.get("sanctuary", false)):
 		wind = maxf(float(terrain.map.get("environment", {}).get("wind_audio", 0.0)), float(player.zone_effects.get("sound", 0.0)))
