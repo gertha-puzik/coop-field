@@ -1,6 +1,8 @@
 shader_type spatial;
 render_mode cull_disabled;
 
+#include "res://terrain_surface.gdshaderinc"
+
 uniform bool painted;
 uniform bool surface_painted;
 uniform bool auto_stone;
@@ -51,9 +53,13 @@ void fragment() {
 		}
 		if (surface_painted) {
 			vec2 mask_uv = (UV * (surface_size - vec2(1.0)) + vec2(0.5)) / surface_size;
-			vec4 weights = texture(surface_masks, mask_uv);
+			vec2 world_xz = grass_uv * 3.5;
+			vec4 weights = terrain_surface_weights(texture(surface_masks, mask_uv), world_xz);
 			vec3 green_paint = vec3(0.44, 0.52, 0.27) * (0.73 + flecks * 0.4);
-			vec3 dirt = vec3(0.50, 0.34, 0.22) * soil_pattern;
+			float patches = terrain_noise(world_xz * 0.83 + vec2(7.2));
+			float texture_marks = terrain_noise(world_xz * vec2(5.0, 12.0));
+			vec3 dirt = mix(vec3(0.37, 0.24, 0.16), vec3(0.56, 0.41, 0.29), patches);
+			dirt *= soil_pattern * mix(0.88, 1.10, texture_marks);
 			vec3 sand = vec3(0.75, 0.65, 0.43) * sand_pattern;
 			float total = dot(weights, vec4(1.0));
 			ALBEDO = ALBEDO * (1.0 - clamp(total, 0.0, 1.0))

@@ -1,9 +1,10 @@
 extends RefCounted
 
 const SHADER := preload("res://assets/stylized_grass/grass.gdshader")
-const STEP := 0.68
+const STEP := 0.40
 const CHUNK := 10.0
-const VIEW_DISTANCE := 25.0
+const FADE_START := 16.0
+const FADE_END := 34.0
 const SCENES := ["res://assets/stylized_grass/grass.glb", "res://assets/stylized_grass/grass2.glb"]
 
 var material := ShaderMaterial.new()
@@ -26,6 +27,8 @@ func build(terrain: Node3D, ground: ShaderMaterial) -> void:
 	material.shader = SHADER
 	var dimensions := Vector2(terrain.cols, terrain.rows) * float(terrain.CELL)
 	material.set_shader_parameter("map_size", dimensions)
+	material.set_shader_parameter("fade_start", FADE_START)
+	material.set_shader_parameter("fade_end", FADE_END)
 	var noise := NoiseTexture2D.new()
 	noise.width = 64
 	noise.height = 64
@@ -75,8 +78,8 @@ func build(terrain: Node3D, ground: ShaderMaterial) -> void:
 		patch.multimesh = batch
 		patch.material_override = material
 		patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		patch.visibility_range_end = VIEW_DISTANCE
-		patch.visibility_range_end_margin = 3.0
+		# Godot culls by the batch center. Keep the batch until its nearest tuft has faded.
+		patch.visibility_range_end = FADE_END + batch.get_aabb().size.length() * 0.5 + 1.0
 		terrain.add_child(patch)
 
 func sync_surface(ground: ShaderMaterial) -> void:
