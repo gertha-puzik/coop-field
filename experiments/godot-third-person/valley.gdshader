@@ -3,11 +3,9 @@ render_mode cull_disabled;
 
 #include "res://terrain_surface.gdshaderinc"
 #include "res://shoreline.gdshaderinc"
+#include "res://reflection_clip.gdshaderinc"
 
-uniform bool reflection_clip = false;
 uniform bool riverbed_shading = false;
-uniform vec3 reflection_eye;
-uniform float reflection_plane = 0.0;
 varying vec3 ground_world;
 
 uniform bool painted;
@@ -42,7 +40,7 @@ void vertex() {
 }
 
 void fragment() {
-	if (reflection_clip && distance(CAMERA_POSITION_WORLD, reflection_eye) < 0.015 && ground_world.y < reflection_plane - 0.035) {
+	if (below_reflection_plane(ground_world, CAMERA_POSITION_WORLD, 0.035)) {
 		discard;
 	}
 	vec3 tint = COLOR.rgb;

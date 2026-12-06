@@ -29,7 +29,8 @@ const GROUND_UNLOAD_RANGE := 57.0
 
 var decorative_assets := false
 var staged_grass := false
-var stone_object_material: StandardMaterial3D
+const REFLECTABLE_STONE := preload("res://reflectable_stone.gdshader")
+var reflection_materials := {}
 var workshop_nodes: Dictionary = {}
 var ground_grass := GroundGrass.new()
 var scatter_chunks := ScatterChunks.new()
@@ -868,7 +869,7 @@ func _scatter() -> void:
 	rock.radial_segments = 6
 	rock.rings = 3
 	rock.height = 0.5
-	rock.material = _material(Color("#a6a592"))
+	rock.material = _reflectable_stone("scatter", Color("#a6a592"))
 	var plants: Array[Transform3D] = []
 	var stones: Array[Transform3D] = []
 	for i in range(clampi(cols * rows * 3, 350, 5000)):
@@ -983,7 +984,7 @@ func _add_object(object: Dictionary) -> void:
 			var rock := SphereMesh.new()
 			rock.radial_segments = 7
 			rock.rings = 4
-			_mesh(body, rock, Vector3.UP * 0.23 * size, _material(Color("#858b80"))).scale = Vector3(1.0, 0.55, 0.9) * size
+			_mesh(body, rock, Vector3.UP * 0.23 * size, _reflectable_stone("plain", Color("#858b80"))).scale = Vector3(1.0, 0.55, 0.9) * size
 		"plant":
 			var plant := PrismMesh.new()
 			plant.size = Vector3(0.26, 0.39, 0.21) * size
@@ -994,15 +995,20 @@ func _add_object(object: Dictionary) -> void:
 			var front := _mesh(self, sheet, at + Vector3.UP * 0.6 * size, _material(Color("#71a7bd")))
 			front.rotation_degrees = Vector3(90, float(object.get("rot", 0)), 0)
 
-func _stone_object_surface() -> StandardMaterial3D:
-	if not stone_object_material:
-		stone_object_material = StandardMaterial3D.new()
-		stone_object_material.albedo_texture = STONE
-		stone_object_material.uv1_triplanar = true
-		stone_object_material.uv1_world_triplanar = true
-		stone_object_material.uv1_scale = Vector3.ONE * 0.72
-		stone_object_material.roughness = 0.92
-	return stone_object_material
+func _stone_object_surface() -> ShaderMaterial:
+	return _reflectable_stone("shelter", Color.WHITE, STONE, 0.92, true)
+
+func _reflectable_stone(key: Variant, color: Color, texture: Texture2D = null, roughness := 0.85, triplanar := false) -> ShaderMaterial:
+	if not reflection_materials.has(key):
+		var material := ShaderMaterial.new()
+		material.shader = REFLECTABLE_STONE
+		material.set_shader_parameter("stone_color", color)
+		if texture:
+			material.set_shader_parameter("stone_texture", texture)
+		material.set_shader_parameter("stone_roughness", roughness)
+		material.set_shader_parameter("world_triplanar", triplanar)
+		reflection_materials[key] = material
+	return reflection_materials[key]
 
 func _add_rock_shelter(cave: bool, at: Vector3, factor: float, angle: float) -> void:
 	var root := StaticBody3D.new()
@@ -1140,6 +1146,11 @@ func _add_kit_model(model_id: String, at: Vector3, size: float, angle: float) ->
 		container.collision_layer |= 8
 	if group in ["Камни", "Каменные тропы"]:
 		for mesh: MeshInstance3D in meshes:
+			for index in mesh.mesh.get_surface_count():
+				var source := mesh.get_active_material(index) as StandardMaterial3D
+				if source and source.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED:
+					mesh.set_surface_override_material(index, _reflectable_stone(
+						source, source.albedo_color, source.albedo_texture, source.roughness))
 			var surface := mesh.mesh.get_faces()
 			var local := container.global_transform.affine_inverse() * mesh.global_transform
 			for i in range(surface.size()):

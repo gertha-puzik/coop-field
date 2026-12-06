@@ -175,7 +175,8 @@ void fragment() {
 	// 3. Refração escalada pela distância da câmera (-VERTEX.z) e pela profundidade da água
 	// Assim, quando você afasta a câmera, a refração diminui proporcionalmente na tela e não atravessa o pilar!
 	float camera_dist = max(0.5, -VERTEX.z);
-	float refraction_depth_scale = clamp(water_depth / 0.5, 0.0, 1.0);
+	float contact_fade = smoothstep(0.015, 0.18, vertical_depth_unrefracted);
+	float refraction_depth_scale = clamp(water_depth / 0.5, 0.0, 1.0) * contact_fade;
 	vec2 uv_offset = (normal_distortion * refraction_strength * refraction_depth_scale) / camera_dist;
 	vec2 refracted_uv = clamp(SCREEN_UV + uv_offset, vec2(0.001), vec2(0.999));
 
@@ -250,8 +251,10 @@ void fragment() {
 	if (reflection_enabled && abs(still_water_height - reflection_height) < 0.055) {
 		vec4 clip = reflection_projection * vec4(surface_world_pos.x, still_water_height, surface_world_pos.z, 1.0);
 		vec2 reflection_uv = clip.xy / max(clip.w, 0.001) * vec2(0.5, -0.5) + 0.5;
-		reflection_uv += normal_distortion * (rain_ripples ? 0.021 : 0.009);
-		reflection_uv += reflected_ripple * reflection_wave_distortion * (rain_ripples ? 0.028 : 0.019);
+		reflection_uv += contact_fade * (
+			normal_distortion * (rain_ripples ? 0.021 : 0.009) +
+			reflected_ripple * reflection_wave_distortion * (rain_ripples ? 0.028 : 0.019)
+		);
 		float edge = min(min(reflection_uv.x, reflection_uv.y), 1.0 - max(reflection_uv.x, reflection_uv.y));
 		if (clip.w > 0.0 && edge > 0.0) {
 			vec3 reflection = sample_reflection(reflection_uv);

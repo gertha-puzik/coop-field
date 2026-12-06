@@ -54,6 +54,9 @@ func update_water(terrain: Node3D, player: Node3D, source: Camera3D, raining: bo
 	water.set_shader_parameter("reflection_enabled", enabled)
 	terrain._ground_material.set_shader_parameter("reflection_clip", enabled)
 	if not enabled:
+		if not is_inf(last_plane):
+			for material: ShaderMaterial in terrain.reflection_materials.values():
+				material.set_shader_parameter("reflection_clip", false)
 		last_plane = INF
 		return
 	elapsed += delta
@@ -91,6 +94,10 @@ func update_water(terrain: Node3D, player: Node3D, source: Camera3D, raining: bo
 	water.set_shader_parameter("reflection_height", plane)
 	terrain._ground_material.set_shader_parameter("reflection_eye", mirrored)
 	terrain._ground_material.set_shader_parameter("reflection_plane", plane)
+	for material: ShaderMaterial in terrain.reflection_materials.values():
+		material.set_shader_parameter("reflection_eye", mirrored)
+		material.set_shader_parameter("reflection_plane", plane)
+		material.set_shader_parameter("reflection_clip", true)
 	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 func _nearby_plane(terrain: Node3D, source: Camera3D) -> float:
