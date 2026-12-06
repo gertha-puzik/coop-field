@@ -14,3 +14,12 @@ float shore_wave(float distance_to_shore, float time) {
 	float edge = 1.0 - smoothstep(0.0, shore_width, abs(distance_to_shore));
 	return sin(shore_phase(distance_to_shore, time)) * shore_height * edge;
 }
+
+// Keep the newly flooded strip connected to the pond. Inland run-up recedes
+// monotonically, while crests still travel along the distance field in the water.
+float shore_surface_offset(float distance_to_shore, float time) {
+	float crest = 0.5 + 0.5 * sin(shore_phase(0.0, time));
+	float apron = crest * shore_height * (1.0 - smoothstep(0.0, 0.34, max(0.0, distance_to_shore)));
+	float connected_edge = smoothstep(-0.7, -0.14, distance_to_shore);
+	return mix(shore_wave(distance_to_shore, time), apron, connected_edge);
+}

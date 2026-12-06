@@ -853,11 +853,24 @@ func _sample_offset(point: Vector2) -> float:
 		fraction.y)
 
 func _water_triangle(builder: SurfaceTool, bed: SurfaceTool, ground: Array, level: float, extend_bank: bool) -> int:
-	if extend_bank:
-		var extension: Array[Vector3] = []
-		for vertex: Vector3 in ground:
-			extension.append(Vector3(vertex.x, level, vertex.z))
-		_triangle(builder, extension, Color.WHITE, 1.0)
+	# Beyond this height no crest can cover the ground. Use the same triangles
+	# for the actual shoreline and its small extension beneath the bank.
+	var flooded := _clip_under_level(ground, level + 0.16) if extend_bank else _clip_under_level(ground, level)
+	for index in range(1, flooded.size() - 1):
+		var surface: Array[Vector3] = []
+		for vertex: Vector3 in [flooded[0], flooded[index], flooded[index + 1]]:
+			surface.append(Vector3(vertex.x, level, vertex.z))
+		_triangle(builder, surface, Color.WHITE, 1.0)
+	if bed:
+		var outline := _clip_under_level(ground, level) if extend_bank else flooded
+		for index in range(1, outline.size() - 1):
+			var liner: Array[Vector3] = []
+			for vertex: Vector3 in [outline[0], outline[index], outline[index + 1]]:
+				liner.append(vertex + Vector3.UP * minf(0.004, maxf(0.0, level - vertex.y) * 0.2))
+			_triangle(bed, liner, Color.WHITE, 1.0)
+	return maxi(0, flooded.size() - 2)
+
+func _clip_under_level(ground: Array, level: float) -> Array[Vector3]:
 	var outline: Array[Vector3] = []
 	for index in range(3):
 		var first: Vector3 = ground[index]
@@ -865,20 +878,8 @@ func _water_triangle(builder: SurfaceTool, bed: SurfaceTool, ground: Array, leve
 		if first.y <= level:
 			outline.append(first)
 		if (first.y < level and second.y > level) or (first.y > level and second.y < level):
-			var shore := first.lerp(second, (level - first.y) / (second.y - first.y))
-			outline.append(shore)
-	for index in range(1, outline.size() - 1):
-		var surface: Array[Vector3] = []
-		var liner: Array[Vector3] = []
-		for vertex: Vector3 in [outline[0], outline[index], outline[index + 1]]:
-			surface.append(Vector3(vertex.x, level, vertex.z))
-			if bed:
-				liner.append(vertex + Vector3.UP * minf(0.004, maxf(0.0, level - vertex.y) * 0.2))
-		if not extend_bank:
-			_triangle(builder, surface, Color("#497690"), 1.0)
-		if bed:
-			_triangle(bed, liner, Color.WHITE, 1.0)
-	return 1 if extend_bank else maxi(0, outline.size() - 2)
+			outline.append(first.lerp(second, (level - first.y) / (second.y - first.y)))
+	return outline
 
 func _scatter() -> void:
 	var random := RandomNumberGenerator.new()

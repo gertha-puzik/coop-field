@@ -1,5 +1,10 @@
 extends Node
 
+# The imported cat is 0.46 m tall. Float once water reaches its chest.
+const SWIM_ENTER_HEIGHT := 0.235
+const SWIM_EXIT_HEIGHT := 0.175
+const SWIM_FLOAT_HEIGHT := 0.225
+
 const ENDPOINT := "https://phainonsmilk.ru/cfg/console/water"
 const DEFAULTS := {"slow1": 30, "slow2": 45, "slow3": 60, "slow4": 80,
 	"sink1": 10, "sink2": 15, "sink3": 35, "sink4": 45, "swimDepth": 4,
@@ -67,3 +72,10 @@ func immersion(depth: int) -> float:
 
 func can_swim(depth: int) -> bool:
 	return depth >= int(values.swimDepth)
+
+static func should_swim(level: float, bed: float, feet: float, already_swimming: bool) -> bool:
+	var threshold := SWIM_EXIT_HEIGHT if already_swimming else SWIM_ENTER_HEIGHT
+	return level - maxf(bed, feet) >= threshold
+
+func float_height(level: float, bed: float, depth: int) -> float:
+	return maxf(bed, level - maxf(SWIM_FLOAT_HEIGHT, immersion(depth)))

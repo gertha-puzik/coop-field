@@ -101,7 +101,7 @@ void vertex() {
 	still_water_height = VERTEX.y;
 	if (shore_enabled) {
 		float edge_distance = texture(shore_map, UV).r;
-		VERTEX.y += shore_wave(edge_distance, TIME);
+		VERTEX.y += shore_surface_offset(edge_distance, TIME);
 	}
 }
 
@@ -194,21 +194,23 @@ void fragment() {
 
 	// 8. Espuma orgânica e estável em qualquer ângulo/distância
 	// Usamos coordenadas de mundo (surface_world_pos.xz) para o ruído e distância 3D euclidiana até o ponto submerso
-	float world_dist_to_geometry = length(surface_world_pos - world_pos_unrefracted);
+	float distance_above_bottom = surface_world_pos.y - world_pos_unrefracted.y;
 	vec2 world_uv = surface_world_pos.xz * (foam_scale * 0.15);
 	vec2 foam_uv1 = world_uv + vec2(TIME * foam_speed, TIME * (foam_speed * 0.6));
 	vec2 foam_uv2 = world_uv * 1.6 - vec2(TIME * (foam_speed * 0.5), TIME * foam_speed);
 	float foam_noise = (texture(foam_noise_texture, foam_uv1).r + texture(foam_noise_texture, foam_uv2).r) * 0.5;
 
-	float shore_factor = 1.0 - smoothstep(0.0, foam_distance, world_dist_to_geometry);
+	float shore_factor = 1.0 - smoothstep(0.0, foam_distance, length(surface_world_pos - world_pos_unrefracted));
 	float foam_mask = smoothstep(0.35, 0.85, shore_factor * (0.55 + 0.65 * foam_noise));
 	foam_mask *= shore_factor * foam_color.a;
 
 	if (shore_enabled) {
 		float edge_distance = texture(shore_map, UV).r;
-		float envelope = 1.0 - smoothstep(0.0, shore_width, abs(edge_distance));
-		float crest = max(0.0, sin(shore_phase(edge_distance, TIME) + (foam_noise - 0.5) * 0.85));
-		foam_mask = max(foam_mask * 0.46, pow(crest, 8.0) * envelope * shore_foam * smoothstep(0.2, 0.65, foam_noise));
+		float along_shore = 1.0 - smoothstep(0.02, min(0.42, shore_width), abs(edge_distance));
+		float contact = 1.0 - smoothstep(0.018, foam_distance, max(distance_above_bottom, 0.0));
+		float crest = 0.5 + 0.5 * sin(shore_phase(0.0, TIME));
+		float breakup = smoothstep(0.22, 0.76, foam_noise);
+		foam_mask = along_shore * contact * crest * shore_foam * breakup;
 	}
 
 	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), fresnel_power);

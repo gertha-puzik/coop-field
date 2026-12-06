@@ -98,7 +98,7 @@ void fragment() {
 		vec2 shore = texture(shore_map, UV).rg;
 		float height_over_water = ground_world.y - shore.y;
 		float reach = min(shore_width, 0.35 + shore_height * 9.0);
-		float crest = max(0.0, shore_wave(shore.x, TIME - 0.55));
+		float crest = max(0.0, shore_surface_offset(shore.x, TIME - 0.55));
 		shore_wetness = (1.0 - smoothstep(0.08, reach, abs(shore.x)));
 		shore_wetness *= (1.0 - smoothstep(crest + 0.014, crest + 0.08, height_over_water));
 		shore_wetness *= smoothstep(-0.12, -0.015, height_over_water);

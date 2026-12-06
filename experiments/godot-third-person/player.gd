@@ -187,10 +187,12 @@ func _walk(input: Vector2, delta: float, run_requested := false) -> void:
 	var direction := Vector3(input.x, 0, input.y).rotated(Vector3.UP, yaw.rotation.y)
 	var point := Vector2(position.x, position.z) / Valley.CELL
 	var current_depth := water_map.depth_at(point) if is_instance_valid(water_map) else 0
-	var submerged := current_depth > 0 and water_map.ground_height(point) < water_map.water_height(point) and position.y <= water_map.water_height(point) + 0.08
+	var bed := water_map.ground_height(point) if current_depth > 0 else INF
+	var surface := water_map.water_height(point) if current_depth > 0 else -INF
+	var submerged := current_depth > 0 and bed < surface and position.y <= surface + 0.08
 	var was_swimming := swimming
 	water_depth = current_depth if submerged else 0
-	swimming = water_rules != null and water_rules.can_swim(water_depth)
+	swimming = submerged and WaterRules.should_swim(surface, bed, position.y, was_swimming)
 	if local_stats:
 		var comfort_rate := float(zone_effects.get("comfort", 0.0)) + float(zone_effects.get("shelter_comfort", 0.0))
 		var rest_rate := maxf(float(zone_effects.get("rest", 0.0)), float(zone_effects.get("shelter_energy", 0.0)))
@@ -208,7 +210,7 @@ func _walk(input: Vector2, delta: float, run_requested := false) -> void:
 	velocity.x = planar.x
 	velocity.z = planar.y
 	if swimming:
-		var target_height := maxf(water_map.ground_height(point), water_map.water_height(point) - water_rules.immersion(water_depth))
+		var target_height := water_rules.float_height(surface, bed, water_depth) if water_rules else maxf(bed, surface - WaterRules.SWIM_FLOAT_HEIGHT)
 		velocity.y = clampf((target_height - position.y) * 7.0, -2.0, 2.5)
 	elif jump_requested and is_on_floor() and water_depth <= 1 and (not local_stats or local_stats.can_jump()):
 		jump_phase = 1
