@@ -6,6 +6,7 @@ import { testPointInIsland } from "./world.js";
 import { locationFromRoom } from "./location-world.js";
 import {
   inventoryView,
+  itemCatalogue,
   worldItemState,
   worldItemAction,
   transferMouth,
@@ -41,8 +42,8 @@ function byCat(room, id) {
   return null;
 }
 const foot = (cat) => ({
-  x: (cat.fm ? cat.fx : cat.x - 1) + (cat.freeFoot?.dx ?? 0.45),
-  y: (cat.fm ? cat.fy : cat.y - 1) + (cat.freeFoot?.dy ?? 0.95),
+  x: (cat.fm && Number.isFinite(cat.fx) ? cat.fx : cat.x - 1) + (cat.freeFoot?.dx ?? 0.45),
+  y: (cat.fm && Number.isFinite(cat.fy) ? cat.fy : cat.y - 1) + (cat.freeFoot?.dy ?? 0.95),
 });
 const close = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) <= range;
 const identity = (a) => `${a.accountId}:${a.characterId}`;
@@ -79,6 +80,8 @@ export function worldItemsView(accountId, characterId, catId) {
     return { room: null, selfId: null, ground: [], players: [], offers: [] };
   prune();
   const state = worldItemState(accountId, characterId, self.room.code);
+  const incoming = [...offers.values()].filter(o => identity(o.to) === identity(self) && o.to.catId === self.cat.id);
+  const items = incoming.length ? itemCatalogue() : [];
   return {
     room: self.room.code,
     selfId: self.cat.id,
@@ -92,17 +95,14 @@ export function worldItemsView(accountId, characterId, catId) {
         mouth: worldItemState(ws.account.id, c.characterId, self.room.code)
           .mouth,
       })),
-    offers: [...offers.values()]
-      .filter(
-        (o) => identity(o.to) === identity(self) && o.to.catId === self.cat.id,
-      )
-      .map((o) => ({
-        id: o.id,
-        fromId: o.from.catId,
-        name: o.name,
-        itemId: o.itemId,
-        until: o.until,
-      })),
+    offers: incoming.map(o => ({
+      id: o.id,
+      fromId: o.from.catId,
+      name: o.name,
+      itemId: o.itemId,
+      itemName: items.find(item => item.id === o.itemId)?.name,
+      until: o.until,
+    })),
   };
 }
 export function actOnWorldItem(accountId, characterId, raw) {

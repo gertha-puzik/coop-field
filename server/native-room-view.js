@@ -1,3 +1,4 @@
+import { publishedSanctuary } from "./sanctuary-publication.js";
 // Native-only appearance state. Coordinates and inventory still use room authority.
 import { SANCTUARY_ID, SANCTUARY_REST } from "./sanctuary.js";
 import { recoverZoneEnergy } from "./inventory-store.js";
@@ -58,21 +59,29 @@ export function nativeRoomView(ws, raw, now = Date.now()) {
 }
 
 export function tickSanctuaryRest(rooms, now) {
+  const zones = publishedSanctuary()?.rest ?? [{ ...SANCTUARY_REST, angle: 0 }];
   const resting = new Map();
   for (const room of rooms.values()) {
     for (const [ws, cat] of room.sockets) {
       if (!ws.wanderpawsNative || !cat.accountId || !cat.characterId || cat.locationId !== SANCTUARY_ID) continue;
-      const x = (cat.fm ? cat.fx : cat.x - 1) + (cat.freeFoot?.dx ?? 0.5);
-      const y = (cat.fm ? cat.fy : cat.y - 1) + (cat.freeFoot?.dy ?? 0.5);
+      const x = (cat.fm && Number.isFinite(cat.fx) ? cat.fx : cat.x - 1) + (cat.freeFoot?.dx ?? 0.5);
+      const y = (cat.fm && Number.isFinite(cat.fy) ? cat.fy : cat.y - 1) + (cat.freeFoot?.dy ?? 0.5);
       const previous = cat.nativeRest;
       cat.nativeRest = { x, y, at: now };
       const pose = now - (cat.nativeMotionAt ?? 0) < 1500 ? cat.nativePose?.pose : 0;
       if (!previous || cat.jp || (pose !== 0 && pose !== 3) ||
-          Math.hypot(x - previous.x, y - previous.y) > 0.02 ||
-          Math.abs(x - SANCTUARY_REST.x) > SANCTUARY_REST.halfWidth ||
-          Math.abs(y - SANCTUARY_REST.y) > SANCTUARY_REST.halfLength) continue;
-      const key = cat.accountId + ":" + cat.characterId;
-      resting.set(key, Math.min(1, Math.max(0, now - previous.at) / 1000) * SANCTUARY_REST.rate);
+          Math.hypot(x - previous.x, y - previous.y) > 0.02) continue;
+      let rate = 0;
+      for (const zone of zones) {
+        const dx = x - zone.x, dy = y - zone.y;
+        const cos = Math.cos(zone.angle), sin = Math.sin(zone.angle);
+        if (Math.abs(dx * cos - dy * sin) <= zone.halfWidth &&
+            Math.abs(dx * sin + dy * cos) <= zone.halfLength) rate = Math.max(rate, zone.rate);
+      }
+      if (rate > 0) {
+        const key = cat.accountId + ":" + cat.characterId;
+        resting.set(key, Math.min(1, Math.max(0, now - previous.at) / 1000) * rate);
+      }
     }
   }
   recoverZoneEnergy(resting, now);

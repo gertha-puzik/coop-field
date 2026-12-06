@@ -1,3 +1,4 @@
+import { publishedSanctuary } from "./sanctuary-publication.js";
 import { NATIVE_VIEW, NATIVE_VIEW_LIMIT, nativeRoomView, tickSanctuaryRest } from "./native-room-view.js";
 import { SANCTUARY_ID } from "./sanctuary.js";
 import { tickWaterEnergy } from "./water.js";
@@ -37,8 +38,8 @@ import { dummyToggle, dummyMove, dummyGrab, dummyDrop, rabToggle, rabHit } from 
 import { atmo, atmoset, tickAtmosphere } from "./atmo.js";
 import { setMap, testMap, MAP_FILE, saveTestMap } from "./testmap.js";
 import { flushCatBook } from "./persist.js";
-import { handleAuthHttp, handleAuthFrame, handshake, flushAuth, COOKIE } from "./auth.js";
-import { handleCfgHttp } from "./runtime-config.js";
+import { handleAuthHttp, handleAuthFrame, handshake, flushAuth, COOKIE, sessionFromRequest } from "./auth.js";
+import { handleCfgHttp, json } from "./runtime-config.js";
 // F2: per-room admin-роуты (те же гейты /cfg-зоны: роль admin на сервере,
 // host-гейт public ниже прячет /cfg/rooms* целиком, CSRF-щит — общий apiZone).
 import { handleRoomCfgHttp } from "./room-config.js";
@@ -314,6 +315,7 @@ export function startServer() {
         p.startsWith("/cfg/announcements/") ||
         p === "/cfg/inventory" || p.startsWith("/cfg/inventory/") || p === "/cfg/items" || p.startsWith("/cfg/items/") ||
         p === "/cfg/site-design" || p.startsWith("/cfg/site-design/") ||
+        p === "/cfg/sanctuary-map" ||
         p === "/cfg/console" || p.startsWith("/cfg/console/") ||
         p === "/cfg/admin" ||
         p.startsWith("/cfg/admin/") ||
@@ -422,6 +424,14 @@ export function startServer() {
       }
     }
     observeAdminChanges(req, res);
+    if (p === "/cfg/sanctuary-map" && req.method === "GET") {
+      if (!sessionFromRequest(req)?.account) return json(res, 401, { ok: false, reason: "auth_required" });
+      const published = publishedSanctuary();
+      if (!published || url.searchParams.get("version") !== published.map.seed)
+        return json(res, 404, { ok: false, reason: "not_found" });
+      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "private, no-store" });
+      return res.end(published.body);
+    }
     if (p === "/cfg/inventory" || p.startsWith("/cfg/inventory/") || p === "/cfg/items" || p.startsWith("/cfg/items/")) return handleInventoryHttp(req,res);
     if (p === "/cfg/site-design" || p.startsWith("/cfg/site-design/")) return handleSiteDesignHttp(req, res);
     if (p === "/cfg/console" || p.startsWith("/cfg/console/")) return handleAdminConsoleHttp(req, res);
