@@ -261,7 +261,7 @@ try {
     assert.equal(restored.size, 67, 'reconnect retains saved height');
     assert(Math.abs(restored.fx - position.fx) < .02 && Math.abs(restored.fy - position.fy) < .02, 'reconnect restores this location position');
     const resume=await client(cookie);resume.send('join',{room:'test',resume:true});const resumed=await resume.wait(f=>f[0]==='field');assert.equal(resumed.room,'test-loc-2','fresh world entry resumes the latest location');
-    const explicit=await client(cookie);explicit.send('join',{room:'test'});assert.equal((await explicit.wait(f=>f[0]==='field')).room,'test','explicit Valley room still opens Valley');
+    const explicit=await client(cookie, {'X-Wanderpaws-Client':'godot'});explicit.send('join',{room:'test'});assert.equal((await explicit.wait(f=>f[0]==='field')).room,'test','explicit Valley room still opens Valley');
     const waterObserver = await client(cookieTraveler);
     waterObserver.send('join', {room:'test'});
     await waterObserver.wait(f=>f[0]==='field');
@@ -277,7 +277,7 @@ try {
     assert.equal((await moveInValley(6.3,1)).jp,1,'depth one permits takeoff');
     assert.equal((await moveInValley(7,1)).jp,1,'a jump already in flight can cross deeper water');
     await moveInValley(7.1,0);
-    assert.equal((await getStats()).energy,beforeFreeJump-2,'a free jump costs 2 once across all flight packets and landing');
+    assert.equal((await getStats()).energy,beforeFreeJump-1,'a free jump costs 1 once across all flight packets and landing');
     const blockedJump = waterObserver.frames.length;
     explicit.send('space',{on:true});
     explicit.send('freemove',{x:7.3,y:5,foot:{dx:.25,dy:.5},stop:true,jp:1});
@@ -285,24 +285,32 @@ try {
     assert(!waterObserver.frames.slice(blockedJump).some(([event,data])=>
         (event==='freemove' && data.x===7.3) || (event==='space' && data.on)),
         'depth two prevents a new jump and crouch');
-    assert.equal((await getStats()).energy,beforeFreeJump-2,'a blocked underwater jump is free');
+    assert.equal((await getStats()).energy,beforeFreeJump-1,'a blocked underwater jump is free');
     await moveInValley(6,0);
     assert.equal((await setStat('energy',1,valleyCat)).status,200);
     let reply = explicit.frames.length;
-    explicit.send('freemove',{x:6.3,y:5,foot:{dx:.25,dy:.5},jp:1});
+    explicit.send('freemove',{x:6,y:5,foot:{dx:.25,dy:.5},jp:1,jumpRequest:1});
+    await explicit.wait(f=>f[0]==='wanderpaws-view'&&f[1].jumpApproved===1,reply);
+    assert.equal((await getStats()).energy,0,'native takeoff approval spends the final unit');
+    await moveInValley(6.1,1);
+    await moveInValley(6,0);
+    assert.equal((await getStats()).energy,0,'native flight did not spend again');
+    reply = explicit.frames.length;
+    explicit.send('freemove',{x:6.3,y:5,foot:{dx:.25,dy:.5},jp:1,jumpRequest:2});
     await explicit.wait(f=>f[0]==='refuse'&&f[1].code==='jump_energy',reply);
-    assert.equal((await getStats()).energy,1);
+    assert(!explicit.frames.slice(reply).some(([event,data])=>event==='wanderpaws-view'&&data.jumpApproved===2));
+    assert.equal((await getStats()).energy,0);
     reply = explicit.frames.length;
     explicit.send('cellsync',{x:1,y:1});
     await explicit.wait(f=>f[0]==='update cat'&&f[1].id===valleyCat&&f[1].x===1&&f[1].y===1,reply);
     explicit.send('jump',{x:2,y:1});
     await explicit.wait(f=>f[0]==='refuse'&&f[1].code==='jump_energy',reply);
-    assert.equal((await getStats()).energy,1);
-    assert.equal((await setStat('energy',2,valleyCat)).status,200);
+    assert.equal((await getStats()).energy,0);
+    assert.equal((await setStat('energy',1,valleyCat)).status,200);
     reply = explicit.frames.length;
     explicit.send('jump',{x:2,y:1});
     await explicit.wait(f=>f[0]==='update cat'&&f[1].id===valleyCat&&f[1].x===2&&f[1].y===1,reply);
-    assert.equal((await getStats()).energy,0,'a confirmed battle jump costs exactly 2');
+    assert.equal((await getStats()).energy,0,'a confirmed battle jump costs exactly 1');
     assert.equal((await setStat('energy',100,valleyCat)).status,200);
     waterObserver.ws.close();
     await once(waterObserver.ws,'close');
