@@ -2,6 +2,12 @@ shader_type spatial;
 render_mode cull_disabled;
 
 #include "res://terrain_surface.gdshaderinc"
+#include "res://shoreline.gdshaderinc"
+
+uniform bool reflection_clip = false;
+uniform vec3 reflection_eye;
+uniform float reflection_plane = 0.0;
+varying vec3 ground_world;
 
 uniform bool painted;
 uniform bool surface_painted;
@@ -31,9 +37,13 @@ void vertex() {
 	}
 	grass_uv = VERTEX.xz / 3.5;
 	terrain_normal = NORMAL;
+	ground_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
 void fragment() {
+	if (reflection_clip && distance(CAMERA_POSITION_WORLD, reflection_eye) < 0.015 && ground_world.y < reflection_plane - 0.035) {
+		discard;
+	}
 	vec3 tint = COLOR.rgb;
 	if (painted && COLOR.a < 0.5) {
 		vec4 brush = texture(map_paint, UV);
@@ -83,5 +93,16 @@ void fragment() {
 			ALBEDO = mix(ALBEDO, tinted_grass, mask.a * 0.48);
 		}
 	}
-	ROUGHNESS = 0.95;
+	float shore_wetness = 0.0;
+	if (shore_enabled) {
+		vec2 shore = texture(shore_map, UV).rg;
+		float height_over_water = ground_world.y - shore.y;
+		float reach = min(shore_width, 0.35 + shore_height * 9.0);
+		float crest = max(0.0, shore_wave(shore.x, TIME - 0.55));
+		shore_wetness = (1.0 - smoothstep(0.08, reach, abs(shore.x)));
+		shore_wetness *= (1.0 - smoothstep(crest + 0.014, crest + 0.08, height_over_water));
+		shore_wetness *= smoothstep(-0.12, -0.015, height_over_water);
+		ALBEDO *= mix(1.0, 0.65, shore_wetness);
+	}
+	ROUGHNESS = mix(0.95, 0.41, shore_wetness);
 }

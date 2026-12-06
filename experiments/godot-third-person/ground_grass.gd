@@ -29,7 +29,7 @@ var shader_contacts := PackedVector4Array()
 var contact_elapsed := CONTACT_INTERVAL
 var bend_strength := DEFAULT_BEND
 
-func build(terrain: Node3D, ground: ShaderMaterial) -> void:
+func build(terrain: Node3D, ground: ShaderMaterial, staged := false) -> void:
 	terrain_material = ground
 	shader_contacts.resize(CONTACT_COUNT)
 	var meshes: Array[Mesh] = []
@@ -66,7 +66,14 @@ func build(terrain: Node3D, ground: ShaderMaterial) -> void:
 	var random := RandomNumberGenerator.new()
 	random.seed = 786235
 	var groups := {}
+	var tree := terrain.get_tree()
+	var deadline := Time.get_ticks_usec() + 5500
 	for z in ceili(dimensions.y * 2.0 / STEP):
+		if staged and Time.get_ticks_usec() >= deadline:
+			await tree.process_frame
+			if not is_instance_valid(terrain) or not terrain.is_inside_tree():
+				return
+			deadline = Time.get_ticks_usec() + 5500
 		var tier := z % 2
 		for x in ceili(dimensions.x / STEP):
 			var point: Vector2 = (Vector2(x + tier * 0.5, z * 0.5) + Vector2(random.randf_range(0.22, 0.78), random.randf_range(0.22, 0.78))) * (STEP / terrain.CELL)
@@ -92,6 +99,11 @@ func build(terrain: Node3D, ground: ShaderMaterial) -> void:
 			var normal_y := 1.0 / sqrt(1.0 + gradient.length_squared())
 			groups[key].append([Transform3D(basis, at - basis * origin), Color(base, normal_y, tier + random.randf(), bounds[variant].size.y)])
 	for key: Vector3i in groups:
+		if staged and Time.get_ticks_usec() >= deadline:
+			await tree.process_frame
+			if not is_instance_valid(terrain) or not terrain.is_inside_tree():
+				return
+			deadline = Time.get_ticks_usec() + 5500
 		var batch := MultiMesh.new()
 		batch.transform_format = MultiMesh.TRANSFORM_3D
 		batch.use_custom_data = true
@@ -110,7 +122,10 @@ func build(terrain: Node3D, ground: ShaderMaterial) -> void:
 		patch.set_meta("range_radius", radius)
 		patch.set_meta("grass_center", Vector2(bounds_box.get_center().x, bounds_box.get_center().z))
 		patch.set_meta("extra_density", key.y >= meshes.size())
-		patch.visibility_range_end = FADE_END + radius
+		patch.visibility_range_end = FADE_END + radius if editor_focus == Vector2.INF else 0.0
+		patch.set_layer_mask_value(20, true)
+		patch.set_layer_mask_value(1, false)
+		_sync_patch(patch)
 		terrain.add_child(patch)
 		patches.append(patch)
 	_sync_patch_visibility()
@@ -133,11 +148,14 @@ func set_editor_view(focus: Vector2, distance: float) -> void:
 
 func _sync_patch_visibility() -> void:
 	for patch in patches:
-		var available := not bool(patch.get_meta("extra_density")) or painted or density > 1.0
-		if editor_focus != Vector2.INF:
-			var center: Vector2 = patch.get_meta("grass_center")
-			available = available and center.distance_to(editor_focus) <= editor_range + float(patch.get_meta("range_radius"))
-		patch.visible = available
+		_sync_patch(patch)
+
+func _sync_patch(patch: MultiMeshInstance3D) -> void:
+	var available := not bool(patch.get_meta("extra_density")) or painted or density > 1.0
+	if editor_focus != Vector2.INF:
+		var center: Vector2 = patch.get_meta("grass_center")
+		available = available and center.distance_to(editor_focus) <= editor_range + float(patch.get_meta("range_radius"))
+	patch.visible = available
 
 func set_paint(samples: Dictionary, erasures := {}) -> void:
 	if paint_size == Vector2i.ZERO:

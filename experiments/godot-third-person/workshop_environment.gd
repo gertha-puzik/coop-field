@@ -1,6 +1,6 @@
 extends RefCounted
 
-const OPTIONS := {"grass": 1, "water": 1, "rain": 1, "sky": 1, "cloud": 6, "weather": 2, "phase": 3}
+const OPTIONS := {"water_reflection": 2, "grass": 1, "water": 1, "rain": 1, "sky": 1, "cloud": 6, "weather": 2, "phase": 3}
 const VALUES := {
 	"sky_tint": ["Оттенок неба", "#ffffff"],
 	"sun_color": ["Цвет света", "#ffffff"],
@@ -22,6 +22,14 @@ const VALUES := {
 	"fixed_time": ["Остановить течение времени", false],
 }
 const GroundGrass := preload("res://ground_grass.gd")
+const WATER_VALUES := {
+	"shore_enabled": ["Включить береговые волны", true],
+	"shore_height": ["Высота волн, м", 0.05, 0.0, 0.16, 0.01],
+	"shore_speed": ["Скорость движения, м/с", 0.4, 0.05, 1.5, 0.05],
+	"shore_width": ["Ширина береговой зоны, м", 2.0, 0.3, 5.0, 0.1],
+	"shore_spacing": ["Расстояние между волнами, м", 0.8, 0.25, 3.0, 0.05],
+	"shore_foam": ["Интенсивность пены", 0.11, 0.0, 1.0, 0.01],
+}
 const GRASS_VALUES := {
 	"grass_density": ["Плотность покрытия", GroundGrass.DEFAULT_DENSITY, 0.0, 2.0, 0.05],
 	"grass_height": ["Высота пучков ×", GroundGrass.DEFAULT_HEIGHT, 0.2, 1.25, 0.05],
@@ -48,9 +56,9 @@ static func sanitize(raw: Variant) -> Dictionary:
 		var value: Variant = raw.get(key)
 		if (value is float or value is int) and is_finite(float(value)):
 			result[key] = clampi(int(value), 0, OPTIONS[key])
-	for key in VALUES.merged(GRASS_VALUES):
+	for key in VALUES.merged(GRASS_VALUES).merged(WATER_VALUES):
 		var value: Variant = raw.get(key)
-		var rule: Array = VALUES.get(key, GRASS_VALUES.get(key))
+		var rule: Array = VALUES.get(key, GRASS_VALUES.get(key, WATER_VALUES.get(key)))
 		if rule[1] is bool and value is bool:
 			result[key] = value
 		elif rule[1] is String and value is String and Color.html_is_valid(value):
@@ -90,6 +98,21 @@ func build(host: CanvasLayer, panel: VBoxContainer) -> void:
 		editor._number(panel, rule[0], number, rule[2], rule[3], rule[4], rule[1])
 		inputs[key] = number
 	editor._button(panel, "Применить настройки травы", _apply_controls)
+	var shore_title := Label.new()
+	shore_title.text = "Береговые волны"
+	panel.add_child(shore_title)
+	for key in WATER_VALUES:
+		var rule: Array = WATER_VALUES[key]
+		if rule[1] is bool:
+			var check := CheckButton.new()
+			check.text = rule[0]
+			panel.add_child(check)
+			inputs[key] = check
+		else:
+			var number := SpinBox.new()
+			editor._number(panel, rule[0], number, rule[2], rule[3], rule[4], rule[1])
+			inputs[key] = number
+	editor._button(panel, "Применить настройки берега", _apply_controls)
 	for key in VALUES:
 		var rule: Array = VALUES[key]
 		if rule[1] is bool:
@@ -115,7 +138,7 @@ func build(host: CanvasLayer, panel: VBoxContainer) -> void:
 func sync(style: Dictionary) -> void:
 	for key in inputs:
 		var control: Control = inputs[key]
-		var rule: Array = VALUES.get(key, GRASS_VALUES.get(key))
+		var rule: Array = VALUES.get(key, GRASS_VALUES.get(key, WATER_VALUES.get(key)))
 		var value: Variant = style.get(key, rule[1])
 		if control is CheckButton:
 			control.set_pressed_no_signal(value)

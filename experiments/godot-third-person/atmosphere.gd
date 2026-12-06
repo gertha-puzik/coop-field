@@ -226,6 +226,7 @@ func set_workshop_style(style: Dictionary) -> void:
 	_render(floori(clock / phase_duration), 1.0)
 
 func _build_rain() -> void:
+	rain.layers = 1 << 19
 	rain.amount = 560
 	rain.lifetime = 0.85
 	rain.local_coords = false

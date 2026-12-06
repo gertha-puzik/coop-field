@@ -619,6 +619,7 @@ func _transfer_map(path: String) -> void:
 func _environment_choices() -> void:
 	_style_picker("grass", "Трава", ["Объёмная", "Объёмная + Grass Shader из архива"])
 	_style_picker("water", "Вода", ["Простая", "Renka · лесная вода"])
+	_style_picker("water_reflection", "Отражения воды", ["Упрощённые", "Зеркальные · 512", "Зеркальные · 1024"])
 	_style_picker("weather", "Погода сейчас", ["Солнечно", "Облачно", "Дождь"])
 	_style_picker("rain", "Эффект дождя", ["Обычный дождь", "Emberset · дождь"])
 	_style_picker("phase", "Время суток сейчас", ["Утро", "День", "Вечер", "Ночь"])
@@ -664,7 +665,7 @@ func _sync_environment() -> void:
 	_sync_size()
 	_load_layer_preferences()
 	for key in environment_inputs:
-		environment_inputs[key].select(int(layout.environment.get(key, 1 if key == "phase" else 0)))
+		environment_inputs[key].select(int(layout.environment.get(key, 1 if key in ["phase", "water_reflection"] else 0)))
 	environment_tools.sync(layout.environment)
 
 func _read_layout(path: String) -> Dictionary:

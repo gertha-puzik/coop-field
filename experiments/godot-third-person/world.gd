@@ -17,6 +17,7 @@ const WeatherHud = preload("res://weather_hud.gd")
 
 const Footprints := preload("res://footprints.gd")
 var footprints := Footprints.new()
+var water_reflection := preload("res://water_reflection.gd").new()
 var terrain: Node3D
 var stream_elapsed := 0.0
 var zone_wind := AudioStreamPlayer.new()
@@ -42,6 +43,7 @@ var hud := PanelContainer.new()
 var weather_hud := WeatherHud.new()
 
 func _ready() -> void:
+	add_child(water_reflection)
 	for action in [&"ui_accept", &"ui_select"]:
 		for binding in InputMap.action_get_events(action):
 			if binding is InputEventKey and KEY_SPACE in [binding.keycode, binding.physical_keycode]:
@@ -288,6 +290,7 @@ func _process(delta: float) -> void:
 				pivot = origin + ray * maxf(0.0, (pivot.y - origin.y) / ray.y)
 			var distance := clampf(camera.size * 0.78, 34.0, 62.0) if camera.projection == Camera3D.PROJECTION_ORTHOGONAL else 34.0
 			terrain.ground_grass.set_editor_view(Vector2(pivot.x, pivot.z), distance)
+		water_reflection.update_water(terrain, player, get_viewport().get_camera_3d(), atmosphere.weather == 2, workshop.active, delta, workshop.active or pause_menu.water_reflections.button_pressed)
 		terrain.ground_grass.update_contact(player.global_position, not workshop.active and player.is_on_floor() and not player.swimming, delta)
 	var wind := 0.0
 	if not workshop.active and terrain is Valley and (in_workshop or terrain.map.get("sanctuary", false)):
@@ -317,6 +320,7 @@ func _rebuild_workshop(layout: Dictionary) -> void:
 	var valley := Valley.new()
 	_replace_map(valley)
 	valley.decorative_assets = true
+	valley.staged_grass = true
 	workshop_spawn = valley.build(layout)
 	workshop.terrain = valley
 	valley.set_zone_preview(workshop.active)

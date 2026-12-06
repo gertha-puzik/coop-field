@@ -3,6 +3,9 @@ extends Node3D
 const MAP_PATH := "res://assets/valley.json"
 const TERRAIN_SHADER := preload("res://valley.gdshader")
 const TREE := preload("res://assets/tree.obj")
+const EnvironmentTools := preload("res://workshop_environment.gd")
+const ShorelineMap := preload("res://shoreline_map.gd")
+const STONE := preload("res://assets/terrain-stone.jpg")
 const GRASS := preload("res://assets/terrain-grass.jpg")
 const Packs = preload("res://workshop_packs.gd")
 const RIVERBED := preload("res://assets/renka/forest_riverbed.gdshader")
@@ -24,6 +27,8 @@ const GROUND_LOAD_RANGE := 44.0
 const GROUND_UNLOAD_RANGE := 57.0
 
 var decorative_assets := false
+var staged_grass := false
+var stone_object_material: StandardMaterial3D
 var workshop_nodes: Dictionary = {}
 var ground_grass := GroundGrass.new()
 var scatter_chunks := ScatterChunks.new()
@@ -49,13 +54,17 @@ var water: Dictionary = {}
 var water_detail: Dictionary = {}
 var _shore_vertices := {}
 var _pond_levels := {}
-var pond_material: Material
+var pond_material: ShaderMaterial
+var shoreline := ShorelineMap.new()
+var shore_texture: ImageTexture
 var water_floor := INF
 var _shore_tiles := {}
 var _shore_outer := {}
 var paths: Dictionary = {}
 var _elevation_rects: Dictionary = {}
 var _water_rects: Dictionary = {}
+var _terrain_centers := PackedFloat32Array()
+var _terrain_corners := PackedVector4Array()
 
 func build(source: Dictionary = {}) -> Vector3:
 	map = JSON.parse_string(FileAccess.get_file_as_string(MAP_PATH)) if source.is_empty() else source
@@ -80,8 +89,11 @@ func build(source: Dictionary = {}) -> Vector3:
 	_prepare_water_levels()
 	_prepare_rounded_shores()
 	_build_terrain()
+	if pond_material:
+		shore_texture = shoreline.build(self)
+		apply_water_style(map.get("environment", {}))
 	if _ground_material:
-		ground_grass.build(self, _ground_material)
+		ground_grass.build(self, _ground_material, staged_grass)
 	if not map.get("bare", false):
 		_scatter()
 	sync_objects(map)
@@ -210,7 +222,26 @@ func position_at(point: Vector2) -> Vector3:
 	return _point(point, ground_height(point) + 0.04)
 
 func ground_height(point: Vector2) -> float:
-	var center := ((point * SUBDIVISIONS).floor() + Vector2(0.5, 0.5)) / SUBDIVISIONS
+	var tile := Vector2i((point * SUBDIVISIONS).floor())
+	var center := (Vector2(tile) + Vector2(0.5, 0.5)) / SUBDIVISIONS
+	var extent := Vector2i(cols, rows) * SUBDIVISIONS
+	if not _terrain_centers.is_empty() and Rect2i(Vector2i.ZERO, extent).has_point(tile):
+		var index := tile.y * extent.x + tile.x
+		var middle := _terrain_centers[index]
+		if is_finite(middle):
+			var local := point * SUBDIVISIONS - Vector2(tile) - Vector2(0.5, 0.5)
+			var span := 2.0 * maxf(absf(local.x), absf(local.y))
+			if span < 0.00001:
+				return middle
+			var edge := local / span
+			var corner := _terrain_corners[index]
+			var border: float
+			if absf(local.y) >= absf(local.x):
+				border = lerpf(corner.x, corner.y, edge.x + 0.5) if local.y <= 0.0 else lerpf(corner.w, corner.z, edge.x + 0.5)
+			else:
+				border = lerpf(corner.x, corner.w, edge.y + 0.5) if local.x <= 0.0 else lerpf(corner.y, corner.z, edge.y + 0.5)
+			return lerpf(middle, border, span)
+
 	var base := _bed_height(center)
 	var local := (point - center) * SUBDIVISIONS
 	var edge_weight := clampf(2.0 * maxf(absf(local.x), absf(local.y)), 0.0, 1.0)
@@ -518,12 +549,22 @@ func _build_terrain() -> void:
 	var heights := PackedFloat32Array()
 	heights.resize(width * height)
 	heights.fill(-INF)
+	_terrain_centers.resize(width * height)
+	_terrain_centers.fill(-INF)
+	_terrain_corners.resize(width * height)
 	var step := 1.0 / SUBDIVISIONS
 	for row in range(height):
 		for column in range(width):
 			var center := Vector2(column + 0.5, row + 0.5) * step
 			if _has_ground(center):
-				heights[row * width + column] = _bed_height(center)
+				var index := row * width + column
+				var base := _bed_height(center)
+				heights[index] = base
+				_terrain_centers[index] = _centre_height(center, base)
+				var a := Vector2(column, row) * step
+				var b := a + Vector2.ONE * step
+				var corner := _ground_corners([a, Vector2(b.x, a.y), b, Vector2(a.x, b.y)], center, base)
+				_terrain_corners[index] = Vector4(corner[0], corner[1], corner[2], corner[3])
 	var material := ShaderMaterial.new()
 	material.shader = TERRAIN_SHADER
 	material.set_shader_parameter("painted", paint != null)
@@ -531,7 +572,7 @@ func _build_terrain() -> void:
 	material.set_shader_parameter("dirt_tile", preload("res://assets/terrain-soil.jpg"))
 	material.set_shader_parameter("stony_dirt_tile", preload("res://assets/terrain-soil-stony.jpg"))
 	material.set_shader_parameter("sand_tile", preload("res://assets/terrain-sand.jpg"))
-	material.set_shader_parameter("stone_tile", preload("res://assets/terrain-stone.jpg"))
+	material.set_shader_parameter("stone_tile", STONE)
 	if paint != null:
 		paint.generate_mipmaps()
 		material.set_shader_parameter("map_paint", ImageTexture.create_from_image(paint))
@@ -570,8 +611,9 @@ func _build_ground_chunk(region: Rect2i, heights: PackedFloat32Array, width: int
 			var has_grass: bool = zones.get(cell) != "cells" and not path
 			var grassy := has_grass and depth == 0
 			var tint := Color("#728446") if grassy else Color("#a18d57")
-			var corner_heights := _ground_corners(corners, center, h)
-			var middle := _centre_height(center, h)
+			var cached := _terrain_corners[row * width + column]
+			var corner_heights := [cached.x, cached.y, cached.z, cached.w]
+			var middle := _terrain_centers[row * width + column]
 			if depth > 0 or rounded:
 				var level := water_height(center)
 				for edge in range(4):
@@ -581,7 +623,7 @@ func _build_ground_chunk(region: Rect2i, heights: PackedFloat32Array, width: int
 						_triangle(terrain, triangle, Color("#a18d57"), 0.0, has_grass, Vector2.INF, level)
 					else:
 						_triangle(terrain, triangle, tint, 0.0)
-					water_count += _water_triangle(pond, bed if stylized_water else null, triangle, level)
+					water_count += _water_triangle(pond, bed if stylized_water else null, triangle, level, rounded)
 			elif not is_equal_approx(corner_heights.min(), corner_heights.max()):
 				for edge in range(4):
 					var next := (edge + 1) % 4
@@ -598,12 +640,12 @@ func _build_ground_chunk(region: Rect2i, heights: PackedFloat32Array, width: int
 				var next := (edge + 1) % 4
 				var start: Vector2 = corners[edge]
 				var end: Vector2 = corners[next]
-				var adjacent_center := center + Vector2(offset) * step
 				var lower := [next_height, next_height]
 				if is_inf(next_height):
 					lower = [minf(-0.35, h - 0.25), minf(-0.35, h - 0.25)]
-				elif not height_samples.is_empty() or _shore_tiles.has(adjacent) or _painted_depth(adjacent_center) > 0:
-					lower = _ground_corners([start, end], adjacent_center, next_height)
+				else:
+					var adjacent_heights := _terrain_corners[adjacent.y * width + adjacent.x]
+					lower = [adjacent_heights[(edge + 3) % 4], adjacent_heights[(edge + 2) % 4]]
 				var upper_a: float = corner_heights[edge]
 				var upper_b: float = corner_heights[next]
 				if lower[0] < upper_a - 0.001 or lower[1] < upper_b - 0.001:
@@ -633,11 +675,16 @@ func _build_ground_chunk(region: Rect2i, heights: PackedFloat32Array, width: int
 			bed_material.shader = RIVERBED
 			bed_material.set_shader_parameter("noise_tex", _water_noise(false))
 			bed_material.set_shader_parameter("normal_tex", _water_noise(true))
-		_mesh(self, bed.commit(), Vector3.ZERO, bed_material)
+		var riverbed := bed.commit()
+		if riverbed:
+			var liner := _mesh(self, riverbed, Vector3.ZERO, bed_material)
+			liner.layers = 1 << 18
 	if not pond_material:
 		pond_material = _water_material()
 		apply_water_style(style)
-	_mesh(self, pond_mesh, Vector3.ZERO, pond_material)
+	var pond_surface := _mesh(self, pond_mesh, Vector3.ZERO, pond_material)
+	pond_surface.layers = 1 << 18
+	pond_surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func _exit_tree() -> void:
 	for chunk: Dictionary in ground_chunks:
@@ -714,33 +761,31 @@ func clear_sculpt_preview() -> void:
 		_sculpt_preview = null
 		_sculpt_texture = null
 
-func _water_material() -> Material:
-	if decorative_assets and int(map.get("environment", {}).get("water", 0)) == 1:
-		var material := ShaderMaterial.new()
-		material.shader = RENKA
-		material.set_shader_parameter("wave_height", 0.0)
-		material.set_shader_parameter("shallow_color", Color(0.20, 0.47, 0.48, 0.42))
-		# Sampling shifted screen pixels duplicates the cat along the waterline.
-		material.set_shader_parameter("refraction_strength", 0.0)
-		material.set_shader_parameter("foam_distance", 0.075)
-		material.set_shader_parameter("foam_noise_texture", _water_noise(false))
-		material.set_shader_parameter("wave_noise_texture", _water_noise(true))
-		return material
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color("#497690")
-	material.roughness = 0.22
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+func _water_material() -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = RENKA
+	material.set_shader_parameter("refraction_strength", 0.0)
+	material.set_shader_parameter("foam_distance", 0.075)
+	material.set_shader_parameter("foam_noise_texture", _water_noise(false))
+	material.set_shader_parameter("wave_noise_texture", _water_noise(true))
 	return material
 
 func apply_water_style(style: Dictionary) -> void:
+	if not pond_material:
+		return
 	var tint := Color(style.get("water_tint", "#ffffff"))
-	if pond_material is ShaderMaterial:
-		pond_material.set_shader_parameter("shallow_color", Color(0.20, 0.47, 0.48, 0.42) * tint)
-		pond_material.set_shader_parameter("deep_color", Color(0.06, 0.19, 0.16, 0.92) * tint)
-		pond_material.set_shader_parameter("normal_strength", 0.55 * float(style.get("wave_scale", 1.0)))
-		pond_material.set_shader_parameter("wave_speed", Vector2(0.025, 0.018) * (0.75 + float(style.get("wind", 0.45)) * 0.55))
-	elif pond_material is StandardMaterial3D:
-		pond_material.albedo_color = Color("#497690") * tint
+	var clear := decorative_assets and int(style.get("water", 0)) == 1
+	pond_material.set_shader_parameter("shallow_color", (Color(0.20, 0.47, 0.48, 0.42) if clear else Color(0.29, 0.48, 0.56, 0.78)) * tint)
+	pond_material.set_shader_parameter("deep_color", Color(0.06, 0.19, 0.16, 0.92) * tint)
+	pond_material.set_shader_parameter("caustic_strength", 0.95 if clear else 0.0)
+	pond_material.set_shader_parameter("normal_strength", 0.55 * float(style.get("wave_scale", 1.0)))
+	pond_material.set_shader_parameter("wave_speed", Vector2(0.025, 0.018) * (0.75 + float(style.get("wind", 0.45)) * 0.55))
+	for material in [pond_material, _ground_material]:
+		material.set_shader_parameter("shore_enabled", shore_texture != null and style.get("shore_enabled", true))
+		if shore_texture:
+			material.set_shader_parameter("shore_map", shore_texture)
+		for key in ["shore_height", "shore_speed", "shore_width", "shore_spacing", "shore_foam"]:
+			material.set_shader_parameter(key, style.get(key, EnvironmentTools.WATER_VALUES[key][1]))
 
 func _water_noise(normal: bool) -> NoiseTexture2D:
 	var texture := NoiseTexture2D.new()
@@ -798,7 +843,12 @@ func _sample_offset(point: Vector2) -> float:
 		lerpf(Sculpt.value(height_samples, pixel + Vector2i.DOWN), Sculpt.value(height_samples, pixel + Vector2i.ONE), fraction.x),
 		fraction.y)
 
-func _water_triangle(builder: SurfaceTool, bed: SurfaceTool, ground: Array, level: float) -> int:
+func _water_triangle(builder: SurfaceTool, bed: SurfaceTool, ground: Array, level: float, extend_bank: bool) -> int:
+	if extend_bank:
+		var extension: Array[Vector3] = []
+		for vertex: Vector3 in ground:
+			extension.append(Vector3(vertex.x, level, vertex.z))
+		_triangle(builder, extension, Color.WHITE, 1.0)
 	var outline: Array[Vector3] = []
 	for index in range(3):
 		var first: Vector3 = ground[index]
@@ -815,10 +865,11 @@ func _water_triangle(builder: SurfaceTool, bed: SurfaceTool, ground: Array, leve
 			surface.append(Vector3(vertex.x, level, vertex.z))
 			if bed:
 				liner.append(vertex + Vector3.UP * minf(0.004, maxf(0.0, level - vertex.y) * 0.2))
-		_triangle(builder, surface, Color("#497690"), 1.0)
+		if not extend_bank:
+			_triangle(builder, surface, Color("#497690"), 1.0)
 		if bed:
 			_triangle(bed, liner, Color.WHITE, 1.0)
-	return maxi(0, outline.size() - 2)
+	return 1 if extend_bank else maxi(0, outline.size() - 2)
 
 func _scatter() -> void:
 	var random := RandomNumberGenerator.new()
@@ -954,6 +1005,16 @@ func _add_object(object: Dictionary) -> void:
 			var front := _mesh(self, sheet, at + Vector3.UP * 0.6 * size, _material(Color("#71a7bd")))
 			front.rotation_degrees = Vector3(90, float(object.get("rot", 0)), 0)
 
+func _stone_object_surface() -> StandardMaterial3D:
+	if not stone_object_material:
+		stone_object_material = StandardMaterial3D.new()
+		stone_object_material.albedo_texture = STONE
+		stone_object_material.uv1_triplanar = true
+		stone_object_material.uv1_world_triplanar = true
+		stone_object_material.uv1_scale = Vector3.ONE * 0.72
+		stone_object_material.roughness = 0.92
+	return stone_object_material
+
 func _add_rock_shelter(cave: bool, at: Vector3, factor: float, angle: float) -> void:
 	var root := StaticBody3D.new()
 	root.collision_layer = 1 | 8
@@ -973,7 +1034,7 @@ func _add_rock_shelter(cave: bool, at: Vector3, factor: float, angle: float) -> 
 	for i in range(stones.size()):
 		var dimensions: Vector3 = stones[i][1] * factor
 		var rock := _shelter_stone(dimensions, i)
-		var node := _mesh(root, rock, stones[i][0] * factor, _material(Color("#726959").lightened(i * 0.035)))
+		var node := _mesh(root, rock, stones[i][0] * factor, _stone_object_surface())
 		node.rotation.z = stones[i][2]
 		var collider := CollisionShape3D.new()
 		collider.shape = rock.create_convex_shape()
@@ -1037,7 +1098,7 @@ func _add_cliff(object: Dictionary, point: Vector2) -> void:
 	host.set_meta("workshop_index", _object_index)
 	add_child(host)
 	host.position = _point(point, placement)
-	var surface := _mesh(host, mesh, -host.position, _material(Color("#767064")))
+	var surface := _mesh(host, mesh, -host.position, _stone_object_surface())
 	var shape := mesh.create_trimesh_shape()
 	shape.backface_collision = true
 	var collision := CollisionShape3D.new()

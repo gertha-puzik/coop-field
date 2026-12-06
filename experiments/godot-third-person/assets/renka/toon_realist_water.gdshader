@@ -1,6 +1,24 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_always, cull_disabled, diffuse_burley, specular_schlick_ggx;
 
+#include "res://shoreline.gdshaderinc"
+
+uniform bool reflection_enabled = false;
+uniform sampler2D reflection_texture : filter_linear, repeat_disable;
+uniform mat4 reflection_projection;
+uniform float reflection_height = 0.0;
+uniform bool rain_ripples = false;
+uniform vec4 player_ripples[8];
+
+varying float still_water_height;
+
+vec2 ring_gradient(vec2 offset, float radius, float fade) {
+	float d = length(offset);
+	float ring = (d - radius) * 28.0;
+	float band = 1.0 - smoothstep(0.0, 2.7, abs(ring));
+	return offset / max(d, 0.01) * sin(ring * 2.2) * band * fade;
+}
+
 group_uniforms Colors;
 uniform vec4 shallow_color : source_color = vec4(0.32, 0.52, 0.44, 0.18); // Verde musgo claro e cristalino
 uniform vec4 deep_color : source_color = vec4(0.06, 0.19, 0.16, 0.92);   // Verde floresta escuro profundo
@@ -27,8 +45,6 @@ uniform vec2 wave_speed = vec2(0.025, 0.018);
 uniform float wave_scale : hint_range(0.5, 20.0, 0.5) = 4.5;
 uniform sampler2D wave_noise_texture : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform float normal_strength : hint_range(0.0, 2.0, 0.05) = 0.55;
-uniform float wave_height : hint_range(0.0, 0.5, 0.01) = 0.02;
-uniform float wave_speed_vert : hint_range(0.1, 5.0, 0.1) = 1.0;
 
 group_uniforms Surface_PBR;
 uniform float roughness : hint_range(0.0, 1.0, 0.01) = 0.06;
@@ -82,10 +98,11 @@ vec3 reconstruct_view_pos(vec2 uv, float raw_depth, mat4 inv_proj) {
 }
 
 void vertex() {
-	float t = TIME * wave_speed_vert;
-	float w1 = sin(VERTEX.x * 1.5 + t) * cos(VERTEX.z * 1.1 + t * 0.8);
-	float w2 = sin(VERTEX.x * 2.7 - t * 0.6 + VERTEX.z * 2.0) * 0.4;
-	VERTEX.y += (w1 + w2) * wave_height;
+	still_water_height = VERTEX.y;
+	if (shore_enabled) {
+		float edge_distance = texture(shore_map, UV).r;
+		VERTEX.y += shore_wave(edge_distance, TIME);
+	}
 }
 
 void fragment() {
@@ -102,6 +119,21 @@ void fragment() {
 	vec3 view_pos_unrefracted = reconstruct_view_pos(SCREEN_UV, raw_depth_unrefracted, INV_PROJECTION_MATRIX);
 	vec3 world_pos_unrefracted = (INV_VIEW_MATRIX * vec4(view_pos_unrefracted, 1.0)).xyz;
 	vec3 surface_world_pos = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	vec2 wake = vec2(0.0);
+	for (int i = 0; i < 8; i++) {
+		vec4 ripple = player_ripples[i];
+		if (ripple.w < 1.6 && abs(ripple.z - still_water_height) < 0.13) {
+			wake += ring_gradient(surface_world_pos.xz - ripple.xy, ripple.w * 1.05, (1.0 - ripple.w / 1.6) * 0.23);
+		}
+	}
+	if (rain_ripples) {
+		vec2 grid = surface_world_pos.xz * 2.2;
+		vec2 seed = hash2(floor(grid));
+		float age = fract(TIME * (1.5 + seed.x * 0.35) + seed.y);
+		wake += ring_gradient(fract(grid) - (vec2(0.35) + seed * 0.30), age * 0.33, (1.0 - age) * 0.44);
+	}
+	normal_distortion += wake;
+
 
 	// Distância ao longo do raio de visão e distância vertical real em metros no mundo (independente do ângulo da câmera!)
 	float ray_depth_unrefracted = max(0.0, VERTEX.z - view_pos_unrefracted.z);
@@ -144,8 +176,12 @@ void fragment() {
 	float upward_surface_mask = clamp(abs(bottom_normal_world.y), 0.15, 1.0);
 
 	vec2 caustic_uv = final_bottom_world_pos.xz * caustic_scale + normal_distortion * 0.12;
-	float c1 = voronoi_caustics(caustic_uv, TIME * caustic_speed * 6.0);
-	float c2 = voronoi_caustics(caustic_uv * 1.4 + vec2(2.3, 1.7), -TIME * caustic_speed * 4.5);
+	float c1 = 0.0;
+	float c2 = 0.0;
+	if (caustic_strength > 0.0) {
+		c1 = voronoi_caustics(caustic_uv, TIME * caustic_speed * 6.0);
+		c2 = voronoi_caustics(caustic_uv * 1.4 + vec2(2.3, 1.7), -TIME * caustic_speed * 4.5);
+	}
 	float caustics = (c1 + c2 * 0.6) * upward_surface_mask;
 
 	float caustic_depth_mask = smoothstep(0.05, 0.35, final_water_depth) * (1.0 - smoothstep(0.5, caustic_fade_depth, final_water_depth));
@@ -168,14 +204,31 @@ void fragment() {
 	float foam_mask = smoothstep(0.35, 0.85, shore_factor * (0.55 + 0.65 * foam_noise));
 	foam_mask *= shore_factor * foam_color.a;
 
-	// 9. Efeito Fresnel (reflexo suave da atmosfera da floresta em ângulos rasantes)
+	if (shore_enabled) {
+		float edge_distance = texture(shore_map, UV).r;
+		float envelope = 1.0 - smoothstep(0.0, shore_width, abs(edge_distance));
+		float crest = max(0.0, sin(shore_phase(edge_distance, TIME) + (foam_noise - 0.5) * 0.85));
+		foam_mask = max(foam_mask * 0.46, pow(crest, 8.0) * envelope * shore_foam * smoothstep(0.2, 0.65, foam_noise));
+	}
+
 	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), fresnel_power);
 	final_water_color = mix(final_water_color, fresnel_color, fresnel * 0.35);
+	if (reflection_enabled && abs(still_water_height - reflection_height) < 0.055) {
+		vec4 clip = reflection_projection * vec4(surface_world_pos.x, still_water_height, surface_world_pos.z, 1.0);
+		vec2 reflection_uv = clip.xy / max(clip.w, 0.001) * vec2(0.5, -0.5) + 0.5;
+		reflection_uv += normal_distortion * (rain_ripples ? 0.037 : 0.019);
+		float edge = min(min(reflection_uv.x, reflection_uv.y), 1.0 - max(reflection_uv.x, reflection_uv.y));
+		if (clip.w > 0.0 && edge > 0.0) {
+			vec3 reflection = texture(reflection_texture, reflection_uv).rgb;
+			final_water_color = mix(final_water_color, reflection, (0.16 + fresnel * 0.63) * smoothstep(0.0, 0.06, edge));
+		}
+	}
+	final_water_color += vec3(length(wake) * 0.075);
 
 	// 10. Saída PBR realista
 	ALBEDO = mix(final_water_color, foam_color.rgb, foam_mask);
 	ALPHA = 1.0;
-	NORMAL_MAP = blended_normal_map;
+	NORMAL_MAP = vec3(clamp(blended_normal_map.xy + wake * 0.28, vec2(0.0), vec2(1.0)), blended_normal_map.z);
 	NORMAL_MAP_DEPTH = normal_strength;
 	ROUGHNESS = mix(roughness, 0.7, foam_mask);
 	METALLIC = metallic;
