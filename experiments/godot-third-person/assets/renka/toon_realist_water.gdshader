@@ -7,11 +7,44 @@ uniform bool reflection_enabled = false;
 uniform sampler2D reflection_texture : filter_linear, repeat_disable;
 uniform mat4 reflection_projection;
 uniform float reflection_height = 0.0;
+uniform float reflection_wave_distortion : hint_range(0.0, 1.0, 0.01) = 0.15;
+uniform float reflection_blur : hint_range(0.0, 1.0, 0.01) = 0.19;
 uniform bool rain_ripples = false;
 uniform float water_scene_light = 0.72;
 uniform vec4 player_ripples[8];
 
 varying float still_water_height;
+
+float reflection_wave(float phase) {
+	// Fade crests that are too far away to cover a pixel consistently.
+	return sin(phase) * (1.0 - smoothstep(0.45, 1.6, fwidth(phase)));
+}
+
+vec2 reflection_ripple(vec2 world_xz, float time) {
+	float across = dot(world_xz, vec2(1.4, 4.1)) - time * 1.7;
+	float diagonal = dot(world_xz, vec2(-2.6, 2.8)) + time * 1.2;
+	return vec2(
+		reflection_wave(across) + 0.45 * reflection_wave(diagonal),
+		0.4 * reflection_wave(diagonal) - 0.22 * reflection_wave(across)
+	);
+}
+
+vec3 sample_reflection(vec2 uv) {
+	vec3 center = texture(reflection_texture, uv).rgb;
+	if (reflection_blur <= 0.0) {
+		return center;
+	}
+	// Viewport captures have no mip chain. Filter in reflection texels.
+	vec2 radius = (reflection_blur * 9.0) / vec2(textureSize(reflection_texture, 0));
+	vec2 horizontal = vec2(radius.x, 0.0);
+	vec2 vertical = vec2(0.0, radius.y);
+	return center * 0.4 + 0.15 * (
+		texture(reflection_texture, uv + horizontal).rgb +
+		texture(reflection_texture, uv - horizontal).rgb +
+		texture(reflection_texture, uv + vertical).rgb +
+		texture(reflection_texture, uv - vertical).rgb
+	);
+}
 
 vec2 ring_gradient(vec2 offset, float radius, float fade) {
 	float d = length(offset);
@@ -213,13 +246,15 @@ void fragment() {
 
 	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), fresnel_power);
 	final_water_color = mix(final_water_color, fresnel_color * water_scene_light, fresnel * 0.22);
+	vec2 reflected_ripple = reflection_ripple(surface_world_pos.xz, TIME);
 	if (reflection_enabled && abs(still_water_height - reflection_height) < 0.055) {
 		vec4 clip = reflection_projection * vec4(surface_world_pos.x, still_water_height, surface_world_pos.z, 1.0);
 		vec2 reflection_uv = clip.xy / max(clip.w, 0.001) * vec2(0.5, -0.5) + 0.5;
 		reflection_uv += normal_distortion * (rain_ripples ? 0.021 : 0.009);
+		reflection_uv += reflected_ripple * reflection_wave_distortion * (rain_ripples ? 0.028 : 0.019);
 		float edge = min(min(reflection_uv.x, reflection_uv.y), 1.0 - max(reflection_uv.x, reflection_uv.y));
 		if (clip.w > 0.0 && edge > 0.0) {
-			vec3 reflection = texture(reflection_texture, reflection_uv).rgb;
+			vec3 reflection = sample_reflection(reflection_uv);
 			final_water_color = mix(final_water_color, reflection, (0.13 + fresnel * 0.53) * smoothstep(0.0, 0.06, edge));
 		}
 	}
