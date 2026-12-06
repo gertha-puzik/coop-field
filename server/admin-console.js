@@ -1,3 +1,4 @@
+import { receiveSanctuaryChunk, SANCTUARY_CHUNK_LIMIT } from "./sanctuary-upload.js";
 import { publishedSanctuary, publishSanctuary, SANCTUARY_UPLOAD_LIMIT } from './sanctuary-publication.js';
 import { SANCTUARY_ID, SANCTUARY_MAP } from './sanctuary.js';
 import { locationRoom } from './location-world.js';
@@ -32,7 +33,8 @@ export async function handleAdminConsoleHttp(req,res) {
     if(req.method==='GET' && p==='/water') return json(res,200,{ok:true,rules:waterRules()});
     const session=sessionFromRequest(req), actor=session?.account;
     if(!actor) return json(res,401,{ok:false,reason:'auth_required'});
-    const permission=(p==='/characteristics' || p==='/water' || p==='/skills')?'config':(p==='/sanctuary-map' || p==='/player-stat' || p==='/player-skill' || p==='/resource-spawn')?'world':p==='/'?'overview':p==='/users' || p==='/delete'?'players':p==='/field' || p==='/teleport'?'world':'roles';
+    const mapUpload = p === '/sanctuary-map/upload';
+    const permission=(p==='/characteristics' || p==='/water' || p==='/skills')?'config':(mapUpload || p==='/sanctuary-map' || p==='/player-stat' || p==='/player-skill' || p==='/resource-spawn')?'world':p==='/'?'overview':p==='/users' || p==='/delete'?'players':p==='/field' || p==='/teleport'?'world':'roles';
     if(!hasPermission(actor,permission) && !(p==='/users' && hasPermission(actor,'roles'))) return json(res,403,{ok:false,reason:'forbidden'});
     if(req.method==='GET') {
       if(p==='/') {
@@ -56,10 +58,14 @@ export async function handleAdminConsoleHttp(req,res) {
       flushAccounts(true); pushAdminAudit('roles',`Удалена роль доступа ${id}`,actor.login); return json(res,200,{ok:true});
     }
     if(req.method!=='POST' && req.method!=='PATCH') return json(res,405,{ok:false,reason:'method_not_allowed'});
-    const body=await readJson(req, p==='/sanctuary-map' ? SANCTUARY_UPLOAD_LIMIT : p==='/resource-spawn' ? 32768 : undefined);
-    if(p==='/sanctuary-map') {
+    const body=await readJson(req, mapUpload ? SANCTUARY_CHUNK_LIMIT : p==='/sanctuary-map' ? SANCTUARY_UPLOAD_LIMIT : p==='/resource-spawn' ? 32768 : undefined);
+    if (mapUpload || p === '/sanctuary-map') {
+      if (mapUpload && req.method !== 'POST') return json(res,405,{ok:false,reason:'method_not_allowed'});
+      const upload = mapUpload ? receiveSanctuaryChunk(actor.id, body) : { map: body };
+      if (upload.error) return json(res,400,{ok:false,reason:upload.error});
+      if (upload.offset) return json(res,200,{ok:true,offset:upload.offset});
       if (rooms.get(locationRoom(SANCTUARY_ID))?.sockets.size) return json(res,409,{ok:false,reason:'sanctuary_occupied'});
-      const map = publishSanctuary(body);
+      const map = publishSanctuary(upload.map);
       if (!map) return json(res,400,{ok:false,reason:'invalid_sanctuary_map'});
       invalidateLocationWorld(SANCTUARY_ID);
       pushAdminAudit('location-updates',`Опубликована карта Грибного святилища ${map.cols} × ${map.rows}`,actor.login);
