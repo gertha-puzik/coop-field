@@ -10,6 +10,7 @@ const FADE_SECONDS := 0.5
 var swarms: Array[MultiMeshInstance3D] = []
 var strengths := PackedFloat32Array()
 var anchors := PackedVector3Array()
+var ground_heights := PackedFloat32Array()
 var ground_spots := PackedVector4Array()
 var sample_in := 0.0
 var nearby := PackedVector3Array()
@@ -40,9 +41,11 @@ func _ready() -> void:
 	anchors.fill(Vector3.INF)
 	strengths.resize(MAX_SWARMS)
 	ground_spots.resize(MAX_SWARMS)
+	ground_heights.resize(MAX_SWARMS)
 
 func update_swarms(terrain: Node3D, viewer: Vector3, night: float, delta: float) -> void:
-	if terrain != previous_terrain:
+	var spots_changed := terrain != previous_terrain
+	if spots_changed:
 		anchors.fill(Vector3.INF)
 		strengths.fill(0.0)
 		nearby.clear()
@@ -73,21 +76,24 @@ func update_swarms(terrain: Node3D, viewer: Vector3, night: float, delta: float)
 		if slot == -1:
 			break
 		anchors[slot] = at
+		ground_heights[slot] = terrain.ground_height(Vector2(at.x, at.z) / terrain.CELL)
 	for index in MAX_SWARMS:
 		var at := anchors[index]
 		var strength := strengths[index]
 		var swarm := swarms[index]
 		swarm.visible = strength > 0.001
+		var spot := Vector4.ZERO
 		if swarm.visible:
 			swarm.global_position = at
 			swarm.material_override.set_shader_parameter("strength", strength)
-			ground_spots[index] = Vector4(at.x, at.y, at.z, strength)
-		else:
-			ground_spots[index] = Vector4.ZERO
+			spot = Vector4(at.x, ground_heights[index], at.z, strength)
+		if ground_spots[index] != spot:
+			spots_changed = true
+			ground_spots[index] = spot
 	if is_instance_valid(terrain) and terrain._ground_material:
 		var ground: ShaderMaterial = terrain._ground_material
 		var glowing := strengths.count(0.0) != MAX_SWARMS
-		if glowing:
+		if glowing and spots_changed:
 			ground.set_shader_parameter("firefly_spots", ground_spots)
 		if ground.get_shader_parameter("firefly_glow") != glowing:
 			ground.set_shader_parameter("firefly_glow", glowing)

@@ -116,11 +116,11 @@ void fragment() {
 		for (int i = 0; i < 4; i++) {
 			vec4 spot = firefly_spots[i];
 			vec3 offset = ground_world - spot.xyz;
-			offset.y *= 2.0;
-			float falloff = max(0.0, 1.0 - dot(offset, offset) / 5.3);
+			offset.y *= 1.35;
+			float falloff = max(0.0, 1.0 - dot(offset, offset) / 7.3);
 			glow += falloff * falloff * spot.w;
 		}
-		EMISSION = vec3(0.031, 0.037, 0.012) * min(glow, 1.0);
+		EMISSION = vec3(0.12, 0.135, 0.044) * min(glow, 1.0);
 	}
 	ROUGHNESS = mix(0.95, 0.41, shore_wetness);
 }

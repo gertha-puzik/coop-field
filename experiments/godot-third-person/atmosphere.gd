@@ -169,7 +169,9 @@ func _render(phase: int, weight: float) -> void:
 	var cycle := (clock / phase_duration - 1.5) * PI / 2.0
 	var daylight := cos(cycle)
 	var night := smoothstep(0.1, 0.85, -daylight)
-	firefly_night = lerpf(firefly_night, smoothstep(0.36, 0.84, -daylight), weight)
+	# Finish the fade before the room clock rolls over to morning.
+	var night_progress := clock / phase_duration - 3.0
+	firefly_night = smoothstep(0.0, 0.16, night_progress) * (1.0 - smoothstep(0.74, 1.0, night_progress))
 	if source_sky:
 		var disc := Vector3(sin(cycle), maxf(0.11, absf(daylight) * 0.75), -0.95).normalized()
 		custom_sky.set_shader_parameter("day_night_mix", daylight)

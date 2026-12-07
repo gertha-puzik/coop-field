@@ -164,11 +164,19 @@ void fragment() {
 		}
 	}
 	vec2 rain_wake = vec2(0.0);
+	float rain_crest = 0.0;
 	if (rain_ripples) {
 		vec2 grid = surface_world_pos.xz * 2.2;
 		vec2 seed = hash2(floor(grid));
 		float age = fract(TIME * (1.5 + seed.x * 0.35) + seed.y);
-		rain_wake = ring_gradient(fract(grid) - (vec2(0.35) + seed * 0.30), age * 0.33, (1.0 - age) * 0.44);
+		vec2 drop = fract(grid) - (vec2(0.33) + seed * 0.34);
+		float radius = age * 0.29;
+		float fade = smoothstep(0.015, 0.13, age) * (1.0 - smoothstep(0.32, 0.98, age));
+		float edge = abs(length(drop) - radius);
+		float footprint = max(length(dFdx(grid)), length(dFdy(grid)));
+		rain_crest = (1.0 - smoothstep(0.009, 0.036 + min(footprint, 0.06), edge)) *
+			fade * (1.0 - smoothstep(0.14, 0.30, footprint));
+		rain_wake = ring_gradient(drop, radius, fade * 0.44);
 	}
 	normal_distortion += wake + rain_wake;
 
@@ -272,6 +280,9 @@ void fragment() {
 		}
 	}
 	final_water_color += vec3(0.035, 0.046, 0.041) * wake_crest * (0.42 + 0.58 * water_scene_light);
+	// Impacts remain visible even when the surface reflects little light, or
+	// when the normal distortion is damped in deep water.
+	final_water_color += vec3(0.075, 0.092, 0.104) * rain_crest * (0.64 + 0.36 * water_scene_light);
 	final_water_color += vec3(length(wake + rain_wake) * 0.03 * water_scene_light);
 	vec3 result = mix(final_water_color, foam_color.rgb * water_scene_light, foam_mask);
 	// The scene capture and the underwater buffer are already lit.
