@@ -48,6 +48,8 @@ var footprints: MultiMeshInstance3D
 var water_map: Valley
 var water_rules: WaterRules
 var water_depth := 0
+var immersion := 0.0
+var status_speed := 1.0
 var swimming := false
 var running := false
 var land_skill := 1.0
@@ -176,7 +178,7 @@ func _update_alt_cursor(held: bool) -> void:
 func movement_speed_factor(depth: int) -> float:
 	var water_factor := water_rules.speed_factor(depth) if water_rules else 1.0
 	var skill := 1.0 if local_respawn else (land_skill if depth == 0 else (swim_skill if depth == 4 else 1.0))
-	return (RUN_FACTOR if running else WALK_FACTOR) * water_factor * skill
+	return (RUN_FACTOR if running else WALK_FACTOR) * water_factor * skill * status_speed
 
 func _walk(input: Vector2, delta: float, run_requested := false) -> void:
 	var wants_motion := input != Vector2.ZERO
@@ -195,6 +197,7 @@ func _walk(input: Vector2, delta: float, run_requested := false) -> void:
 	var submerged := current_depth > 0 and bed < surface and position.y <= surface + 0.08
 	var was_swimming := swimming
 	water_depth = current_depth if submerged else 0
+	immersion = clampf((surface - position.y) / 0.46, 0.0, 1.0) if submerged else 0.0
 	swimming = submerged and WaterRules.should_swim(surface, bed, position.y, was_swimming)
 	if local_stats:
 		var comfort_rate := float(zone_effects.get("comfort", 0.0)) + float(zone_effects.get("shelter_comfort", 0.0))

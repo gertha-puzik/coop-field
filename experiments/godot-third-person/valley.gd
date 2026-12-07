@@ -200,11 +200,29 @@ func update_scatter_streaming(point: Vector3) -> void:
 
 func set_zone_preview(enabled: bool) -> void:
 	zone_preview = enabled
+	apply_trail_samples(map.get("trail_samples", {}))
 	for marker in firefly_markers:
 		marker.get_node("FireflyPreview").visible = enabled
 	for volume in gameplay_volumes:
 		if volume.has_node("ZonePreview"):
 			volume.get_node("ZonePreview").visible = enabled
+
+func is_trail(point: Vector2) -> bool:
+	var tile := Vector2i((point * SUBDIVISIONS).floor())
+	return map.get("trail_samples", {}).has("%d,%d" % [tile.x, tile.y])
+
+func apply_trail_samples(samples: Dictionary) -> void:
+	if not _ground_material:
+		return
+	_ground_material.set_shader_parameter("trail_preview", zone_preview and not samples.is_empty())
+	if not zone_preview or samples.is_empty():
+		return
+	var size := Vector2i(cols, rows) * SUBDIVISIONS
+	var mask := Image.create_empty(size.x, size.y, false, Image.FORMAT_R8)
+	for key: String in samples:
+		var pos := key.split(",")
+		mask.set_pixel(int(pos[0]), int(pos[1]), Color.WHITE)
+	_ground_material.set_shader_parameter("trail_mask", ImageTexture.create_from_image(mask))
 
 func gameplay_at(point: Vector3) -> Dictionary:
 	var result := {}

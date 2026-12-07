@@ -396,6 +396,8 @@ func _committed(result: int, code: int, _headers: PackedStringArray, body: Packe
 	if code == 200 and data is Dictionary and data.get("ok") == true:
 		if data.get("inventory") is Dictionary:
 			_apply_inventory(data.inventory)
+		if data.has("nuggetRemaining"):
+			room.nugget_until = Time.get_ticks_msec() + roundi(float(data.nuggetRemaining) * 1000.0)
 		if submitted_action in ["accept", "cancel"]:
 			_refresh_offers([])
 		source.clear()
@@ -464,7 +466,7 @@ func _open_context(slot: Dictionary) -> void:
 		context.add_item("Предложить другому игроку", 4)
 	else:
 		context.add_item("Использовать", 0)
-		context.set_item_disabled(0, float(item.get("energyRestore", 0)) <= 0.0 and float(item.get("comfortRestore", 0)) <= 0.0)
+		context.set_item_disabled(0, str(stack.itemId) != "nugget" and float(item.get("energyRestore", 0)) <= 0.0 and float(item.get("comfortRestore", 0)) <= 0.0)
 		context.add_item("Взять в пасть", 1)
 		context.set_item_disabled(1, inventory.get("mouth") != null)
 		context.add_item("Положить на землю", 2)

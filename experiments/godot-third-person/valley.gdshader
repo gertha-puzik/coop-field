@@ -5,6 +5,8 @@ render_mode cull_disabled;
 #include "res://shoreline.gdshaderinc"
 #include "res://reflection_clip.gdshaderinc"
 
+uniform bool trail_preview = false;
+uniform sampler2D trail_mask : filter_nearest, repeat_disable;
 uniform bool riverbed_shading = false;
 uniform bool firefly_glow = false;
 uniform vec4 firefly_spots[4];
@@ -110,6 +112,9 @@ void fragment() {
 		shore_wetness *= (1.0 - smoothstep(crest + 0.014, crest + 0.08, height_over_water));
 		shore_wetness *= smoothstep(-0.12, -0.015, height_over_water);
 		ALBEDO *= mix(1.0, 0.65, shore_wetness);
+	}
+	if (trail_preview) {
+		ALBEDO = mix(ALBEDO, vec3(0.78, 0.72, 0.22), texture(trail_mask, UV).r * 0.46);
 	}
 	if (firefly_glow) {
 		float glow = 0.0;

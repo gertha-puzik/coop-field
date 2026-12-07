@@ -12,6 +12,10 @@ const COMFORT_TRACK := Rect2(307, 47, 9, 94)
 const GOLD := Color("#ffe3aa")
 
 var stats: Stats
+var status
+var effects_hud := preload("res://status_effects_hud.gd").new()
+var detail_effects := Label.new()
+var effects_box: PanelContainer
 var room: CanvasLayer
 var online_stats := {}
 var identity := ""
@@ -35,6 +39,8 @@ var energy_flash := Timer.new()
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(effects_hud)
+	effects_hud.build(status)
 	set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 	offset_left = -382
 	offset_right = -16
@@ -108,6 +114,12 @@ func _stats_response(result: int, code: int, _headers: PackedStringArray, body: 
 	var packet: Variant = JSON.parse_string(body.get_string_from_utf8())
 	if packet is Dictionary and packet.get("stats") is Dictionary:
 		online_stats = packet.stats
+		if online_stats.get("effects") is Dictionary:
+			status.rules = online_stats.effects
+			var remaining := float(online_stats.get("nuggetRemaining", 0.0))
+			var expires := Time.get_ticks_msec() + roundi(remaining * 1000.0)
+			if remaining > 0.0:
+				room.nugget_until = maxi(room.nugget_until, expires)
 		var skills: Dictionary = online_stats.get("skills", {})
 		room.player.land_skill = 1.0 + float(skills.get("land", {}).get("bonus", 0.0)) / 100.0
 		room.player.swim_skill = 1.0 + float(skills.get("swim", {}).get("bonus", 0.0)) / 100.0
@@ -151,10 +163,11 @@ func _process(_delta: float) -> void:
 		_refresh_online()
 	if not is_visible_in_tree():
 		return
+	effects_hud.refresh()
 	var ready := not online or not online_stats.is_empty()
 	var energy := float(online_stats.get("energy", 0.0)) if online else stats.energy
 	var maximum := float(online_stats.get("maxEnergy", Stats.MAX_ENERGY))
-	var comfort := float(online_stats.get("comfort", 0.0)) if online else stats.comfort
+	var comfort := _effective_comfort(online)
 	energy_text.text = "%d / %d" % [floori(energy), roundi(maximum)] if ready else "…"
 	comfort_text.text = "%s%%" % _format(comfort) if ready else "…"
 	if details_page.is_visible_in_tree():
@@ -165,7 +178,24 @@ func _process(_delta: float) -> void:
 		_update_details(online, ready, energy, maximum)
 	queue_redraw()
 
+func _effective_comfort(online: bool) -> float:
+	if online and not online_stats.has("baseComfort"):
+		return float(online_stats.get("comfort", 0.0))
+	return maxf(0.0, (float(online_stats.baseComfort) if online else stats.comfort) - stats.comfort_penalty)
+
 func _update_details(online: bool, ready: bool, energy: float, maximum: float) -> void:
+	var effects := PackedStringArray()
+	for id in status.rules.order:
+		if status.active(id):
+			effects.append("%s · %s
+%s" % [status.caption(id), status.source(id), status.summary(id)])
+	if not effects.is_empty():
+		var recovery := (1.0 + (float(online_stats.get("bonus", 0.0)) if online else stats.bonus()) / 100.0) * stats.recovery_factor
+		effects.append("Итого · восстановление %+.0f%% · скорость от эффектов %+.0f%%" % [(recovery - 1.0) * 100.0, status.modifier()])
+	effects_box.visible = not effects.is_empty()
+	detail_effects.text = "
+
+".join(effects)
 	if not ready:
 		detail_energy.text = "Загрузка с сервера…"
 		detail_comfort.text = "Загрузка с сервера…"
@@ -173,7 +203,7 @@ func _update_details(online: bool, ready: bool, energy: float, maximum: float) -
 	var rules: Dictionary = online_stats.get("rules", {})
 	var bonus := float(online_stats.get("bonus", 0.0)) if online else stats.bonus()
 	detail_energy.text = "%s\nВосстанавливается в AFK и офлайн. Сейчас 1 пункт за %s сек.\nПереход между локациями −%s ед.\nБег с Shift −%s ед. за %s сек." % [
-		energy_text.text, _format(float(rules.get("regenSeconds", Stats.REGEN_SECONDS)) / (1.0 + bonus / 100.0)),
+		energy_text.text, _format(float(rules.get("regenSeconds", Stats.REGEN_SECONDS)) / maxf(0.01, (1.0 + bonus / 100.0) * stats.recovery_factor)),
 		_format(rules.get("travelCost", Stats.TRAVEL_COST)), _format(rules.get("sprintCost", Stats.SPRINT_COST)),
 		_format(rules.get("sprintSeconds", Stats.SPRINT_SECONDS))]
 	detail_energy.text += "\nПрыжок −%s ед." % _format(Stats.JUMP_COST)
@@ -204,7 +234,7 @@ func _draw() -> void:
 	var track := COMFORT_TRACK.grow(-2)
 	draw_texture_rect(comfort_fill, track, false)
 	if not online or not online_stats.is_empty():
-		var comfort := float(online_stats.get("comfort", 0.0)) if online else stats.comfort
+		var comfort := _effective_comfort(online)
 		var center := Vector2(track.get_center().x, lerpf(track.end.y - 3.0, track.position.y + 3.0, clampf(comfort / 100.0, 0.0, 1.0)))
 		draw_arc(center, 11.0, 0, TAU, 40, GOLD, 1.0, true)
 		draw_texture_rect(PAW, Rect2(center - Vector2(9, 9), Vector2(18, 18)), false, GOLD)
@@ -272,4 +302,7 @@ func build_details(close: Callable) -> void:
 	_tile(tiles, "⚡ Энергия", detail_energy, 270)
 	_tile(tiles, "Комфорт", detail_comfort, 270)
 	history.text = "Предметы ещё не использованы."
+	_tile(contents, "Активные эффекты", detail_effects, 0)
+	effects_box = detail_effects.get_parent().get_parent()
+	effects_box.hide()
 	_tile(contents, "Использованные предметы", history, 0)

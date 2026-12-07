@@ -34,6 +34,8 @@ var inventory := Inventory.new()
 var actors := Node3D.new()
 var peers: Dictionary = {}
 var own_id := ""
+var online_wet := 0.0
+var nugget_until := 0
 var account_logins := {}
 var connected := false
 var last_position := Vector2.ZERO
@@ -119,6 +121,8 @@ func _clear_room() -> void:
 	coat_wait = 0.0
 	pose_wait = 0.0
 	own_id = ""
+	online_wet = 0.0
+	nugget_until = 0
 	account_logins.clear()
 	was_moving = false
 	jump_sent = false
@@ -361,9 +365,14 @@ func _set_target(actor: Node3D, target: Vector3) -> void:
 		actor.position = target
 
 func _apply_native_view(data: Dictionary) -> void:
+	if data.has("wet") and str(data.get("id", "")) == own_id:
+		online_wet = float(data.wet)
+		return
 	var peer: Node3D = peers.get(str(data.get("id", "")))
 	if not is_instance_valid(peer):
 		return
+	if data.has("wet"):
+		peer.get_node("CatModel").set_wetness(float(data.wet))
 	if data.has("pose"):
 		peer.set_meta("native_pose", data)
 	if data.has("coat"):

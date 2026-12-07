@@ -23,6 +23,9 @@ var stream_elapsed := 0.0
 var zone_wind := AudioStreamPlayer.new()
 var player_stats := PlayerStats.new()
 var fireflies := preload("res://firefly_swarm.gd").new()
+var status := preload("res://status_effects.gd").new()
+var exposure_clock := 0.0
+var local_wetness := 0.0
 var stats_hud := PlayerStatsHud.new()
 var water_rules := WaterRules.new()
 var water_status := Label.new()
@@ -78,6 +81,7 @@ func _ready() -> void:
 	weather_layer.add_child(weather_hud)
 	_build_test_badge(weather_layer)
 	stats_hud.stats = player_stats
+	stats_hud.status = status
 	stats_hud.room = room
 	var stats_layer := CanvasLayer.new()
 	stats_layer.layer = 12
@@ -259,6 +263,35 @@ func _build_water_status(layer: CanvasLayer) -> void:
 	water_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	panel.hide()
 
+func _update_effects(delta: float) -> void:
+	if not terrain is Valley or workshop.active or entry_menu.visible:
+		return
+	var point := Vector2(player.position.x, player.position.z) / Valley.CELL
+	status.trail = player.is_on_floor() and player.water_depth == 0 and terrain.is_trail(point)
+	status.shelter = player.sheltered
+	var sand: bool = player.is_on_floor() and terrain.footprint_surface(point) == "sand"
+	if room.connected:
+		exposure_clock -= delta
+		if exposure_clock <= 0.0:
+			exposure_clock = 1.0
+			room.session.send_event(Room.NATIVE_VIEW, {"type": "exposure", "immersion": player.immersion, "shelter": status.shelter, "sand": sand})
+		if player.immersion > 0.0 and (atmosphere.weather != 2 or status.shelter):
+			status.rain_source = false
+		elif atmosphere.weather == 2 and not status.shelter:
+			status.rain_source = true
+		status.wet = room.online_wet
+		status.nugget_until = room.nugget_until
+	else:
+		status.wet = local_wetness
+		status.nugget_until = 0
+		status.local_wet(delta, player.immersion, atmosphere.weather, sand)
+		local_wetness = status.wet
+	player.status_speed = 1.0 + status.modifier() / 100.0
+	player_stats.recovery_factor = 1.0 - status.stage() * float(status.rules.wetRecovery) / 100.0
+	player_stats.comfort_penalty = status.stage() * float(status.rules.wetComfort)
+	if player.cat_visual.has_method("set_wetness"):
+		player.cat_visual.set_wetness(status.wet)
+
 func _process(delta: float) -> void:
 	workshop.performance_tools.tick(delta, in_workshop and not workshop.active and not pause_menu.overlay.visible and not entry_menu.visible)
 	stream_elapsed += delta
@@ -287,6 +320,7 @@ func _process(delta: float) -> void:
 	zone_wind.volume_db = lerpf(zone_wind.volume_db, -60.0 if wind == 0.0 else -23.0 + wind * 4.0, 1.0 - exp(-5.0 * delta))
 	if wind == 0.0 and zone_wind.playing and zone_wind.volume_db < -55.0:
 		zone_wind.stop()
+	_update_effects(delta)
 	stats_hud.visible = not workshop.active and not pause_menu.coat_editor.active and not entry_menu.visible
 	pause_menu.action_rail.visible = stats_hud.visible and not pause_menu.overlay.visible and not room.inventory.panel.visible
 	pause_menu.inventory_shortcut.disabled = not room.connected

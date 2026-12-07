@@ -35,6 +35,8 @@ var static_rig: Node3D
 var swim_poses := {}
 var active_pose := Pose.IDLE
 var coat_key := ""
+var wetness := 0.0
+var wet_materials := {}
 var applied_coat: Texture2D
 var blend_player: AnimationPlayer
 var shared_clips: Dictionary = {}
@@ -75,6 +77,7 @@ func coat_save_path() -> String:
 	return "user://cat-coat.png" if coat_key.is_empty() else "user://cat-coat-%s.png" % coat_key
 
 func set_coat_texture(texture: Texture2D) -> void:
+	_restore_dry_materials()
 	applied_coat = texture
 	var material := coat.duplicate() as StandardMaterial3D
 	material.albedo_color = Color.WHITE
@@ -86,6 +89,50 @@ func set_coat_texture(texture: Texture2D) -> void:
 				if not mesh.has_meta("original_coat_material"):
 					mesh.set_meta("original_coat_material", [mesh.material_override])
 				mesh.material_override = material if texture else mesh.get_meta("original_coat_material")[0]
+	set_wetness(wetness * 100.0)
+
+func _restore_dry_materials() -> void:
+	for mesh in wet_materials:
+		if not is_instance_valid(mesh):
+			continue
+		var originals: Dictionary = wet_materials[mesh]
+		for slot in originals:
+			if slot == -1:
+				mesh.material_override = originals[slot]
+			else:
+				mesh.set_surface_override_material(slot, originals[slot])
+	wet_materials.clear()
+
+func set_wetness(percent: float) -> void:
+	var level := clampf(snappedf(percent, 2.0) / 100.0, 0.0, 1.0)
+	if level == wetness and (level == 0.0 or not wet_materials.is_empty()):
+		return
+	wetness = level
+	_restore_dry_materials()
+	if level == 0.0:
+		return
+	for mesh: MeshInstance3D in find_children("*", "MeshInstance3D", true, false):
+		if not mesh.mesh or mesh.is_queued_for_deletion():
+			continue
+		var originals := {}
+		if mesh.material_override is StandardMaterial3D:
+			originals[-1] = mesh.material_override
+			mesh.material_override = _wet_material(mesh.material_override, level)
+		elif mesh.material_override == null:
+			for slot in mesh.mesh.get_surface_count():
+				var material := mesh.get_active_material(slot) as StandardMaterial3D
+				if material:
+					originals[slot] = mesh.get_surface_override_material(slot)
+					mesh.set_surface_override_material(slot, _wet_material(material, level))
+		if not originals.is_empty():
+			wet_materials[mesh] = originals
+
+func _wet_material(original: StandardMaterial3D, level: float) -> StandardMaterial3D:
+	var material := original.duplicate() as StandardMaterial3D
+	material.roughness = lerpf(original.roughness, 0.27, level)
+	material.metallic_specular = lerpf(original.metallic_specular, 0.65, level)
+	material.albedo_color = original.albedo_color.darkened(level * 0.12)
+	return material
 
 func set_walk_speed(speed: float, sprinting := false, sitting := false, jump_phase := 0, swim_state := 0) -> void:
 	walking = speed > (0.12 if walking else 0.22)

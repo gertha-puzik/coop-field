@@ -23,6 +23,8 @@ const WATER_LEVEL := 24
 const CAVE := 25
 const ARCH := 26
 const FIREFLIES := 29
+const TRAIL := 30
+var trail_erase := CheckButton.new()
 const Olive = preload("res://olive_theme.gd")
 const Valley = preload("res://valley.gd")
 const SAVE_PATH := "user://workshop-map.json"
@@ -33,7 +35,7 @@ const MAX_OBJECTS := 4096
 const SANCTUARY_PATH := "res://assets/sanctuary.json"
 const HEIGHT := 20
 const WATER_LASSO := 14
-const TOOLS := ["Дерево", "Камень", "Растение", "Переместить", "Удалить", "Поднять землю", "Опустить землю", "Вода", "Убрать воду", "Точка появления", "Пучок травы", "Нарисовать тропу", "Вернуть траву", "Изменить размер и поворот", "Вода · лассо", "Насыпь", "Выемка", "Сгладить", "Выровнять", "Скальный уступ", "Scatter Brush", "Шум", "Установить высоту", "Кисть поверхностей", "Уровень водоёма", "Пещера", "Каменный навес", "Разместить зону", "Кисть травы", "Светлячки"]
+const TOOLS := ["Дерево", "Камень", "Растение", "Переместить", "Удалить", "Поднять землю", "Опустить землю", "Вода", "Убрать воду", "Точка появления", "Пучок травы", "Нарисовать тропу", "Вернуть траву", "Изменить размер и поворот", "Вода · лассо", "Насыпь", "Выемка", "Сгладить", "Выровнять", "Скальный уступ", "Scatter Brush", "Шум", "Установить высоту", "Кисть поверхностей", "Уровень водоёма", "Пещера", "Каменный навес", "Разместить зону", "Кисть травы", "Светлячки", "Тропа"]
 
 var stage_three := StageThree.new()
 var layout: Dictionary
@@ -257,7 +259,7 @@ func _ready() -> void:
 	list.add_child(brushes)
 	list.add_child(environment_panel)
 	environment_panel.hide()
-	var sections := {"Объекты": [3, 0, ScatterBrush.TOOL, 4, CAVE, ARCH, FIREFLIES], "Поверхность": [SurfaceBrush.TOOL, GrassBrush.TOOL, WATER_LASSO, WATER_LEVEL, 7, 8], "Высоты": [Sculpt.RAISE, Sculpt.LOWER, Sculpt.SMOOTH, Sculpt.LEVEL, Sculpt.NOISE, Sculpt.ABSOLUTE, Sculpt.CLIFF], "Мир": [9], "Зоны": [ZONE_TOOL, 3, 4, WATER_LASSO, WATER_LEVEL]}
+	var sections := {"Объекты": [3, 0, ScatterBrush.TOOL, 4, CAVE, ARCH, FIREFLIES], "Поверхность": [SurfaceBrush.TOOL, GrassBrush.TOOL, WATER_LASSO, WATER_LEVEL, 7, 8], "Высоты": [Sculpt.RAISE, Sculpt.LOWER, Sculpt.SMOOTH, Sculpt.LEVEL, Sculpt.NOISE, Sculpt.ABSOLUTE, Sculpt.CLIFF], "Мир": [9], "Зоны": [ZONE_TOOL, TRAIL, 3, 4, WATER_LASSO, WATER_LEVEL]}
 	for caption in sections:
 		var indexes: Array = sections[caption]
 		var show_palette: bool = caption == "Объекты"
@@ -397,6 +399,8 @@ func _ready() -> void:
 	_refresh_palette()
 	_transform_number(brushes, "Поворот Y, °", angle, -180.0, 180.0, 1.0, 0.0)
 	brushes.add_child(rotation_panel)
+	trail_erase.text = "Стирать зону тропы"
+	brushes.add_child(trail_erase)
 	_transform_number(rotation_panel, "Поворот X, °", pitch_angle, -180.0, 180.0, 1.0, 0.0)
 	_transform_number(rotation_panel, "Поворот Z, °", roll_angle, -180.0, 180.0, 1.0, 0.0)
 	var step_picker := OptionButton.new()
@@ -488,6 +492,7 @@ func _bar(preset: Control.LayoutPreset, box: Rect2) -> PanelContainer:
 func _select_mode() -> void:
 	_cancel_lasso()
 	_cancel_stroke()
+	trail_erase.visible = _tool() == TRAIL
 	sculpt_controls.visible = _is_brush() and _tool() != ScatterBrush.TOOL
 	scatter_button.visible = _tool() == ScatterBrush.TOOL
 	if not scatter_button.visible:
@@ -508,7 +513,9 @@ func _select_mode() -> void:
 	water_controls.visible = _tool() in [WATER_LASSO, WATER_LEVEL]
 	water_lasso_controls.visible = _tool() == WATER_LASSO
 	water_level_controls.visible = _tool() == WATER_LEVEL
-	if _tool() == FIREFLIES:
+	if _tool() == TRAIL:
+		note.text = "Закрасьте зону тропы. ЛКМ — мазок, Ctrl+Z — отмена."
+	elif _tool() == FIREFLIES:
 		note.text = "ЛКМ по карте — поставить светлячков. В игре они появляются ночью."
 	elif _tool() == ZONE_TOOL:
 		note.text = "Выберите тип и размеры зоны. ЛКМ по карте — разместить."
@@ -729,6 +736,17 @@ func decode_layout(data: Variant) -> Dictionary:
 				if entry.has("x") or entry.has("y"):
 					if not _valid_point(entry.get("x"), entry.get("y"), size):
 						return {}
+	var trail: Variant = data.get("trail_samples", {})
+	if not trail is Dictionary or trail.size() > size.x * size.y * Valley.SUBDIVISIONS ** 2:
+		return {}
+	for key: String in trail:
+		var parts := key.split(",")
+		if parts.size() != 2 or not parts[0].is_valid_int() or not parts[1].is_valid_int() or trail[key] != true:
+			return {}
+		var tile := Vector2i(int(parts[0]), int(parts[1]))
+		if not Rect2i(Vector2i.ZERO, size * Valley.SUBDIVISIONS).has_point(tile) or key != "%d,%d" % [tile.x, tile.y]:
+			return {}
+	data.trail_samples = trail
 	data.paths = data.get("paths", {})
 	for field in ["paths", "elev", "water"]:
 		var cells: Variant = data.get(field)
@@ -829,7 +847,7 @@ func _crop_map(source: Dictionary, size: Vector2i) -> Dictionary:
 	next.spawns = next.spawns.filter(func(spawn: Dictionary) -> bool: return _valid_cell(spawn.c, spawn.r, size))
 	if next.spawns.is_empty():
 		next.spawns = [{"c": size.x >> 1, "r": size.y >> 1}]
-	for field in ["paths", "elev", "water", "water_detail", "height_samples", "surface_samples", "grass_samples", "grass_erase_samples", "pond_levels"]:
+	for field in ["paths", "elev", "water", "water_detail", "height_samples", "surface_samples", "grass_samples", "grass_erase_samples", "pond_levels", "trail_samples"]:
 		var limit := size if field in ["paths", "elev", "water"] else size * Valley.SUBDIVISIONS
 		if field in ["height_samples", "surface_samples", "grass_samples", "grass_erase_samples"]:
 			limit += Vector2i.ONE
@@ -850,7 +868,7 @@ func _resize_requested() -> void:
 	var next := _crop_map(layout, pending_size)
 	var removed: int = layout.objects.size() - next.objects.size()
 	var details := 0
-	for field in ["paths", "elev", "water", "water_detail", "height_samples", "surface_samples", "grass_samples", "grass_erase_samples", "pond_levels"]:
+	for field in ["paths", "elev", "water", "water_detail", "height_samples", "surface_samples", "grass_samples", "grass_erase_samples", "pond_levels", "trail_samples"]:
 		details += layout.get(field, {}).size() - next.get(field, {}).size()
 	var lost_names := PackedStringArray()
 	for object: Dictionary in layout.objects:
@@ -1070,11 +1088,11 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _is_brush() -> bool:
-	return _tool() in [Sculpt.RAISE, Sculpt.LOWER, Sculpt.SMOOTH, Sculpt.LEVEL, Sculpt.NOISE, Sculpt.ABSOLUTE, SurfaceBrush.TOOL, GrassBrush.TOOL, ScatterBrush.TOOL]
+	return _tool() in [Sculpt.RAISE, Sculpt.LOWER, Sculpt.SMOOTH, Sculpt.LEVEL, Sculpt.NOISE, Sculpt.ABSOLUTE, SurfaceBrush.TOOL, GrassBrush.TOOL, ScatterBrush.TOOL, TRAIL]
 
 func _begin_stroke(point: Vector2) -> void:
 	stroke_active = true
-	stroke_field = {SurfaceBrush.TOOL: "surface_samples", GrassBrush.TOOL: "grass_samples"}.get(_tool(), "height_samples")
+	stroke_field = {SurfaceBrush.TOOL: "surface_samples", GrassBrush.TOOL: "grass_samples", TRAIL: "trail_samples"}.get(_tool(), "height_samples")
 	stroke_samples = layout.get(stroke_field, {}).duplicate()
 	if _tool() == GrassBrush.TOOL:
 		stroke_grass_erasures = layout.get("grass_erase_samples", {}).duplicate()
@@ -1123,7 +1141,9 @@ func _apply_stroke(delta: float) -> void:
 		var at := start.lerp(stroke_point, float(index) / steps)
 		var strength := minf(delta, 0.1) * brush_speed.value / steps
 		var changed: bool
-		if _tool() == SurfaceBrush.TOOL:
+		if _tool() == TRAIL:
+			changed = _paint_trail(at, radius)
+		elif _tool() == SurfaceBrush.TOOL:
 			changed = SurfaceBrush.paint(stroke_samples, at, Valley.SUBDIVISIONS, _map_size(),
 				surface_channel.selected, radius, brush_strength.value * strength, brush_softness.value)
 		elif _tool() == GrassBrush.TOOL:
@@ -1143,9 +1163,29 @@ func _apply_stroke(delta: float) -> void:
 		if stroke_changed and grass_preview_elapsed >= 0.08:
 			terrain.ground_grass.set_paint(stroke_samples, stroke_grass_erasures)
 			grass_preview_elapsed = 0.0
-	else:
+	elif _tool() != TRAIL:
 		terrain.preview_sculpt(preview)
 	stroke_previous = stroke_point
+
+func _paint_trail(point: Vector2, radius: float) -> bool:
+	var center := point * Valley.SUBDIVISIONS
+	var reach := maxf(0.75, radius * Valley.SUBDIVISIONS)
+	var bounds := Rect2i(Vector2i.ZERO, _map_size() * Valley.SUBDIVISIONS)
+	var first := Vector2i((center - Vector2.ONE * reach).floor()).max(Vector2i.ZERO)
+	var last := Vector2i((center + Vector2.ONE * reach).floor()).min(bounds.end - Vector2i.ONE)
+	var add := not trail_erase.button_pressed
+	var changed := false
+	for y in range(first.y, last.y + 1):
+		for x in range(first.x, last.x + 1):
+			if (Vector2(x, y) + Vector2(0.5, 0.5)).distance_squared_to(center) > reach * reach:
+				continue
+			var key := "%d,%d" % [x, y]
+			if add and not stroke_samples.has(key):
+				stroke_samples[key] = true
+				changed = true
+			elif not add and stroke_samples.erase(key):
+				changed = true
+	return changed
 
 func _finish_stroke() -> void:
 	if stroke_changed:
@@ -1155,6 +1195,10 @@ func _finish_stroke() -> void:
 				layout.objects.append_array(scatter_items)
 				_objects_edited()
 				note.text = "Расставлено объектов: %d. Ctrl+Z отменяет мазок." % scatter_items.size()
+			TRAIL:
+				layout.trail_samples = stroke_samples
+				terrain.apply_trail_samples(stroke_samples)
+				recovery_clock.start()
 			SurfaceBrush.TOOL:
 				layout.surface_samples = stroke_samples
 				terrain.apply_surface_samples(stroke_samples)

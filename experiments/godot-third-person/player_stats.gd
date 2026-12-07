@@ -20,6 +20,8 @@ const SPRINT_SECONDS := 3.0
 
 var energy := MAX_ENERGY
 var comfort := START_COMFORT
+var comfort_penalty := 0.0
+var recovery_factor := 1.0
 var recovering := false
 var sprint_credit := 0.0
 var water_seconds := 0.0
@@ -80,7 +82,7 @@ func _bonus_steps(value: float) -> int:
 	return floori(maxf(0.0, value - COMFORT_FLOOR) / BONUS_STEP + 1e-9)
 
 func bonus() -> float:
-	return _bonus_steps(comfort) * BONUS_PERCENT
+	return _bonus_steps(comfort - comfort_penalty) * BONUS_PERCENT
 
 func _comfort_at(time: float) -> float:
 	var ticks := maxf(0.0, floor((time - _comfort_tick) / COMFORT_SECONDS))
@@ -92,12 +94,12 @@ func settle(now: float, recovery_start: float) -> void:
 	var start := maxf(_at, recovery_start)
 	var recovery := maxf(0.0, now - start)
 	if recovery > 0.0 and energy < MAX_ENERGY:
-		for step in range(1, _bonus_steps(_comfort_at(start)) + 1):
-			var threshold := COMFORT_FLOOR + step * BONUS_STEP
+		for step in range(1, _bonus_steps(_comfort_at(start) - comfort_penalty) + 1):
+			var threshold := COMFORT_FLOOR + step * BONUS_STEP + comfort_penalty
 			var ticks_until_below := floorf((comfort - threshold) / COMFORT_LOSS + 1e-9) + 1.0
 			var threshold_end := _comfort_tick + ticks_until_below * COMFORT_SECONDS
 			recovery += maxf(0.0, minf(now, threshold_end) - start) * BONUS_PERCENT / 100.0
-		set_energy(minf(MAX_ENERGY, energy + recovery / REGEN_SECONDS))
+		set_energy(minf(MAX_ENERGY, energy + recovery * recovery_factor / REGEN_SECONDS))
 	var next_comfort := _comfort_at(now)
 	_dirty = _dirty or comfort != next_comfort
 	comfort = next_comfort
@@ -138,7 +140,7 @@ func tick_zone(delta: float, comfort_rate: float, rest_rate: float) -> void:
 		_dirty = _dirty or comfort != next
 		comfort = next
 	if rest_rate > 0.0:
-		set_energy(minf(MAX_ENERGY, energy + rest_rate * delta))
+		set_energy(minf(MAX_ENERGY, energy + rest_rate * delta * recovery_factor))
 
 func tick_water(delta: float, depth: int, rules: Dictionary) -> void:
 	if depth < int(rules.drainDepth):
