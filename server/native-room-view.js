@@ -1,9 +1,10 @@
+import { weatherSettings } from "./weather-settings.js";
 import { atmoState } from "./atmo.js";
 import { currentWet, observeWet } from "./status-effects.js";
 import { publishedSanctuary } from "./sanctuary-publication.js";
 // Native-only appearance state. Coordinates and inventory still use room authority.
 import { SANCTUARY_ID, SANCTUARY_REST } from "./sanctuary.js";
-import { recoverZoneEnergy, checkpointEffectStage } from "./inventory-store.js";
+import { recoverZoneEnergy, checkpointEffectStage, setCharacterStat } from "./inventory-store.js";
 
 export const NATIVE_VIEW = "wanderpaws-view";
 export const NATIVE_VIEW_LIMIT = 360000;
@@ -29,13 +30,34 @@ export function nativeRoomView(ws, raw, now = Date.now()) {
   const cat = room?.sockets.get(ws);
   if (!ws.wanderpawsNative || !ws.account || room?.fmt !== "test" || !cat || !raw) return;
   if (raw.type === "exposure" && cat.accountId && cat.characterId) {
-    const weather = atmoState(room, now).w;
+    const atmosphere = atmoState(room, now);
+    const weather = atmosphere.native?.kind ?? atmosphere.w;
+    const settings = weatherSettings(), storm = weather === "storm";
+    const protection = Number.isFinite(raw.rainProtection) ? Math.min(1, Math.max(0, raw.rainProtection)) : raw.shelter === true ? 1 : 0;
+    const exposed = 1 - protection;
     const wet = observeWet(cat, {
       immersion: Number.isFinite(raw.immersion) ? Math.max(0, Math.min(1, raw.immersion)) : 0,
-      shelter: raw.shelter === true, sand: raw.sand === true, rain: weather === "rain", sunny: weather === "sun",
+      shelter: raw.shelter === true && raw.canDry !== false, sand: raw.sand === true,
+      rain: exposed > 0 && (weather === "rain" && settings.rainIntensity > 0 || storm && settings.stormRain > 0), rainScale: exposed * (storm ? settings.stormWet : 1),
+      sunny: weather === "sun", allowDry: raw.canDry !== false,
+      windDry: weather === "wind" ? settings.windDry * (1 - Math.min(1, Math.max(0, Number(raw.windProtection) || 0))) : 0,
     }, now, checkpointEffectStage);
-    if (wet !== null) for (const peer of room.sockets.keys())
-      if (peer.wanderpawsNative && peer.account) send(peer, { id: cat.id, wet: Math.round(wet * 10) / 10 });
+    if (wet !== null) {
+      const seconds = Math.min(1.5, Math.max(0, (now - (cat.stormExposureAt ?? now)) / 1000));
+      cat.stormExposureAt = now;
+      cat.stormComfortCredit = storm && exposed > 0 ? (cat.stormComfortCredit ?? 0) + seconds * exposed : 0;
+      if (cat.stormComfortCredit >= settings.stormComfortInterval) {
+        cat.stormComfortCredit -= settings.stormComfortInterval;
+        if (settings.stormComfort > 0) setCharacterStat(cat.accountId, cat.characterId, "comfort", settings.stormComfort, true);
+      }
+      const value = Math.round(wet * 10) / 10;
+      send(ws, { id: cat.id, wet: value });
+      if (Math.round(value) !== cat.nativeWet) {
+        cat.nativeWet = Math.round(value);
+        for (const peer of room.sockets.keys())
+          if (peer !== ws && peer.wanderpawsNative && peer.account) send(peer, { id: cat.id, wet: value });
+      }
+    }
     return;
   }
   if (raw.type === "sync") {
