@@ -1,3 +1,4 @@
+import { effectRules, saveEffectRules } from "./status-effects.js";
 import { receiveSanctuaryChunk, SANCTUARY_CHUNK_LIMIT } from "./sanctuary-upload.js";
 import { publishedSanctuary, publishSanctuary, SANCTUARY_UPLOAD_LIMIT } from './sanctuary-publication.js';
 import { SANCTUARY_ID, SANCTUARY_MAP } from './sanctuary.js';
@@ -34,7 +35,7 @@ export async function handleAdminConsoleHttp(req,res) {
     const session=sessionFromRequest(req), actor=session?.account;
     if(!actor) return json(res,401,{ok:false,reason:'auth_required'});
     const mapUpload = p === '/sanctuary-map/upload';
-    const permission=(p==='/characteristics' || p==='/water' || p==='/skills')?'config':(mapUpload || p==='/sanctuary-map' || p==='/player-stat' || p==='/player-skill' || p==='/resource-spawn')?'world':p==='/'?'overview':p==='/users' || p==='/delete'?'players':p==='/field' || p==='/teleport'?'world':'roles';
+    const permission=(p==='/characteristics' || p==='/water' || p==='/effects' || p==='/skills')?'config':(mapUpload || p==='/sanctuary-map' || p==='/player-stat' || p==='/player-skill' || p==='/resource-spawn')?'world':p==='/'?'overview':p==='/users' || p==='/delete'?'players':p==='/field' || p==='/teleport'?'world':'roles';
     if(!hasPermission(actor,permission) && !(p==='/users' && hasPermission(actor,'roles'))) return json(res,403,{ok:false,reason:'forbidden'});
     if(req.method==='GET') {
       if(p==='/') {
@@ -43,6 +44,7 @@ export async function handleAdminConsoleHttp(req,res) {
       }
       if(p==='/users') return json(res,200,{ok:true,users:liveAccounts().map(userView)});
       if(p==='/roles') return json(res,200,{ok:true,roles:accessRoles(),permissions:PERMISSIONS});
+      if(p==='/effects') return json(res,200,{ok:true,rules:effectRules()});
       if(p==='/skills') return json(res,200,{ok:true,rules:skillRules()});
       if(p==='/characteristics') return json(res,200,{ok:true,rules:statsRules()});
       if(p==='/resource-spawn') return json(res,200,{ok:true,...spawnOverview()});
@@ -74,6 +76,10 @@ export async function handleAdminConsoleHttp(req,res) {
     if(p==='/resource-spawn') {
       const result=changeSpawnSettings(body);
       return result.error ? json(res,400,{ok:false,reason:result.error}) : json(res,200,{ok:true,...spawnOverview()});
+    }
+    if(p==='/effects') {
+      const rules = saveEffectRules(body);
+      return json(res,rules?200:400,rules?{ok:true,rules}:{ok:false,reason:'invalid_rules'});
     }
     if(p==='/water') {
       const rules=saveWaterRules(body);

@@ -145,7 +145,7 @@ export async function handleInventoryHttp(req, res) {
         if (!character) return json(res, 404, { ok: false, reason: "character_not_found" });
         touchActivity(actor.id);
         const out = useItem(actor.id, character.id, raw);
-        return out.error ? fail(res, out) : json(res, 200, { ok: true, inventory: out.inventory });
+        return out.error ? fail(res, out) : json(res, 200, { ok: true, inventory: out.inventory, nuggetRemaining: out.nuggetRemaining });
       }
       if (p === "/cfg/inventory/move" || p === "/cfg/inventory/world") {
         const character = characterOf(actor, raw.characterId);

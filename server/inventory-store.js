@@ -1,3 +1,4 @@
+import { effectRules, wetModifiers } from "./status-effects.js";
 /** Server-authoritative item catalogue and per-character inventories. */
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -131,11 +132,18 @@ const persistedStats = (key, now, rules = statsRules()) => {
   const old = store.playerStats?.[key];
   const accountId = key.slice(0, key.indexOf(":"));
   const max = energyLimit(key);
-  const next = settleStats(old, rules, now, old ? recoveryRanges(accountId, old.at, now) : [], max);
+  const wet = wetModifiers(key, now);
+  const next = settleStats(old, rules, now, old ? recoveryRanges(accountId, old.at, now) : [], max,
+    wet.recovery, wet.comfort);
   return next.energy <= max ? next : {...next,energy:max};
 };
 function setPlayerStats(key, stats) {
   commit({ ...store, playerStats: { ...store.playerStats, [key]: stats } });
+}
+
+export function checkpointEffectStage(accountId, characterId, now) {
+  const key = keyOf(accountId, characterId);
+  if (store.playerStats?.[key]) setPlayerStats(key, persistedStats(key, now));
 }
 
 export function saveStatsRules(raw) {
@@ -169,10 +177,13 @@ export function statsView(accountId, characterId, now = Date.now()) {
   const rules = statsRules();
   const stats = persistedStats(key, now, rules);
   if (!store.playerStats?.[key]) setPlayerStats(key, stats);
+  const comfort = Math.max(0, stats.comfort - wetModifiers(key, now).comfort);
   return {
-    energy: stats.energy, maxEnergy: energyLimit(key), comfort: stats.comfort,
+    energy: stats.energy, maxEnergy: energyLimit(key),
+    baseComfort: stats.comfort, comfort,
+    effects: effectRules(), nuggetRemaining: Math.max(0, ((stats.nuggetUntil ?? 0) - now) / 1000),
     skills: skillView(accountId,characterId), skillRules: skillRules(),
-    bonus: comfortBonus(stats.comfort, rules),
+    bonus: comfortBonus(comfort, rules),
     recovering: ["away", "resting"].includes(presenceOf(accountId, now)),
     rules,
   };
@@ -205,7 +216,7 @@ export function recoverZoneEnergy(resting, now) {
   let updated;
   for (const [key, amount] of resting) {
     const stats = persistedStats(key, now);
-    const energy = Math.min(energyLimit(key), stats.energy + amount);
+    const energy = Math.min(energyLimit(key), stats.energy + amount * wetModifiers(key, now).recovery);
     if (energy <= stats.energy) continue;
     updated ??= { ...store.playerStats };
     updated[key] = { ...stats, energy };
@@ -412,13 +423,13 @@ export function useItem(accountId, characterId, raw) {
   const stack = old[area][index];
   if (!stack || stack.itemId !== raw.itemId) return { error: "empty_slot" };
   const item = store.items[stack.itemId];
-  if (!item || !(item.energyRestore || item.comfortRestore)) return { error: "not_consumable" };
+  if (!item || !(stack.itemId === "nugget" || item.energyRestore || item.comfortRestore)) return { error: "not_consumable" };
   const now = Date.now();
   const stats = persistedStats(key, now);
   const multiplier = 1 + bonusFor(key,"food")/100;
   const energy = Math.min((item.energyRestore || 0)*multiplier, energyLimit(key) - stats.energy);
   const comfort = Math.min((item.comfortRestore || 0)*multiplier, 100 - stats.comfort);
-  if (!(energy || comfort)) return { error: "stats_full" };
+  if (!(energy || comfort || stack.itemId === "nugget")) return { error: "stats_full" };
   const inventory = copy(old);
   if (--inventory[area][index].quantity === 0) inventory[area][index] = null;
   inventory.version++;
@@ -426,6 +437,7 @@ export function useItem(accountId, characterId, raw) {
     ...stats,
     energy: stats.energy + energy,
     comfort: stats.comfort + comfort,
+    ...(stack.itemId === "nugget" ? { nuggetUntil: now + effectRules().nuggetDuration * 1000 } : {}),
     comfortTickAt: stats.comfort <= statsRules().comfortFloor ? now : (stats.comfortTickAt ?? now),
     history: [{ id: randomUUID(), at: now, name: item.name, energy, comfort }, ...(stats.history || [])],
   };
@@ -434,7 +446,7 @@ export function useItem(accountId, characterId, raw) {
     inventories: { ...store.inventories, [key]: inventory },
     playerStats: { ...store.playerStats, [key]: gainSkill(next,"food",energy+comfort) },
   });
-  return { inventory: inventoryView(accountId, characterId) };
+  return { inventory: inventoryView(accountId, characterId), nuggetRemaining: stack.itemId === "nugget" ? effectRules().nuggetDuration : undefined };
 }
 
 export function moveStack(accountId, characterId, raw) {

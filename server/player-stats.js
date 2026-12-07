@@ -36,7 +36,7 @@ export function comfortBonus(comfort, rules) {
   return bonusSteps(comfort, rules) * rules.bonusPercent;
 }
 
-export function settleStats(old, rules, now, recoveryRanges, maxEnergy = 100) {
+export function settleStats(old, rules, now, recoveryRanges, maxEnergy = 100, recoveryFactor = 1, comfortPenalty = 0) {
   if (!old) return { energy: rules.startEnergy, comfort: rules.startComfort, at: now };
   if (now <= old.at) return old;
   const intervalMs = rules.comfortMinutes * 60_000;
@@ -51,13 +51,13 @@ export function settleStats(old, rules, now, recoveryRanges, maxEnergy = 100) {
     const duration = end - start;
     recoveryMs += duration;
     if (!rules.bonusPercent) continue;
-    const steps = bonusSteps(comfortAt(start), rules);
+    const steps = bonusSteps(comfortAt(start) - comfortPenalty, rules);
     if (!rules.comfortLoss) {
       recoveryMs += duration * steps * rules.bonusPercent / 100;
       continue;
     }
     for (let step = 1; step <= steps; step++) {
-      const threshold = rules.comfortFloor + step * rules.bonusStep;
+      const threshold = rules.comfortFloor + step * rules.bonusStep + comfortPenalty;
       // A threshold still counts when comfort lands exactly on it.
       const ticksUntilBelow = Math.floor((old.comfort - threshold) / rules.comfortLoss + 1e-9) + 1;
       const thresholdEndsAt = anchor + ticksUntilBelow * intervalMs;
@@ -66,7 +66,7 @@ export function settleStats(old, rules, now, recoveryRanges, maxEnergy = 100) {
   }
   return {
     ...old,
-    energy: Math.min(maxEnergy, old.energy + recoveryMs / (rules.regenSeconds * 1000)),
+    energy: Math.min(maxEnergy, old.energy + recoveryMs * recoveryFactor / (rules.regenSeconds * 1000)),
     comfort: comfortAt(now),
     comfortTickAt: anchor + ticksAt(now) * intervalMs,
     at: now,

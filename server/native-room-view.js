@@ -1,7 +1,9 @@
+import { atmoState } from "./atmo.js";
+import { currentWet, observeWet } from "./status-effects.js";
 import { publishedSanctuary } from "./sanctuary-publication.js";
 // Native-only appearance state. Coordinates and inventory still use room authority.
 import { SANCTUARY_ID, SANCTUARY_REST } from "./sanctuary.js";
-import { recoverZoneEnergy } from "./inventory-store.js";
+import { recoverZoneEnergy, checkpointEffectStage } from "./inventory-store.js";
 
 export const NATIVE_VIEW = "wanderpaws-view";
 export const NATIVE_VIEW_LIMIT = 360000;
@@ -26,12 +28,23 @@ export function nativeRoomView(ws, raw, now = Date.now()) {
   const room = ws.room;
   const cat = room?.sockets.get(ws);
   if (!ws.wanderpawsNative || !ws.account || room?.fmt !== "test" || !cat || !raw) return;
+  if (raw.type === "exposure" && cat.accountId && cat.characterId) {
+    const weather = atmoState(room, now).w;
+    const wet = observeWet(cat, {
+      immersion: Number.isFinite(raw.immersion) ? Math.max(0, Math.min(1, raw.immersion)) : 0,
+      shelter: raw.shelter === true, sand: raw.sand === true, rain: weather === "rain", sunny: weather === "sun",
+    }, now, checkpointEffectStage);
+    if (wet !== null) for (const peer of room.sockets.keys())
+      if (peer.wanderpawsNative && peer.account) send(peer, { id: cat.id, wet: Math.round(wet * 10) / 10 });
+    return;
+  }
   if (raw.type === "sync") {
     if (now - (cat.nativeSyncedAt ?? 0) < 2000) return;
     cat.nativeSyncedAt = now;
     for (const peer of room.cats.values()) {
       if (peer === cat) continue;
       if (peer.nativeCoat) send(ws, { id: peer.id, coat: peer.nativeCoat });
+      if (peer.accountId && peer.characterId) send(ws, { id: peer.id, wet: currentWet(peer.accountId, peer.characterId, now) });
       if (peer.nativePose) send(ws, { id: peer.id, ...peer.nativePose });
     }
     return;
