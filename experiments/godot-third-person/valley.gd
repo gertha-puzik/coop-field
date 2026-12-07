@@ -229,15 +229,23 @@ func gameplay_at(point: Vector3) -> Dictionary:
 	for volume in gameplay_volumes:
 		var local := volume.to_local(point)
 		if volume.has_meta("rain_shelter") and volume.get_meta("rain_shelter").has_point(local):
-			result.shelter = true
+			_add_cover(result, volume.get_meta("weather_cover", {}))
 		if not volume.has_meta("zone_bounds") or not volume.get_meta("zone_bounds").has_point(local):
 			continue
 		var zone: Dictionary = volume.get_meta("gameplay_zone")
 		result[zone.type] = zone.strength
 		if zone.type == "shelter":
+			_add_cover(result, zone)
 			result.shelter_energy = zone.get("energy_rate", 0.0)
 			result.shelter_comfort = zone.get("comfort_rate", 0.0)
 	return result
+
+func _add_cover(result: Dictionary, cover: Dictionary) -> void:
+	result.shelter = true
+	result.rain_cover = maxf(float(result.get("rain_cover", 0.0)), float(cover.get("rain_cover", 1.0)))
+	result.wind_cover = maxf(float(result.get("wind_cover", 0.0)), float(cover.get("wind_cover", 0.75)))
+	result.weather_audio = maxf(float(result.get("weather_audio", 0.0)), float(cover.get("weather_audio", 0.65)))
+	result.can_dry = bool(result.get("can_dry", false)) or bool(cover.get("can_dry", true))
 
 func _remove_workshop_object(node: Node3D) -> void:
 	if is_instance_valid(node):
@@ -1005,6 +1013,7 @@ func _add_object(object: Dictionary) -> void:
 			var bounds := TREE.get_aabb()
 			var factor := 5.6 * size / bounds.size.y
 			var tree := _mesh(body, TREE, -Vector3(bounds.get_center().x, bounds.position.y, bounds.get_center().z) * factor)
+			preload("res://weather_foliage.gd").apply(tree, 0.36)
 			tree.scale = Vector3.ONE * factor
 			tree.rotation_degrees.y = float(object.get("rot", 0))
 		"stone":
@@ -1016,7 +1025,8 @@ func _add_object(object: Dictionary) -> void:
 		"plant":
 			var plant := PrismMesh.new()
 			plant.size = Vector3(0.26, 0.39, 0.21) * size
-			_mesh(self, plant, at + Vector3.UP * plant.size.y * 0.5, _material(Color("#65824d")))
+			var shrub := _mesh(self, plant, at + Vector3.UP * plant.size.y * 0.5, _material(Color("#65824d")))
+			preload("res://weather_foliage.gd").apply(shrub, 0.18)
 		"waterfall":
 			var sheet := PlaneMesh.new()
 			sheet.size = Vector2(0.9, 1.2) * size
@@ -1046,6 +1056,7 @@ func _add_rock_shelter(cave: bool, at: Vector3, factor: float, angle: float) -> 
 	root.position = at
 	root.rotation_degrees.y = angle
 	workshop_nodes[_object_index] = root
+	root.set_meta("weather_cover", {"wind_cover": 1.0 if cave else 0.5, "weather_audio": 1.0 if cave else 0.5})
 	root.set_meta("rain_shelter", AABB(Vector3(-0.65, 0.0, -1.18) * factor, Vector3(1.30, 1.7, 2.28) * factor))
 	var stones := [
 		[Vector3(-1.18, 0.94, 0), Vector3(1.05, 2.0, 2.4), 0.10],
@@ -1166,6 +1177,12 @@ func _add_kit_model(model_id: String, at: Vector3, size: float, angle: float) ->
 	if bounds.size.y <= 0.0:
 		return
 	var factor: float = MODEL_HEIGHTS[group] * size / bounds.size.y
+	if group in ["Деревья", "Растения", "Цветы", "Трава"]:
+		for part: MeshInstance3D in meshes:
+			preload("res://weather_foliage.gd").apply(part, 0.38 if group == "Деревья" else 0.22)
+	if group == "Деревья":
+		container.set_meta("rain_shelter", AABB(Vector3(-1.6, 0, -1.6) * size, Vector3(3.2, 3.6, 3.2) * size))
+		container.set_meta("weather_cover", {"rain_cover": 0.45, "wind_cover": 0.4, "weather_audio": 0.25})
 	model.scale = Vector3.ONE * factor
 	model.position = -Vector3(bounds.get_center().x, bounds.position.y, bounds.get_center().z) * factor
 	workshop_nodes[_object_index] = container

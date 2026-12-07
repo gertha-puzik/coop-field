@@ -1,6 +1,6 @@
 extends RefCounted
 
-const OPTIONS := {"water_reflection": 2, "grass": 1, "water": 1, "rain": 1, "sky": 1, "cloud": 6, "weather": 2, "phase": 3}
+const OPTIONS := {"water_reflection": 2, "grass": 1, "water": 1, "rain": 1, "sky": 1, "cloud": 6, "weather": 4, "phase": 3}
 const VALUES := {
 	"sky_tint": ["Оттенок неба", "#ffffff"],
 	"sun_color": ["Цвет света", "#ffffff"],
@@ -14,7 +14,10 @@ const VALUES := {
 	"water_tint": ["Оттенок воды", "#ffffff"],
 	"wave_scale": ["Сила волн на воде Renka", 1.0, 0.0, 3.0, 0.05],
 	"rain_amount": ["Интенсивность дождя", 1.0, 0.0, 2.0, 0.05],
-	"wind": ["Скорость ветра", 0.45, 0.0, 3.0, 0.05],
+	"wind": ["Базовая сила ветра", 0.45, 0.0, 1.0, 0.05],
+	"manual_wind": ["Ручной ветер", false],
+	"wind_direction": ["Направление ветра, °", 0.0, -180.0, 180.0, 1.0],
+	"weather_intensity": ["Локальная интенсивность непогоды", 1.0, 0.0, 2.0, 0.05],
 	"wind_audio": ["Фоновый звук ветра", 0.0, 0.0, 1.0, 0.05],
 	"brightness": ["Яркость изображения", 1.0, 0.5, 1.75, 0.05],
 	"contrast": ["Контраст", 1.0, 0.5, 1.75, 0.05],

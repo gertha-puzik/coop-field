@@ -20,3 +20,9 @@ textures/vram_compression/import_etc2_astc=true
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 anti_aliasing/quality/msaa_3d=2
+
+[shader_globals]
+weather_wind={
+"type": "vec3",
+"value": Vector3(0.12, 0, 0)
+}

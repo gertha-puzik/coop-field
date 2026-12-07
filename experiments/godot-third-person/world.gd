@@ -26,6 +26,7 @@ var fireflies := preload("res://firefly_swarm.gd").new()
 var status := preload("res://status_effects.gd").new()
 var exposure_clock := 0.0
 var local_wetness := 0.0
+var storm_comfort_time := 0.0
 var stats_hud := PlayerStatsHud.new()
 var water_rules := WaterRules.new()
 var player := Player.new()
@@ -95,6 +96,10 @@ func _ready() -> void:
 	room.inventory.opened_changed.connect(func(open: bool) -> void: weather_layer.visible = not open)
 	workshop.layout_changed.connect(_rebuild_workshop)
 	workshop.environment_changed.connect(_apply_workshop_environment)
+	workshop.weather_test.connect(func(lightning: bool) -> void:
+		if workshop.active:
+			if lightning: atmosphere.preview_lightning()
+			else: atmosphere.preview_gust())
 	workshop.editing_changed.connect(_editing_changed)
 	workshop.server_return_requested.connect(_return_to_server)
 	add_child(workshop)
@@ -252,21 +257,44 @@ func _update_effects(delta: float) -> void:
 	status.exposure = player.immersion
 	status.weather_now = atmosphere.weather
 	status.on_sand = sand
+	var wind = atmosphere.wind
+	var weather: int = atmosphere.weather
+	var rain_cover := float(player.zone_effects.get("rain_cover", 0.0))
+	var wind_cover := float(player.zone_effects.get("wind_cover", 0.0))
+	status.drying_allowed = not status.shelter or bool(player.zone_effects.get("can_dry", true))
+	var wet_weather: bool = weather == 2 and float(wind.rules.rainIntensity) > 0.0 or weather == 4 and float(wind.rules.stormRain) > 0.0
+	status.storm_wet = float(wind.rules.stormWet) if weather == 4 else 1.0
+	status.rain_exposure = (1.0 - rain_cover) if wet_weather else 0.0
+	status.weather_comfort = float(wind.rules.stormComfort) * status.rain_exposure * 60.0 / float(wind.rules.stormComfortInterval) if weather == 4 else 0.0
+	var motion := Vector2(player.velocity.x, player.velocity.z)
+	var alignment := motion.normalized().dot(wind.breeze.normalized()) if motion.length_squared() > 0.09 else 0.0
+	var limit := float(wind.rules.stormTailwind if weather == 4 else wind.rules.tailwind) if alignment >= 0.0 else float(wind.rules.stormHeadwind if weather == 4 else wind.rules.headwind)
+	var peak := float(wind.rules.stormPeak if weather == 4 else wind.rules.windPeak)
+	var relative_strength := clampf(wind.strength / maxf(0.001, peak), 0.0, 1.0)
+	var wind_speed := alignment * relative_strength * (1.0 - wind_cover) * limit if weather in [3, 4] else 0.0
+	status.apply_wind(wind_speed, float(wind.rules.windDry) * (1.0 - wind_cover) if weather == 3 else 0.0, delta)
 	if room.connected:
 		exposure_clock -= delta
 		if exposure_clock <= 0.0:
 			exposure_clock = 1.0
-			room.session.send_event(Room.NATIVE_VIEW, {"type": "exposure", "immersion": player.immersion, "shelter": status.shelter, "sand": sand})
-		if player.immersion > 0.0 and (atmosphere.weather != 2 or status.shelter):
+			room.session.send_event(Room.NATIVE_VIEW, {"type": "exposure", "immersion": player.immersion, "shelter": status.shelter, "sand": sand, "rainProtection": rain_cover, "canDry": status.drying_allowed, "windProtection": wind_cover})
+		if player.immersion > 0.0 and status.rain_exposure <= 0.0:
 			status.rain_source = false
-		elif atmosphere.weather == 2 and not status.shelter:
+		elif status.rain_exposure > 0.0:
 			status.rain_source = true
 		status.wet = room.online_wet
 		status.nugget_until = room.nugget_until
 	else:
 		status.wet = local_wetness
 		status.nugget_until = 0
-		status.local_wet(delta, player.immersion, atmosphere.weather, sand)
+		status.local_wet(delta, player.immersion, weather, sand, status.rain_exposure * status.storm_wet)
+		if status.weather_comfort > 0.0:
+			storm_comfort_time += delta * status.rain_exposure
+			if storm_comfort_time >= float(wind.rules.stormComfortInterval):
+				storm_comfort_time -= float(wind.rules.stormComfortInterval)
+				player_stats.tick_zone(1.0, -float(wind.rules.stormComfort), 0.0)
+		else:
+			storm_comfort_time = 0.0
 		local_wetness = status.wet
 	player.status_speed = 1.0 + status.modifier() / 100.0
 	player_stats.recovery_factor = 1.0 - status.stage() * float(status.rules.wetRecovery) / 100.0
@@ -291,16 +319,16 @@ func _process(delta: float) -> void:
 				pivot = origin + ray * maxf(0.0, (pivot.y - origin.y) / ray.y)
 			var distance := clampf(camera.size * 0.78, 34.0, 62.0) if camera.projection == Camera3D.PROJECTION_ORTHOGONAL else 34.0
 			terrain.ground_grass.set_editor_view(Vector2(pivot.x, pivot.z), distance)
-		water_reflection.update_water(terrain, player, get_viewport().get_camera_3d(), atmosphere.weather == 2, workshop.active, delta, workshop.active or pause_menu.water_reflections.button_pressed, atmosphere.environment.ambient_light_energy)
+		water_reflection.update_water(terrain, player, get_viewport().get_camera_3d(), atmosphere.wind.precipitation > 0.025, workshop.active, delta, workshop.active or pause_menu.water_reflections.button_pressed, atmosphere.environment.ambient_light_energy, atmosphere.wind.precipitation)
 		terrain.ground_grass.update_contact(player.global_position, not workshop.active and player.is_on_floor() and not player.swimming, delta)
 	fireflies.update_swarms(terrain if terrain is Valley else null, workshop.orbit_center if workshop.active else player.global_position, atmosphere.firefly_night, delta)
-	var wind := 0.0
+	var wind: float = atmosphere.wind.strength * (1.0 - float(player.zone_effects.get("weather_audio", 0.0)) * 0.85)
 	if not workshop.active and terrain is Valley and (in_workshop or terrain.map.get("sanctuary", false)):
-		wind = maxf(float(terrain.map.get("environment", {}).get("wind_audio", 0.0)), float(player.zone_effects.get("sound", 0.0)))
-	if wind > 0.0 and not zone_wind.playing:
+		wind = maxf(wind, maxf(float(terrain.map.get("environment", {}).get("wind_audio", 0.0)), float(player.zone_effects.get("sound", 0.0))))
+	if wind > 0.025 and not zone_wind.playing:
 		zone_wind.play()
-	zone_wind.volume_db = lerpf(zone_wind.volume_db, -60.0 if wind == 0.0 else -23.0 + wind * 4.0, 1.0 - exp(-5.0 * delta))
-	if wind == 0.0 and zone_wind.playing and zone_wind.volume_db < -55.0:
+	zone_wind.volume_db = lerpf(zone_wind.volume_db, lerpf(-60.0, -19.0, clampf(wind, 0.0, 1.0)), 1.0 - exp(-5.0 * delta))
+	if wind <= 0.025 and zone_wind.playing and zone_wind.volume_db < -55.0:
 		zone_wind.stop()
 	_update_effects(delta)
 	stats_hud.visible = not workshop.active and not pause_menu.coat_editor.active and not entry_menu.visible

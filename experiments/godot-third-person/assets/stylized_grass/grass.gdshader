@@ -8,6 +8,7 @@ uniform vec3 color : source_color = vec3(0.31, 0.45, 0.15);
 uniform vec3 color2 : source_color = vec3(0.63, 0.74, 0.33);
 uniform sampler2D noise : filter_linear, repeat_enable;
 uniform float noiseScale = 20.0;
+global uniform vec3 weather_wind;
 uniform float wind = 0.45;
 uniform float grass_height = 0.5;
 uniform float grass_density = 1.0;
@@ -71,7 +72,7 @@ void vertex() {
 	VERTEX.y *= height_scale;
 	float height = max(VERTEX.y, 0.0);
 	float sway = sin(TIME * (1.5 + wind * 0.6) + root.x * 0.31 + root.z * 0.26);
-	VERTEX.x += height * height * sway * wind * 0.09;
+	VERTEX.xz += height * height * weather_wind.xz * (0.12 + sway * 0.16) * (0.8 + wind);
 	vec3 push = vec3(0.0);
 	float nearest = 0.0;
 	for (int i = 0; i < contact_count; i++) {

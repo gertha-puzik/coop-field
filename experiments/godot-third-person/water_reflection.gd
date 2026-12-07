@@ -25,7 +25,7 @@ func _ready() -> void:
 	camera.make_current()
 	ripples.resize(MAX_RIPPLES)
 
-func update_water(terrain: Node3D, player: Node3D, source: Camera3D, raining: bool, editor: bool, delta: float, reflections_allowed := true, ambient_energy := 0.45) -> void:
+func update_water(terrain: Node3D, player: Node3D, source: Camera3D, raining: bool, editor: bool, delta: float, reflections_allowed := true, ambient_energy := 0.45, precipitation := 0.65) -> void:
 	if target != terrain:
 		target = terrain
 		ripples.fill(Vector4(0.0, 0.0, 0.0, RIPPLE_LIFETIME))
@@ -35,6 +35,7 @@ func update_water(terrain: Node3D, player: Node3D, source: Camera3D, raining: bo
 		return
 	var water: ShaderMaterial = terrain.pond_material
 	water.set_shader_parameter("rain_ripples", raining)
+	water.set_shader_parameter("weather_rain", clampf(precipitation, 0.0, 1.0))
 	water.set_shader_parameter("water_scene_light", clampf(ambient_energy * 1.6, 0.23, 1.0))
 	for index in MAX_RIPPLES:
 		ripples[index].w = minf(RIPPLE_LIFETIME, ripples[index].w + delta)

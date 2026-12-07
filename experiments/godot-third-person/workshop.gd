@@ -1,5 +1,7 @@
 extends CanvasLayer
 
+signal weather_test(lightning: bool)
+
 signal environment_changed(style: Dictionary, restart_clock: bool)
 signal layout_changed(layout: Dictionary)
 signal editing_changed(enabled: bool)
@@ -631,7 +633,7 @@ func _environment_choices() -> void:
 	_style_picker("grass", "Трава", ["Объёмная", "Объёмная + Grass Shader из архива"])
 	_style_picker("water", "Вода", ["Простая", "Renka · лесная вода"])
 	_style_picker("water_reflection", "Отражения воды", ["Упрощённые", "Зеркальные · 512", "Зеркальные · 1024"])
-	_style_picker("weather", "Погода сейчас", ["Солнечно", "Облачно", "Дождь"])
+	_style_picker("weather", "Погода сейчас", ["Солнечно", "Облачно", "Дождь", "Ветрено", "Гроза"])
 	_style_picker("rain", "Эффект дождя", ["Обычный дождь", "Emberset · дождь"])
 	_style_picker("phase", "Время суток сейчас", ["Утро", "День", "Вечер", "Ночь"])
 	_style_picker("sky", "Оформление неба", ["Обычное небо", "Объёмное небо · SourceCode"])
@@ -641,6 +643,8 @@ func _environment_choices() -> void:
 		dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 		dialog.filters = PackedStringArray(["*.zip ; Архив окружения"])
 		dialog.popup_centered_ratio(0.68))
+	_button(environment_panel, "Тест порыва ветра", func() -> void: weather_test.emit(false))
+	_button(environment_panel, "Тест молнии", func() -> void: weather_test.emit(true))
 	environment_tools.build(self, environment_panel)
 	_sync_environment()
 

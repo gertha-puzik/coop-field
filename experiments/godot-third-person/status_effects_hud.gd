@@ -17,7 +17,7 @@ var notifications: Array[Dictionary] = []
 var wet_meter := ProgressBar.new()
 var notice := Label.new()
 var notice_frame := PanelContainer.new()
-var rail := HBoxContainer.new()
+var rail := GridContainer.new()
 var notice_until := 0
 
 func build(effects) -> void:
@@ -26,7 +26,10 @@ func build(effects) -> void:
 	theme = Olive.create()
 	add_child(rail)
 	rail.position = Vector2(10, -43)
-	rail.add_theme_constant_override("separation", 8)
+	rail.columns = 5
+	rail.add_theme_constant_override("h_separation", 5)
+	rail.add_theme_constant_override("v_separation", 4)
+	rail.resized.connect(func() -> void: rail.position.y = 18.0 - rail.size.y)
 	rail.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(notice_frame)
 	notice_frame.position = Vector2(10, -88)
@@ -50,7 +53,7 @@ func build(effects) -> void:
 		icon.pressed.connect(func() -> void:
 			pinned = "" if pinned == id else id
 			hovered = "")
-		icon.custom_minimum_size = Vector2(48, 38)
+		icon.custom_minimum_size = Vector2(42, 38)
 		icon.icon = ICON[id]
 		icon.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		icon.add_theme_color_override("icon_normal_color", FRAME[id])
@@ -85,8 +88,8 @@ func build(effects) -> void:
 	popup.hide()
 
 func refresh() -> void:
-	if ordering != status.rules.order:
-		ordering = status.rules.order.duplicate()
+	if ordering != status.ordered_ids():
+		ordering = status.ordered_ids()
 		for i in ordering.size():
 			rail.move_child(icons[ordering[i]].get_parent(), i)
 	for id in ordering:
@@ -100,7 +103,9 @@ func refresh() -> void:
 		if not active:
 			continue
 		var value: Label = labels[id]
-		value.text = {"wet": "%d%%" % ceili(status.wet), "trail": "+%s%%" % status.rules.trailSpeed, "shelter": "", "nugget": status.clock_text(status.remaining())}[id]
+		value.text = {"wet": "%d%%" % ceili(status.wet), "trail": "+%s%%" % status.rules.trailSpeed, "shelter": "", "nugget": status.clock_text(status.remaining()),
+			"tailwind": "%+.1f%%" % status.wind_modifier, "headwind": "%+.1f%%" % status.wind_modifier,
+			"wind_dry": "+%s%%" % status.wind_dry, "storm": "−%s" % snappedf(status.weather_comfort, 0.01)}[id]
 		badges[id].visible = not value.text.is_empty()
 	wet_meter.value = status.wet
 	var now := Time.get_ticks_msec()
@@ -109,6 +114,8 @@ func refresh() -> void:
 		notice.text = message.text
 		notice_frame.add_theme_stylebox_override("panel", Olive.box(Color("#303322ef"), FRAME[message.id], 9, 7))
 		notice_until = now + 3000
+	rail.reset_size()
+	notice_frame.position.y = rail.position.y - 41.0
 	_refresh_popup()
 	notice_frame.visible = now < notice_until and not popup.visible
 

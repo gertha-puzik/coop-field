@@ -1,14 +1,15 @@
 extends Control
 
 const DIAL := preload("res://assets/weather-dial.svg")
-const LABELS := ["Солнечно", "Облачно", "Дождь"]
-const ICONS := ["☀", "☁", "🌧"]
+const LABELS := ["Солнечно", "Облачно", "Дождь", "Ветрено", "Гроза"]
+const ICONS := ["☀", "☁", "🌧", "≋", "ϟ"]
 const CENTER := Vector2(76, 66)
 
 var atmosphere: Node3D
 var place := Label.new()
 var condition := Label.new()
 var icon := Label.new()
+var wind_text := Label.new()
 var _weather := -1
 
 func _ready() -> void:
@@ -25,6 +26,8 @@ func _ready() -> void:
 	_plate(Vector2(95, 84), Vector2(47, 47), 24, icon, Color("#515532"))
 	icon.add_theme_font_size_override("font_size", 23)
 	place.add_theme_font_size_override("font_size", 13)
+	_plate(Vector2(155, 137), Vector2(175, 24), 12, wind_text, Color("#383c22"))
+	wind_text.add_theme_font_size_override("font_size", 12)
 
 func _plate(at: Vector2, extent: Vector2, radius: int, label: Label, color: Color) -> void:
 	var panel := Panel.new()
@@ -49,6 +52,10 @@ func _process(_delta: float) -> void:
 		_weather = atmosphere.weather
 		condition.text = LABELS[_weather]
 		icon.text = ICONS[_weather]
+	var wind = atmosphere.wind
+	var names := ["С", "СВ", "В", "ЮВ", "Ю", "ЮЗ", "З", "СЗ"]
+	var heading := posmod(roundi(rad_to_deg(wind.breeze.angle()) / 45.0) + 2, 8)
+	wind_text.text = "Ветер → %s · %d%%" % [names[heading], roundi(wind.strength * 100)]
 	queue_redraw()
 
 func _draw() -> void:

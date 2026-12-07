@@ -105,7 +105,11 @@ func _model(id: String, terrain: Node3D, heights: Dictionary) -> Array:
 		var inverse := model.global_transform.affine_inverse()
 		for part: MeshInstance3D in parts:
 			if part.mesh:
-				pieces.append({"mesh": part.mesh, "material": part.material_override,
+				var material := part.material_override
+				if part.mesh.get_surface_count() == 1 and Kit.MODELS[id] != "Грибы":
+					preload("res://weather_foliage.gd").apply(part, 0.22)
+					material = part.get_active_material(0)
+				pieces.append({"mesh": part.mesh, "material": material,
 					"transform": normalize * inverse * part.global_transform})
 	terrain.remove_child(model)
 	model.free()

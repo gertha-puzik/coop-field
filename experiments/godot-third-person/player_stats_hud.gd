@@ -196,9 +196,8 @@ func _update_details(online: bool, ready: bool, energy: float, maximum: float) -
 	page.energy_meter.value = energy
 	page.set_comfort(_effective_comfort(online))
 	if not ready:
-		page.recovery_state.text = "Загрузка с сервера…"
-		page.prognosis.text = ""
-		page.recovery_breakdown.text = ""
+		page.full_recovery.text = "…"
+		page.comfort_bonus.text = "…"
 		page.render_effects(1.0)
 		return
 	var rules: Dictionary = online_stats.get("rules", {})
@@ -209,25 +208,10 @@ func _update_details(online: bool, ready: bool, energy: float, maximum: float) -
 	var player = room.player
 	var rest_rate := maxf(float(player.zone_effects.get("rest", 0.0)), float(player.zone_effects.get("shelter_energy", 0.0)))
 	var resting: bool = rest_rate > 0.0 and not player.swimming and player.is_on_floor() and Vector2(player.velocity.x, player.velocity.z).length() < 0.03
-	var passive := bool(online_stats.get("recovering", false)) if online else stats.recovering
-	var drain: Dictionary = player.water_rules.values if player.water_rules else {}
-	var draining: bool = player.running or (player.water_depth >= int(drain.get("drainDepth", 3)) and float(drain.get("drainEnergy", 3.0)) > 0.0)
-	if energy >= maximum and not draining:
-		page.recovery_state.text = "Энергия полностью восстановлена"
-		page.prognosis.text = ""
-	elif draining:
-		page.recovery_state.text = "Энергия расходуется · " + ("бег" if player.running else "глубокая вода")
-		page.prognosis.text = ""
-	elif resting or passive:
-		var current_rate := (rate if passive else 0.0) + (rest_rate * stats.recovery_factor if resting else 0.0)
-		page.recovery_state.text = "Восстановление"
-		page.prognosis.text = "До полной энергии ≈ " + status.clock_text((maximum - energy) / current_rate) if current_rate > 0.0 else "Текущие эффекты блокируют восстановление"
-	else:
-		page.recovery_state.text = "Восстановление приостановлено"
-		page.prognosis.text = "Начнётся при отдыхе или в AFK."
-	page.recovery_breakdown.text = "База: 1 ед. / %s сек. · комфорт +%s%%
-Итого: %s" % [
-		_format(base), _format(bonus), ("1 ед. / %s сек." % _format(1.0 / rate)) if rate > 0.0 else "восстановление заблокировано"]
+	var recovery_rate := rate + (rest_rate * stats.recovery_factor if resting else 0.0)
+	page.full_recovery.text = "Готово" if energy >= maximum else (status.clock_text((maximum - energy) / recovery_rate) if recovery_rate > 0.0 else "—")
+	page.full_recovery.tooltip_text = "Оценка при отдыхе и текущих эффектах"
+	page.comfort_bonus.text = "+%s%%" % _format(bonus)
 	page.mechanics.text = "Прыжок −%s ед. · переход между локациями −%s ед.
 Бег −%s ед. за %s сек.
 Комфорт выше %s%% снижается на %s п. п. за %s мин." % [
@@ -288,7 +272,7 @@ func _place_details() -> void:
 	var height := clampf(available.y - 268.0, 240.0, 485.0)
 	details_page.size = Vector2(width, height)
 	details_page.set_deferred("size", Vector2(width, height))
-	details_page.position = Vector2(size.x - width, details_button.position.y - height - 103.0)
+	details_page.position = Vector2(size.x - width, details_button.position.y - height - 162.0)
 
 func set_details_open(open: bool) -> void:
 	if opening and opening.is_valid():

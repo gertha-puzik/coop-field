@@ -10,6 +10,7 @@ uniform float reflection_height = 0.0;
 uniform float reflection_wave_distortion : hint_range(0.0, 1.0, 0.01) = 0.15;
 uniform float reflection_blur : hint_range(0.0, 1.0, 0.01) = 0.19;
 uniform bool rain_ripples = false;
+uniform float weather_rain = 0.65;
 uniform float water_scene_light = 0.72;
 uniform vec4 player_ripples[8];
 
@@ -138,12 +139,13 @@ void vertex() {
 
 void fragment() {
 	// 1. Normais de superfície em duas camadas cruzadas
-	vec2 uv_offset1 = UV * wave_scale + TIME * wave_speed;
+	vec2 weather_drift = weather_wind.xz * 0.012;
+	vec2 uv_offset1 = UV * wave_scale + TIME * (wave_speed + weather_drift);
 	vec2 uv_offset2 = UV * (wave_scale * 1.35) - TIME * (wave_speed * 0.75) + vec2(0.37, 0.61);
 	vec3 n1 = texture(wave_noise_texture, uv_offset1).rgb;
 	vec3 n2 = texture(wave_noise_texture, uv_offset2).rgb;
 	vec3 blended_normal_map = normalize(mix(n1, n2, 0.5));
-	vec2 normal_distortion = (blended_normal_map.xy * 2.0 - 1.0) * normal_strength;
+	vec2 normal_distortion = (blended_normal_map.xy * 2.0 - 1.0) * normal_strength * (1.0 + length(weather_wind) * 0.5);
 
 	// 2. Posição 3D da superfície da água e do fundo REAL (sem distorção)
 	float raw_depth_unrefracted = textureLod(depth_texture, SCREEN_UV, 0.0).r;
@@ -166,7 +168,7 @@ void fragment() {
 	vec2 rain_wake = vec2(0.0);
 	float rain_crest = 0.0;
 	if (rain_ripples) {
-		vec2 grid = surface_world_pos.xz * 2.2;
+		vec2 grid = surface_world_pos.xz * mix(1.9, 3.3, weather_rain);
 		vec2 seed = hash2(floor(grid));
 		float age = fract(TIME * (1.5 + seed.x * 0.35) + seed.y);
 		vec2 drop = fract(grid) - (vec2(0.33) + seed * 0.34);
@@ -282,7 +284,7 @@ void fragment() {
 	final_water_color += vec3(0.035, 0.046, 0.041) * wake_crest * (0.42 + 0.58 * water_scene_light);
 	// Impacts remain visible even when the surface reflects little light, or
 	// when the normal distortion is damped in deep water.
-	final_water_color += vec3(0.075, 0.092, 0.104) * rain_crest * (0.64 + 0.36 * water_scene_light);
+	final_water_color += vec3(0.075, 0.092, 0.104) * mix(0.0, 1.5, weather_rain) * rain_crest * (0.64 + 0.36 * water_scene_light);
 	final_water_color += vec3(length(wake + rain_wake) * 0.03 * water_scene_light);
 	vec3 result = mix(final_water_color, foam_color.rgb * water_scene_light, foam_mask);
 	// The scene capture and the underwater buffer are already lit.

@@ -20,9 +20,8 @@ var energy_meter: ProgressBar
 var comfort_meter: Control
 var comfort_value := 0.0
 var comfort_gradient := GradientTexture2D.new()
-var recovery_state: Label
-var prognosis: Label
-var recovery_breakdown: Label
+var full_recovery: Label
+var comfort_bonus: Label
 var summary: Label
 var history: Label
 var mechanics: Label
@@ -81,10 +80,10 @@ func build(effects, close: Callable) -> void:
 	ramp.offsets = PackedFloat32Array([0, 0.5, 1])
 	comfort_gradient.gradient = ramp
 	comfort_meter.draw.connect(_draw_comfort)
-	var forecast := _tile(pages[0], "Прогноз восстановления")
-	recovery_state = _label(forecast, "", 15, POSITIVE)
-	prognosis = _label(forecast, "", 15, TEXT)
-	recovery_breakdown = _label(forecast, "", 13, TEXT)
+	_label(energy, "До полного восстановления", 13, POSITIVE)
+	full_recovery = _label(energy, "", 18, GOLD)
+	_label(comfort, "Бонус восстановления", 13, POSITIVE)
+	comfort_bonus = _label(comfort, "", 18, GOLD)
 	var help := Button.new()
 	help.text = "Как работают характеристики ▾"
 	help.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -152,8 +151,8 @@ func _draw_comfort() -> void:
 func render_effects(recovery: float) -> void:
 	summary.text = "Восстановление энергии  %+.0f%%\nСкорость от эффектов  %+.0f%%" % [(recovery - 1.0) * 100.0, status.modifier()]
 	var count := 0
-	for i in status.rules.order.size():
-		var id: String = status.rules.order[i]
+	for i in status.ordered_ids().size():
+		var id: String = status.ordered_ids()[i]
 		var card: PanelContainer = effect_cards[id]
 		if card.get_index() != i + 1:
 			card.get_parent().move_child(card, i + 1)

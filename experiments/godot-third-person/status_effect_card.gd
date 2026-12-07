@@ -1,12 +1,16 @@
 extends PanelContainer
 
 const Olive := preload("res://olive_theme.gd")
-const FRAME := {"wet": Color("#c6a685"), "trail": Color("#a4b07e"), "nugget": Color("#a4b07e"), "shelter": Color("#d4cb8c")}
+const FRAME := {"wet": Color("#c6a685"), "trail": Color("#a4b07e"), "nugget": Color("#a4b07e"), "shelter": Color("#d4cb8c"), "tailwind": Color("#a4b07e"), "headwind": Color("#c6a685"), "wind_dry": Color("#a4b07e"), "storm": Color("#c6a685")}
 const ICON := {
 	"wet": preload("res://assets/status-wet.svg"),
 	"trail": preload("res://assets/status-trail.svg"),
 	"nugget": preload("res://assets/status-nugget.svg"),
 	"shelter": preload("res://assets/status-shelter.svg"),
+	"tailwind": preload("res://assets/status-tailwind.svg"),
+	"headwind": preload("res://assets/status-headwind.svg"),
+	"wind_dry": preload("res://assets/status-wind-dry.svg"),
+	"storm": preload("res://assets/status-storm.svg"),
 }
 
 var title := Label.new()
@@ -56,7 +60,7 @@ func render(id: String, status) -> void:
 	if effect != id:
 		effect = id
 		var color: Color = FRAME[id]
-		add_theme_stylebox_override("panel", Olive.box(Color("#33291f") if id == "wet" else Color("#343922"), color, 11, 12))
+		add_theme_stylebox_override("panel", Olive.box(Color("#33291f") if id in ["wet", "headwind", "storm"] else Color("#343922"), color, 11, 12))
 		picture.texture = ICON[id]
 		picture.modulate = color
 		modifiers.add_theme_color_override("font_color", color.lightened(0.18))

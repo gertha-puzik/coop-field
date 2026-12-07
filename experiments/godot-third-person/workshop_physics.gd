@@ -31,6 +31,12 @@ static func clean_zone(raw: Variant) -> Dictionary:
 			return {}
 		result[key] = clampf(float(value), 0.2, 56.0) if key != "strength" else clampf(float(value), -3.0, 3.0)
 	if result.type == "shelter":
+		for property in ["rain_cover", "wind_cover", "weather_audio"]:
+			var protection: Variant = raw.get(property, 1.0)
+			if not (protection is float or protection is int) or not is_finite(float(protection)):
+				return {}
+			result[property] = clampf(float(protection), 0.0, 1.0)
+		result.can_dry = bool(raw.get("can_dry", true))
 		for key in ["energy_rate", "comfort_rate"]:
 			var value: Variant = raw.get(key, 0.0)
 			if not (value is float or value is int) or not is_finite(float(value)):

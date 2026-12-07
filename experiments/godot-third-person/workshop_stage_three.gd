@@ -15,6 +15,10 @@ var collision := OptionButton.new()
 var jump := CheckButton.new()
 var shadow := CheckButton.new()
 var shelter := CheckButton.new()
+var rain_cover := SpinBox.new()
+var wind_cover := SpinBox.new()
+var audio_cover := SpinBox.new()
+var can_dry := CheckButton.new()
 var zone_controls := VBoxContainer.new()
 var zone_kind := OptionButton.new()
 var zone_effect_label: Label
@@ -67,6 +71,12 @@ func build(host: CanvasLayer, properties: VBoxContainer, panel: VBoxContainer) -
 	zone_controls.add_child(shelter_effects)
 	editor._number(shelter_effects, "Энергия в покое, ед./с", shelter_energy, 0.0, 3.0, 0.1, 0.0)
 	editor._number(shelter_effects, "Комфорт, п. п./с", shelter_comfort, -3.0, 3.0, 0.1, 0.0)
+	editor._number(shelter_effects, "Защита от дождя, %", rain_cover, 0.0, 100.0, 1.0, 100.0)
+	editor._number(shelter_effects, "Защита от ветра, %", wind_cover, 0.0, 100.0, 1.0, 100.0)
+	editor._number(shelter_effects, "Приглушение непогоды, %", audio_cover, 0.0, 100.0, 1.0, 100.0)
+	can_dry.text = "В укрытии можно высохнуть"
+	can_dry.button_pressed = true
+	shelter_effects.add_child(can_dry)
 	_sync_zone_effects()
 	editor._button(zone_controls, "Применить к выбранной зоне", _save_zone)
 	zone_controls.hide()
@@ -105,6 +115,10 @@ func sync() -> void:
 			dimensions[i].set_value_no_signal(zone[["width", "height", "length", "strength"][i]])
 		shelter_energy.set_value_no_signal(zone.get("energy_rate", 0.0))
 		shelter_comfort.set_value_no_signal(zone.get("comfort_rate", 0.0))
+		rain_cover.set_value_no_signal(float(zone.rain_cover) * 100.0 if zone.has("rain_cover") else 100.0)
+		wind_cover.set_value_no_signal(float(zone.wind_cover) * 100.0 if zone.has("wind_cover") else 100.0)
+		audio_cover.set_value_no_signal(float(zone.weather_audio) * 100.0 if zone.has("weather_audio") else 100.0)
+		can_dry.set_pressed_no_signal(bool(zone.get("can_dry", true)))
 	_sync_zone_effects()
 	if not model_controls.visible:
 		return
@@ -150,6 +164,10 @@ func zone_settings() -> Dictionary:
 	if settings.type == "shelter":
 		settings.energy_rate = shelter_energy.value
 		settings.comfort_rate = shelter_comfort.value
+		settings.rain_cover = rain_cover.value / 100.0
+		settings.wind_cover = wind_cover.value / 100.0
+		settings.weather_audio = audio_cover.value / 100.0
+		settings.can_dry = can_dry.button_pressed
 	return settings
 
 func add_zone(point: Vector2) -> void:
