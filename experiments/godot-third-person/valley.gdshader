@@ -6,6 +6,8 @@ render_mode cull_disabled;
 #include "res://reflection_clip.gdshaderinc"
 
 uniform bool riverbed_shading = false;
+uniform bool firefly_glow = false;
+uniform vec4 firefly_spots[4];
 varying vec3 ground_world;
 
 uniform bool painted;
@@ -108,6 +110,17 @@ void fragment() {
 		shore_wetness *= (1.0 - smoothstep(crest + 0.014, crest + 0.08, height_over_water));
 		shore_wetness *= smoothstep(-0.12, -0.015, height_over_water);
 		ALBEDO *= mix(1.0, 0.65, shore_wetness);
+	}
+	if (firefly_glow) {
+		float glow = 0.0;
+		for (int i = 0; i < 4; i++) {
+			vec4 spot = firefly_spots[i];
+			vec3 offset = ground_world - spot.xyz;
+			offset.y *= 2.0;
+			float falloff = max(0.0, 1.0 - dot(offset, offset) / 5.3);
+			glow += falloff * falloff * spot.w;
+		}
+		EMISSION = vec3(0.031, 0.037, 0.012) * min(glow, 1.0);
 	}
 	ROUGHNESS = mix(0.95, 0.41, shore_wetness);
 }

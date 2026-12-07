@@ -1,96 +1,96 @@
 extends Node3D
-## A small reusable pool, with one unshadowed light per visible swarm.
+## Stable nearby swarms with GPU-animated sprites and ground-only light.
 
 const MAX_SWARMS := 4
 const DOTS := 7
 const GOLD := Color("#e9f081")
 const VIEW_DISTANCE := 24.0
+const FADE_SECONDS := 0.5
 
-var swarms: Array[Node3D] = []
-var lights: Array[OmniLight3D] = []
-var dots: Array[MultiMesh] = []
-var halos: Array[MultiMesh] = []
-var elapsed := 0.0
-var sample_in := 0.0
+var swarms: Array[MultiMeshInstance3D] = []
+var strengths := PackedFloat32Array()
 var anchors := PackedVector3Array()
+var ground_spots := PackedVector4Array()
+var sample_in := 0.0
+var nearby := PackedVector3Array()
 var previous_terrain: Node3D
 
 func _ready() -> void:
-	var core := SphereMesh.new()
-	core.radius = 0.028
-	core.height = 0.056
-	core.radial_segments = 6
-	core.rings = 3
-	var glow := StandardMaterial3D.new()
-	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	glow.albedo_color = GOLD
-	glow.vertex_color_use_as_albedo = true
-	core.material = glow
-	var halo := QuadMesh.new()
-	halo.size = Vector2(0.34, 0.34)
-	var haze := ShaderMaterial.new()
-	haze.shader = preload("res://firefly_halo.gdshader")
-	halo.material = haze
-	for index in MAX_SWARMS:
-		var swarm := Node3D.new()
-		add_child(swarm)
-		swarms.append(swarm)
-		swarm.hide()
-		dots.append(_particles(swarm, core))
-		halos.append(_particles(swarm, halo))
-		var light := OmniLight3D.new()
-		light.light_color = GOLD
-		light.omni_range = 2.5
-		light.omni_attenuation = 1.65
-		light.position.y = 0.75
-		swarm.add_child(light)
-		lights.append(light)
-
-func _particles(swarm: Node3D, mesh: Mesh) -> MultiMesh:
-	var body := MultiMeshInstance3D.new()
-	body.layers = 1 << 19
-	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.25, 0.25)
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
-	batch.use_colors = true
-	batch.mesh = mesh
+	batch.mesh = quad
 	batch.instance_count = DOTS
-	batch.custom_aabb = AABB(Vector3(-1.7, 0.0, -1.7), Vector3(3.4, 1.8, 3.4))
-	body.multimesh = batch
-	swarm.add_child(body)
-	return batch
+	batch.custom_aabb = AABB(Vector3(-1.5, 0.0, -1.5), Vector3(3.0, 1.55, 3.0))
+	for dot in DOTS:
+		batch.set_instance_transform(dot, Transform3D.IDENTITY)
+	for index in MAX_SWARMS:
+		var swarm := MultiMeshInstance3D.new()
+		swarm.layers = 1 << 19
+		swarm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		swarm.multimesh = batch
+		var material := ShaderMaterial.new()
+		material.shader = preload("res://firefly_halo.gdshader")
+		swarm.material_override = material
+		add_child(swarm)
+		swarm.hide()
+		swarms.append(swarm)
+	anchors.resize(MAX_SWARMS)
+	anchors.fill(Vector3.INF)
+	strengths.resize(MAX_SWARMS)
+	ground_spots.resize(MAX_SWARMS)
 
 func update_swarms(terrain: Node3D, viewer: Vector3, night: float, delta: float) -> void:
-	elapsed += delta
-	sample_in -= delta
-	if terrain == null or night < 0.025:
-		for swarm in swarms:
-			swarm.hide()
-		previous_terrain = null
-		return
-	if terrain != previous_terrain or sample_in <= 0.0:
+	if terrain != previous_terrain:
+		anchors.fill(Vector3.INF)
+		strengths.fill(0.0)
+		nearby.clear()
+		sample_in = 0.0
 		previous_terrain = terrain
+	sample_in -= delta
+	if not is_instance_valid(terrain) or night <= 0.01:
+		nearby.clear()
+		sample_in = 0.0
+	elif sample_in <= 0.0:
 		sample_in = 0.3
-		anchors = _nearby(terrain, viewer)
+		nearby = _nearby(terrain, viewer)
+	# Existing positions keep their slots when the distance ranking changes.
+	# A replacement can only take the slot after its previous occupant fades.
 	for index in MAX_SWARMS:
-		var swarm := swarms[index]
-		swarm.visible = index < anchors.size()
-		if not swarm.visible:
+		var at := anchors[index]
+		var goal := 0.0
+		if nearby.has(at):
+			goal = night * (1.0 - smoothstep(15.0, VIEW_DISTANCE, viewer.distance_to(at)))
+		var strength := move_toward(strengths[index], goal, delta / FADE_SECONDS)
+		strengths[index] = strength
+		if strength <= 0.0 and not nearby.has(at):
+			anchors[index] = Vector3.INF
+	for at in nearby:
+		if anchors.has(at):
 			continue
-		swarm.global_position = anchors[index]
-		var phase := fposmod(anchors[index].x * 4.7 + anchors[index].z * 8.3, TAU)
-		var strength := night * (1.0 - smoothstep(15.0, VIEW_DISTANCE, viewer.distance_to(anchors[index])))
-		lights[index].light_energy = strength * (0.17 + 0.05 * sin(elapsed * 1.8 + phase))
-		for dot in DOTS:
-			var t := elapsed + dot * 1.73 + phase
-			var radius := 0.42 + dot * 0.13
-			var flutter := Vector3(cos(t * 0.77) * radius, 0.5 + 0.27 * sin(t * 1.15) + dot * 0.085, sin(t * 0.6) * radius)
-			var pulse := strength * smoothstep(-0.45, 0.95, sin(t * (1.2 + dot * 0.13)))
-			var scale := Basis.from_scale(Vector3.ONE * maxf(0.001, sqrt(pulse)))
-			dots[index].set_instance_transform(dot, Transform3D(scale, flutter))
-			dots[index].set_instance_color(dot, Color(pulse, pulse, pulse))
-			halos[index].set_instance_transform(dot, Transform3D(Basis.IDENTITY, flutter))
-			halos[index].set_instance_color(dot, Color(pulse, pulse, pulse))
+		var slot := anchors.find(Vector3.INF)
+		if slot == -1:
+			break
+		anchors[slot] = at
+	for index in MAX_SWARMS:
+		var at := anchors[index]
+		var strength := strengths[index]
+		var swarm := swarms[index]
+		swarm.visible = strength > 0.001
+		if swarm.visible:
+			swarm.global_position = at
+			swarm.material_override.set_shader_parameter("strength", strength)
+			ground_spots[index] = Vector4(at.x, at.y, at.z, strength)
+		else:
+			ground_spots[index] = Vector4.ZERO
+	if is_instance_valid(terrain) and terrain._ground_material:
+		var ground: ShaderMaterial = terrain._ground_material
+		var glowing := strengths.count(0.0) != MAX_SWARMS
+		if glowing:
+			ground.set_shader_parameter("firefly_spots", ground_spots)
+		if ground.get_shader_parameter("firefly_glow") != glowing:
+			ground.set_shader_parameter("firefly_glow", glowing)
 
 func _nearby(terrain: Node3D, viewer: Vector3) -> PackedVector3Array:
 	var points: Array[Vector3] = []
@@ -109,7 +109,9 @@ func _nearby(terrain: Node3D, viewer: Vector3) -> PackedVector3Array:
 					if viewer.distance_squared_to(position) < VIEW_DISTANCE * VIEW_DISTANCE:
 						points.append(position)
 	points.sort_custom(func(a: Vector3, b: Vector3) -> bool:
-		return viewer.distance_squared_to(a) < viewer.distance_squared_to(b))
+		var distance_a := viewer.distance_to(a) - (1.5 if anchors.has(a) else 0.0)
+		var distance_b := viewer.distance_to(b) - (1.5 if anchors.has(b) else 0.0)
+		return distance_a < distance_b)
 	points.resize(mini(MAX_SWARMS, points.size()))
 	return PackedVector3Array(points)
 

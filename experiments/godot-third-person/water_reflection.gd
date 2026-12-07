@@ -2,7 +2,7 @@ extends Node
 
 const OMIT_LAYERS := (1 << 18) | (1 << 19)
 const REFRESH_INTERVAL := 1.0 / 15.0
-const RIPPLE_LIFETIME := 1.6
+const RIPPLE_LIFETIME := 0.95
 const MAX_RIPPLES := 8
 
 var viewport := SubViewport.new()
@@ -40,7 +40,7 @@ func update_water(terrain: Node3D, player: Node3D, source: Camera3D, raining: bo
 		ripples[index].w = minf(RIPPLE_LIFETIME, ripples[index].w + delta)
 	if player.water_depth > 0 and not editor:
 		var at := Vector2(player.global_position.x, player.global_position.z)
-		if at.distance_to(last_step) >= 0.24:
+		if at.distance_to(last_step) >= 0.34:
 			var height: float = terrain.water_height(at / terrain.CELL)
 			ripples.remove_at(MAX_RIPPLES - 1)
 			ripples.insert(0, Vector4(at.x, at.y, height, 0.0))

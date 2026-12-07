@@ -154,13 +154,13 @@ void fragment() {
 	float wake_crest = 0.0;
 	for (int i = 0; i < 8; i++) {
 		vec4 ripple = player_ripples[i];
-		if (ripple.w < 1.6 && abs(ripple.z - still_water_height) < 0.13) {
+		if (ripple.w < 0.95 && abs(ripple.z - still_water_height) < 0.13) {
 			vec2 offset = surface_world_pos.xz - ripple.xy;
-			float distance_to_ring = length(offset) - ripple.w * 1.18;
-			float fade = (1.0 - smoothstep(0.12, 1.6, ripple.w)) * smoothstep(0.0, 0.12, ripple.w);
+			float distance_to_ring = length(offset) - ripple.w * 0.68;
+			float fade = (1.0 - smoothstep(0.08, 0.95, ripple.w)) * smoothstep(0.0, 0.14, ripple.w);
 			float softness = clamp(fwidth(length(offset)), 0.015, 0.06);
-			wake_crest = max(wake_crest, (1.0 - smoothstep(0.02, 0.085 + softness, abs(distance_to_ring))) * fade);
-			wake += ring_gradient(offset, ripple.w * 1.18, fade * 0.65);
+			wake_crest = max(wake_crest, (1.0 - smoothstep(0.005, 0.045 + softness * 0.6, abs(distance_to_ring))) * fade);
+			wake += ring_gradient(offset, ripple.w * 0.68, fade * 0.24);
 		}
 	}
 	vec2 rain_wake = vec2(0.0);
@@ -263,7 +263,7 @@ void fragment() {
 		reflection_uv += contact_fade * (
 			(normal_distortion - wake) * (rain_ripples ? 0.021 : 0.009) * mix(1.0, 0.04, deep_basin) +
 			reflected_ripple * reflection_wave_distortion * (rain_ripples ? 0.028 : 0.019) * mix(1.0, 0.04, deep_basin) +
-			wake * 0.018
+			wake * 0.012
 		);
 		float edge = min(min(reflection_uv.x, reflection_uv.y), 1.0 - max(reflection_uv.x, reflection_uv.y));
 		if (clip.w > 0.0 && edge > 0.0) {
@@ -271,7 +271,7 @@ void fragment() {
 			final_water_color = mix(final_water_color, reflection, (0.13 + fresnel * 0.53) * smoothstep(0.0, 0.06, edge));
 		}
 	}
-	final_water_color += vec3(0.10, 0.14, 0.12) * wake_crest * (0.42 + 0.58 * water_scene_light);
+	final_water_color += vec3(0.035, 0.046, 0.041) * wake_crest * (0.42 + 0.58 * water_scene_light);
 	final_water_color += vec3(length(wake + rain_wake) * 0.03 * water_scene_light);
 	vec3 result = mix(final_water_color, foam_color.rgb * water_scene_light, foam_mask);
 	// The scene capture and the underwater buffer are already lit.
