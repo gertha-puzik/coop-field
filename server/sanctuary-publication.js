@@ -37,6 +37,7 @@ function validate(map) {
     ["elev", 1, value => number(value, 0, 6)],
     ["water", 1, value => number(value, 0, 6)],
     ["paths", 1, value => typeof value === "boolean" || typeof value === "string" || typeof value === "number"],
+    ["trail_samples", 5, value => value === true],
     ["water_detail", 5, value => Number.isInteger(value) && number(value, 0, 4)],
     ["height_samples", 5, value => number(value, -12, 12)],
     ["grass_samples", 5, value => Array.isArray(value) && value.length === 6 &&
@@ -95,7 +96,7 @@ export function publishSanctuary(raw) {
   if (!validate(raw)) return null;
   // Only editor fields are published. Derived room metadata stays server-owned.
   const fields = ["cols", "rows", "spawns", "objects", "zones", "elev", "water", "water_detail", "height_samples",
-    "surface_samples", "grass_samples", "grass_erase_samples", "pond_levels", "paths", "environment", "physics_models", "editor_layers", "auto_stone", "bare"];
+    "surface_samples", "grass_samples", "grass_erase_samples", "pond_levels", "trail_samples", "paths", "environment", "physics_models", "editor_layers", "auto_stone", "bare"];
   const layout = Object.fromEntries(fields.filter(key => Object.hasOwn(raw, key)).map(key => [key, raw[key]]));
   layout.zones = [{ c0: 0, c1: layout.cols - 1, r0: 0, r1: layout.rows - 1, kind: "green" }];
   layout.bare = true;
