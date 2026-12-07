@@ -163,13 +163,14 @@ void fragment() {
 			wake += ring_gradient(offset, ripple.w * 1.18, fade * 0.65);
 		}
 	}
+	vec2 rain_wake = vec2(0.0);
 	if (rain_ripples) {
 		vec2 grid = surface_world_pos.xz * 2.2;
 		vec2 seed = hash2(floor(grid));
 		float age = fract(TIME * (1.5 + seed.x * 0.35) + seed.y);
-		wake += ring_gradient(fract(grid) - (vec2(0.35) + seed * 0.30), age * 0.33, (1.0 - age) * 0.44);
+		rain_wake = ring_gradient(fract(grid) - (vec2(0.35) + seed * 0.30), age * 0.33, (1.0 - age) * 0.44);
 	}
-	normal_distortion += wake;
+	normal_distortion += wake + rain_wake;
 
 
 	// Distância ao longo do raio de visão e distância vertical real em metros no mundo (independente do ângulo da câmera!)
@@ -271,7 +272,7 @@ void fragment() {
 		}
 	}
 	final_water_color += vec3(0.10, 0.14, 0.12) * wake_crest * (0.42 + 0.58 * water_scene_light);
-	final_water_color += vec3(length(wake) * 0.03 * water_scene_light);
+	final_water_color += vec3(length(wake + rain_wake) * 0.03 * water_scene_light);
 	vec3 result = mix(final_water_color, foam_color.rgb * water_scene_light, foam_mask);
 	// The scene capture and the underwater buffer are already lit.
 	float peak = max(result.r, max(result.g, result.b));
