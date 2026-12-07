@@ -1,13 +1,13 @@
 extends Control
 
 const Olive := preload("res://olive_theme.gd")
-const FRAME := {"wet": Color("#b88762"), "trail": Color("#b6bd80"), "nugget": Color("#b6bd80"), "shelter": Color("#e3cca3")}
-const ICON := {
-	"wet": preload("res://assets/status-wet.svg"),
-	"trail": preload("res://assets/status-trail.svg"),
-	"nugget": preload("res://assets/status-nugget.svg"),
-	"shelter": preload("res://assets/status-shelter.svg"),
-}
+const Card := preload("res://status_effect_card.gd")
+const FRAME = Card.FRAME
+const ICON = Card.ICON
+var popup := Card.new()
+var hovered := ""
+var pinned := ""
+var badges := {}
 var status
 var icons := {}
 var labels := {}
@@ -24,14 +24,12 @@ func build(effects) -> void:
 	status = effects
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	theme = Olive.create()
-	theme.set_stylebox("panel", "TooltipPanel", Olive.box(Color("#313622"), Olive.GOLD, 9, 8))
-	theme.set_color("font_color", "TooltipLabel", Color("#f5e8c8"))
 	add_child(rail)
-	rail.position = Vector2(10, -30)
+	rail.position = Vector2(10, -43)
 	rail.add_theme_constant_override("separation", 8)
 	rail.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(notice_frame)
-	notice_frame.position = Vector2(10, -73)
+	notice_frame.position = Vector2(10, -88)
 	notice_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	notice_frame.add_child(notice)
 	notice.add_theme_color_override("font_color", Olive.GOLD)
@@ -44,6 +42,14 @@ func build(effects) -> void:
 		rail.add_child(stack)
 		var icon := Button.new()
 		icon.focus_mode = Control.FOCUS_NONE
+		icon.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		icon.mouse_entered.connect(func() -> void: hovered = id)
+		icon.mouse_exited.connect(func() -> void:
+			if hovered == id:
+				hovered = "")
+		icon.pressed.connect(func() -> void:
+			pinned = "" if pinned == id else id
+			hovered = "")
 		icon.custom_minimum_size = Vector2(48, 38)
 		icon.icon = ICON[id]
 		icon.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -62,12 +68,21 @@ func build(effects) -> void:
 			wet_meter.add_theme_stylebox_override("background", Olive.box(Color("#25261a"), Color.TRANSPARENT, 2, 0))
 			wet_meter.add_theme_stylebox_override("fill", Olive.box(FRAME.wet, Color.TRANSPARENT, 2, 0))
 			stack.add_child(wet_meter)
+		var badge := PanelContainer.new()
+		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		badge.add_theme_stylebox_override("panel", Olive.box(Color("#242718"), FRAME[id], 6, 3))
+		stack.add_child(badge)
+		badges[id] = badge
 		var value := Label.new()
 		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		value.add_theme_font_size_override("font_size", 12)
 		value.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		stack.add_child(value)
+		badge.add_child(value)
 		labels[id] = value
+	add_child(popup)
+	popup.z_index = 5
+	popup.custom_minimum_size.x = 302
+	popup.hide()
 
 func refresh() -> void:
 	if ordering != status.rules.order:
@@ -84,10 +99,9 @@ func refresh() -> void:
 		was_active[id] = active
 		if not active:
 			continue
-		var duration := "До высыхания шерсти" if id == "wet" else ("Осталось " + _timer() if id == "nugget" else "Пока действует условие")
-		icon.tooltip_text = "%s\n%s\n%s\nИсточник: %s\n%s" % [status.caption(id), status.description(id), status.summary(id), status.source(id), duration]
 		var value: Label = labels[id]
-		value.text = {"wet": "%d%%" % ceili(status.wet), "trail": "+%s%%" % status.rules.trailSpeed, "shelter": "", "nugget": _timer()}[id]
+		value.text = {"wet": "%d%%" % ceili(status.wet), "trail": "+%s%%" % status.rules.trailSpeed, "shelter": "", "nugget": status.clock_text(status.remaining())}[id]
+		badges[id].visible = not value.text.is_empty()
 	wet_meter.value = status.wet
 	var now := Time.get_ticks_msec()
 	if now >= notice_until and not notifications.is_empty():
@@ -95,8 +109,33 @@ func refresh() -> void:
 		notice.text = message.text
 		notice_frame.add_theme_stylebox_override("panel", Olive.box(Color("#303322ef"), FRAME[message.id], 9, 7))
 		notice_until = now + 3000
-	notice_frame.visible = now < notice_until
+	_refresh_popup()
+	notice_frame.visible = now < notice_until and not popup.visible
 
-func _timer() -> String:
-	var seconds := ceili(status.remaining())
-	return "%d:%02d" % [floori(seconds / 60.0), seconds % 60]
+func _refresh_popup() -> void:
+	if not pinned.is_empty() and not status.active(pinned):
+		pinned = ""
+	var id := pinned if not pinned.is_empty() else hovered
+	if id.is_empty() or not status.active(id) or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and pinned.is_empty():
+		popup.hide()
+		return
+	popup.render(id, status)
+	popup.reset_size()
+	var width := popup.size.x
+	var viewport := get_viewport_rect().size
+	var anchor: Rect2 = icons[id].get_global_rect()
+	var left := clampf(anchor.get_center().x - width / 2.0, 8.0, maxf(8.0, viewport.x - width - 8.0))
+	popup.global_position = Vector2(left, anchor.position.y - popup.size.y - 10.0)
+	popup.show()
+
+func close_popup() -> bool:
+	var was_open := popup.visible
+	pinned = ""
+	hovered = ""
+	popup.hide()
+	return was_open
+
+func _input(event: InputEvent) -> void:
+	if not pinned.is_empty() and popup.is_visible_in_tree() and event is InputEventMouseButton and event.pressed:
+		if not popup.get_global_rect().has_point(event.position) and not icons[pinned].get_global_rect().has_point(event.position):
+			close_popup()

@@ -14,26 +14,24 @@ const GOLD := Color("#ffe3aa")
 var stats: Stats
 var status
 var effects_hud := preload("res://status_effects_hud.gd").new()
-var detail_effects := Label.new()
-var effects_box: PanelContainer
 var room: CanvasLayer
 var online_stats := {}
 var identity := ""
 var fetch := HTTPRequest.new()
 var history_fetch := HTTPRequest.new()
 var poll := Timer.new()
-var history := Label.new()
+var history_text := ""
 var history_loaded := false
 var history_pending := false
 var fetch_pending := false
-var details_page := VBoxContainer.new()
+var details_page := preload("res://stats_details.gd").new()
+var details_button := Button.new()
+var opening: Tween
 
 var energy_fill := _gradient(PackedColorArray([Color("#ffe480"), Color("#ffcc3b")]))
 var comfort_fill := _gradient(PackedColorArray([Color("#648cf2"), Color("#63c7bd"), Color("#ecd165"), Color("#e6534b")]))
 var energy_text := Label.new()
 var comfort_text := Label.new()
-var detail_energy := Label.new()
-var detail_comfort := Label.new()
 var energy_flash := Timer.new()
 
 func _ready() -> void:
@@ -60,7 +58,7 @@ func _ready() -> void:
 	add_child(energy_flash)
 	energy_flash.one_shot = true
 	stats.energy_refused.connect(func() -> void: energy_flash.start(0.85))
-	var details := Button.new()
+	var details := details_button
 	details.text = "Подробнее  ⌃"
 	details.tooltip_text = "Характеристики игрока"
 	details.position = Vector2(70, 49)
@@ -134,15 +132,25 @@ func _history_response(result: int, code: int, _headers: PackedStringArray, body
 	if not packet is Dictionary or not packet.get("entries") is Array:
 		return
 	history_loaded = true
-	var rows := PackedStringArray()
-	for item: Dictionary in packet.entries.slice(0, 5):
+	var grouped := {}
+	for item: Dictionary in packet.entries:
+		var name := str(item.get("name", "Предмет"))
+		var group: Dictionary = grouped.get(name, {"count": 0, "energy": 0.0, "comfort": 0.0})
+		group.count += 1
+		group.energy += float(item.get("energy", 0.0))
+		group.comfort += float(item.get("comfort", 0.0))
+		grouped[name] = group
+	var lines := PackedStringArray()
+	for name in grouped:
+		var group: Dictionary = grouped[name]
 		var effects := PackedStringArray()
-		if float(item.get("energy", 0)) > 0:
-			effects.append("+" + _format(item.energy) + " энергии")
-		if float(item.get("comfort", 0)) > 0:
-			effects.append("+" + _format(item.comfort) + " п. п. комфорта")
-		rows.append("%s  ·  %s" % [item.get("name", "Предмет"), ", ".join(effects)])
-	history.text = "Предметы ещё не использованы." if rows.is_empty() else "\n".join(rows)
+		if group.energy > 0.0:
+			effects.append("+" + _format(group.energy) + " энергии")
+		if group.comfort > 0.0:
+			effects.append("+" + _format(group.comfort) + " п. п. комфорта")
+		var line := "%s ×%d" % [name, group.count]
+		lines.append(line if effects.is_empty() else line + "\n" + ", ".join(effects))
+	history_text = "Предметы ещё не использованы." if lines.is_empty() else "\n\n".join(lines)
 
 func _process(_delta: float) -> void:
 	var online := is_instance_valid(room) and bool(room.connected)
@@ -171,10 +179,7 @@ func _process(_delta: float) -> void:
 	energy_text.text = "%d / %d" % [floori(energy), roundi(maximum)] if ready else "…"
 	comfort_text.text = "%s%%" % _format(comfort) if ready else "…"
 	if details_page.is_visible_in_tree():
-		if not online:
-			history.text = "Предметы ещё не использованы."
-		elif not history_loaded:
-			history.text = "Загрузка истории…"
+		details_page.history.text = ("Загрузка истории…" if not history_loaded else history_text) if online else "Предметы ещё не использованы."
 		_update_details(online, ready, energy, maximum)
 	queue_redraw()
 
@@ -184,35 +189,53 @@ func _effective_comfort(online: bool) -> float:
 	return maxf(0.0, (float(online_stats.baseComfort) if online else stats.comfort) - stats.comfort_penalty)
 
 func _update_details(online: bool, ready: bool, energy: float, maximum: float) -> void:
-	var effects := PackedStringArray()
-	for id in status.rules.order:
-		if status.active(id):
-			effects.append("%s · %s
-%s" % [status.caption(id), status.source(id), status.summary(id)])
-	if not effects.is_empty():
-		var recovery := (1.0 + (float(online_stats.get("bonus", 0.0)) if online else stats.bonus()) / 100.0) * stats.recovery_factor
-		effects.append("Итого · восстановление %+.0f%% · скорость от эффектов %+.0f%%" % [(recovery - 1.0) * 100.0, status.modifier()])
-	effects_box.visible = not effects.is_empty()
-	detail_effects.text = "
-
-".join(effects)
+	var page := details_page
+	page.energy_number.text = energy_text.text
+	page.comfort_number.text = comfort_text.text
+	page.energy_meter.max_value = maxf(1.0, maximum)
+	page.energy_meter.value = energy
+	page.set_comfort(_effective_comfort(online))
 	if not ready:
-		detail_energy.text = "Загрузка с сервера…"
-		detail_comfort.text = "Загрузка с сервера…"
+		page.recovery_state.text = "Загрузка с сервера…"
+		page.prognosis.text = ""
+		page.recovery_breakdown.text = ""
+		page.render_effects(1.0)
 		return
 	var rules: Dictionary = online_stats.get("rules", {})
 	var bonus := float(online_stats.get("bonus", 0.0)) if online else stats.bonus()
-	detail_energy.text = "%s\nВосстанавливается в AFK и офлайн. Сейчас 1 пункт за %s сек.\nПереход между локациями −%s ед.\nБег с Shift −%s ед. за %s сек." % [
-		energy_text.text, _format(float(rules.get("regenSeconds", Stats.REGEN_SECONDS)) / maxf(0.01, (1.0 + bonus / 100.0) * stats.recovery_factor)),
-		_format(rules.get("travelCost", Stats.TRAVEL_COST)), _format(rules.get("sprintCost", Stats.SPRINT_COST)),
-		_format(rules.get("sprintSeconds", Stats.SPRINT_SECONDS))]
-	detail_energy.text += "\nПрыжок −%s ед." % _format(Stats.JUMP_COST)
-	if (online_stats.get("recovering", false) if online else stats.recovering) and energy < maximum:
-		detail_energy.text += "\nЭнергия восстанавливается."
-	detail_comfort.text = "%s\nПредметы повышают комфорт. Выше %s%% он снижается на %s п. п. за %s мин.\nТекущий бонус к восстановлению энергии +%s%%." % [
-		comfort_text.text, _format(rules.get("comfortFloor", Stats.COMFORT_FLOOR)),
-		_format(rules.get("comfortLoss", Stats.COMFORT_LOSS)),
-		_format(rules.get("comfortMinutes", Stats.COMFORT_SECONDS / 60.0)), _format(bonus)]
+	var base := float(rules.get("regenSeconds", Stats.REGEN_SECONDS))
+	var factor := (1.0 + bonus / 100.0) * stats.recovery_factor
+	var rate := factor / base
+	var player = room.player
+	var rest_rate := maxf(float(player.zone_effects.get("rest", 0.0)), float(player.zone_effects.get("shelter_energy", 0.0)))
+	var resting: bool = rest_rate > 0.0 and not player.swimming and player.is_on_floor() and Vector2(player.velocity.x, player.velocity.z).length() < 0.03
+	var passive := bool(online_stats.get("recovering", false)) if online else stats.recovering
+	var drain: Dictionary = player.water_rules.values if player.water_rules else {}
+	var draining: bool = player.running or (player.water_depth >= int(drain.get("drainDepth", 3)) and float(drain.get("drainEnergy", 3.0)) > 0.0)
+	if energy >= maximum and not draining:
+		page.recovery_state.text = "Энергия полностью восстановлена"
+		page.prognosis.text = ""
+	elif draining:
+		page.recovery_state.text = "Энергия расходуется · " + ("бег" if player.running else "глубокая вода")
+		page.prognosis.text = ""
+	elif resting or passive:
+		var current_rate := (rate if passive else 0.0) + (rest_rate * stats.recovery_factor if resting else 0.0)
+		page.recovery_state.text = "Восстановление"
+		page.prognosis.text = "До полной энергии ≈ " + status.clock_text((maximum - energy) / current_rate) if current_rate > 0.0 else "Текущие эффекты блокируют восстановление"
+	else:
+		page.recovery_state.text = "Восстановление приостановлено"
+		page.prognosis.text = "Начнётся при отдыхе или в AFK."
+	page.recovery_breakdown.text = "База: 1 ед. / %s сек. · комфорт +%s%%
+Итого: %s" % [
+		_format(base), _format(bonus), ("1 ед. / %s сек." % _format(1.0 / rate)) if rate > 0.0 else "восстановление заблокировано"]
+	page.mechanics.text = "Прыжок −%s ед. · переход между локациями −%s ед.
+Бег −%s ед. за %s сек.
+Комфорт выше %s%% снижается на %s п. п. за %s мин." % [
+		_format(Stats.JUMP_COST), _format(rules.get("travelCost", Stats.TRAVEL_COST)),
+		_format(rules.get("sprintCost", Stats.SPRINT_COST)), _format(rules.get("sprintSeconds", Stats.SPRINT_SECONDS)),
+		_format(rules.get("comfortFloor", Stats.COMFORT_FLOOR)), _format(rules.get("comfortLoss", Stats.COMFORT_LOSS)),
+		_format(rules.get("comfortMinutes", Stats.COMFORT_SECONDS / 60.0))]
+	page.render_effects(factor)
 
 func _draw() -> void:
 	if not stats:
@@ -253,56 +276,33 @@ func _gradient(colors: PackedColorArray) -> GradientTexture2D:
 	texture.gradient = gradient
 	return texture
 
-func _tile(parent: Container, heading: String, label: Label, minimum_width: float) -> void:
-	var panel := PanelContainer.new()
-	panel.custom_minimum_size.x = minimum_width
-	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var style := _style(Color("#323321"), Color("#81734e"), 16)
-	for side in [SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM]:
-		style.set_content_margin(side, 12)
-	panel.add_theme_stylebox_override("panel", style)
-	parent.add_child(panel)
-	var content := VBoxContainer.new()
-	panel.add_child(content)
-	var title := Label.new()
-	title.text = heading
-	title.add_theme_color_override("font_color", GOLD)
-	content.add_child(title)
-	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	label.add_theme_color_override("font_color", INK)
-	content.add_child(label)
-
 func build_details(close: Callable) -> void:
-	details_page.add_theme_constant_override("separation", 12)
-	var frame := PanelContainer.new()
-	var style := _style(Color("#30311f"), Color("#e8c891"), 18)
-	for side in [SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM]:
-		style.set_content_margin(side, 14)
-	frame.add_theme_stylebox_override("panel", style)
-	details_page.add_child(frame)
-	var contents := VBoxContainer.new()
-	contents.add_theme_constant_override("separation", 10)
-	frame.add_child(contents)
-	var header := HBoxContainer.new()
-	contents.add_child(header)
-	var title := Label.new()
-	title.text = "Подробнее"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.add_theme_color_override("font_color", INK)
-	title.add_theme_font_size_override("font_size", 22)
-	header.add_child(title)
-	var button := Button.new()
-	button.text = "×"
-	button.pressed.connect(close)
-	header.add_child(button)
-	var tiles := HBoxContainer.new()
-	tiles.add_theme_constant_override("separation", 12)
-	contents.add_child(tiles)
-	_tile(tiles, "⚡ Энергия", detail_energy, 270)
-	_tile(tiles, "Комфорт", detail_comfort, 270)
-	history.text = "Предметы ещё не использованы."
-	_tile(contents, "Активные эффекты", detail_effects, 0)
-	effects_box = detail_effects.get_parent().get_parent()
-	effects_box.hide()
-	_tile(contents, "Использованные предметы", history, 0)
+	add_child(details_page)
+	details_page.build(status, close)
+	details_page.hide()
+	get_viewport().size_changed.connect(_place_details)
+
+func _place_details() -> void:
+	var available := get_viewport_rect().size
+	var width := minf(456.0, available.x - 32.0)
+	var height := clampf(available.y - 268.0, 240.0, 485.0)
+	details_page.size = Vector2(width, height)
+	details_page.set_deferred("size", Vector2(width, height))
+	details_page.position = Vector2(size.x - width, details_button.position.y - height - 103.0)
+
+func set_details_open(open: bool) -> void:
+	if opening and opening.is_valid():
+		opening.kill()
+	effects_hud.close_popup()
+	details_page.visible = open
+	details_button.text = "Подробнее  ⌄" if open else "Подробнее  ⌃"
+	if not open:
+		return
+	_place_details()
+	var target := details_page.position
+	details_page.position.y += 12.0
+	details_page.modulate.a = 0.0
+	opening = create_tween().set_parallel().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	opening.tween_property(details_page, "position", target, 0.18)
+	opening.tween_property(details_page, "modulate:a", 1.0, 0.18)
+	_refresh_online()

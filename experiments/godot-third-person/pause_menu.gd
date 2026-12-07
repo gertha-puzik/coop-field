@@ -129,8 +129,7 @@ func _ready() -> void:
 	for page in [maps, settings, admin, controls]:
 		pages.add_child(page)
 		page.add_theme_constant_override("separation", 10)
-	stats_hud.build_details(_close_stats)
-	pages.add_child(stats_hud.details_page)
+	stats_hud.build_details(_close_hud_stats)
 	pages.add_child(skills_page)
 	skills_page.build(_close_stats)
 	stats_hud.server_stats_changed.connect(func() -> void:
@@ -291,7 +290,6 @@ func _page(id: String) -> void:
 	maps.visible = id == "servers"
 	settings.visible = id == "settings"
 	admin.visible = id == "admin"
-	stats_hud.details_page.visible = id == "stats"
 	skills_page.visible = id == "skills"
 	for key: String in tabs:
 		var button: Button = tabs[key]
@@ -337,6 +335,11 @@ func _input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 	if not event.pressed or event.echo:
 		return
+	if stats_hud.effects_hud.close_popup():
+		return
+	if stats_hud.details_page.visible:
+		_close_hud_stats()
+		return
 	if not overlay.visible and room.connected and room.inventory.panel.visible:
 		room.inventory.toggle(false)
 		return
@@ -353,7 +356,7 @@ func _pause_controls() -> void:
 	get_tree().paused = not room.connected
 
 func _resume() -> void:
-	stats_hud.details_page.hide()
+	stats_hud.set_details_open(false)
 	overlay.hide()
 	main_visibility_changed.emit(false)
 	get_tree().paused = false
@@ -368,6 +371,10 @@ func _show_main() -> void:
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode in [KEY_F3, KEY_T]:
+		if event.physical_keycode == KEY_F3 and stats_hud.details_page.visible:
+			_close_hud_stats()
+			get_viewport().set_input_as_handled()
+			return
 		if event.physical_keycode == KEY_T and overlay.visible and active_page == "skills":
 			_close_stats()
 			get_viewport().set_input_as_handled()
@@ -385,7 +392,22 @@ func _open_skills() -> void:
 	skills_page.render(stats_hud.online_stats, room.connected)
 
 func _open_stats() -> void:
-	_open_details("stats")
+	if stats_hud.details_page.visible:
+		_close_hud_stats()
+		return
+	if entry_active or workshop.active or coat_editor.active or room.inventory.panel.visible:
+		return
+	if overlay.visible:
+		_resume()
+	player.jump_requested = false
+	room.menu_open = true
+	room._update_input()
+	stats_hud.set_details_open(true)
+
+func _close_hud_stats() -> void:
+	stats_hud.set_details_open(false)
+	room.menu_open = false
+	room._update_input()
 
 func _open_details(page: String) -> bool:
 	if entry_active or workshop.active or coat_editor.active or (room.connected and room.inventory.panel.visible):

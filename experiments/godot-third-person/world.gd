@@ -28,7 +28,6 @@ var exposure_clock := 0.0
 var local_wetness := 0.0
 var stats_hud := PlayerStatsHud.new()
 var water_rules := WaterRules.new()
-var water_status := Label.new()
 var player := Player.new()
 var atmosphere := Atmosphere.new()
 var room := Room.new()
@@ -87,7 +86,6 @@ func _ready() -> void:
 	stats_layer.layer = 12
 	add_child(stats_layer)
 	stats_layer.add_child(stats_hud)
-	_build_water_status(weather_layer)
 	room.name = "Room"
 	room.player = player
 	room.workshop = workshop
@@ -116,8 +114,7 @@ func _ready() -> void:
 	add_child(pause_menu)
 	pause_menu.overlay.visibility_changed.connect(func() -> void:
 		var alpha := 0.0 if pause_menu.overlay.visible and not pause_menu.entry_active else 1.0
-		weather_hud.modulate.a = alpha
-		(water_status.get_parent() as Control).modulate.a = alpha)
+		weather_hud.modulate.a = alpha)
 	add_child(entry_menu)
 	entry_menu.enter_requested.connect(_enter_location)
 	entry_menu.cancel_requested.connect(_cancel_location)
@@ -145,6 +142,7 @@ func _ready() -> void:
 	_show_entry()
 
 func _show_entry() -> void:
+	stats_hud.set_details_open(false)
 	stats_hud.hide()
 	test_badge.hide()
 	pause_menu.overlay.hide()
@@ -244,25 +242,6 @@ func _online(map: Dictionary, caption: String) -> void:
 	location.text = caption + " · онлайн"
 	weather_hud.set_place(caption)
 
-func _build_water_status(layer: CanvasLayer) -> void:
-	var panel := PanelContainer.new()
-	layer.add_child(panel)
-	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	panel.offset_left = -460
-	panel.offset_right = -16
-	panel.offset_top = -70
-	panel.offset_bottom = -16
-	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color("#172733e8")
-	style.set_corner_radius_all(10)
-	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
-		style.set_content_margin(side, 10)
-	panel.add_theme_stylebox_override("panel", style)
-	panel.add_child(water_status)
-	water_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	panel.hide()
-
 func _update_effects(delta: float) -> void:
 	if not terrain is Valley or workshop.active or entry_menu.visible:
 		return
@@ -270,6 +249,9 @@ func _update_effects(delta: float) -> void:
 	status.trail = player.is_on_floor() and player.water_depth == 0 and terrain.is_trail(point)
 	status.shelter = player.sheltered
 	var sand: bool = player.is_on_floor() and terrain.footprint_surface(point) == "sand"
+	status.exposure = player.immersion
+	status.weather_now = atmosphere.weather
+	status.on_sand = sand
 	if room.connected:
 		exposure_clock -= delta
 		if exposure_clock <= 0.0:
@@ -322,20 +304,8 @@ func _process(delta: float) -> void:
 		zone_wind.stop()
 	_update_effects(delta)
 	stats_hud.visible = not workshop.active and not pause_menu.coat_editor.active and not entry_menu.visible
-	pause_menu.action_rail.visible = stats_hud.visible and not pause_menu.overlay.visible and not room.inventory.panel.visible
+	pause_menu.action_rail.visible = stats_hud.visible and not pause_menu.overlay.visible and not room.inventory.panel.visible and not stats_hud.details_page.visible
 	pause_menu.inventory_shortcut.disabled = not room.connected
-	var active := not workshop.active and player.water_depth > 0
-	var water_panel := water_status.get_parent() as Control
-	water_panel.offset_top = -284 if stats_hud.visible else -70
-	water_panel.offset_bottom = -230 if stats_hud.visible else -16
-	water_panel.visible = active
-	if not active:
-		return
-	var depth := player.water_depth
-	var mode := "Плавание" if player.swimming else ("Мелководье" if depth > 0 else "Берег")
-	var speed := roundi(player.movement_speed_factor(depth) * 100.0)
-	var source := "Настройки с сайта · проверка каждые 5 с" if water_rules.connected else "Офлайн · последние правила воды"
-	water_status.text = "%s · глубина %d/4 · скорость %d%%\n%s" % [mode, depth, speed, source]
 
 func _rebuild_workshop(layout: Dictionary) -> void:
 	workshop.stage_three.invalidate_navigation()
