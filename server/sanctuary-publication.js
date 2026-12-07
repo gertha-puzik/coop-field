@@ -12,7 +12,7 @@ const number = (value, min, max) => Number.isFinite(value) && value >= min && va
 const cell = (value, limit) => Number.isInteger(value) && value >= 0 && value < limit;
 const finiteOptional = (row, key, min, max) => !(key in row) || number(row[key], min, max);
 const models = new Set(JSON.parse(fs.readFileSync(new URL("./sanctuary-models.json", import.meta.url), "utf8")));
-const builtinKinds = new Set(["tree", "stone", "plant", "grass", "cliff", "cave", "rock_arch", "gameplay_zone"]);
+const builtinKinds = new Set(["tree", "stone", "plant", "grass", "cliff", "cave", "rock_arch", "gameplay_zone", "fireflies"]);
 let current;
 
 function validate(map) {
