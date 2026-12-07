@@ -21,8 +21,8 @@ float reflection_wave(float phase) {
 }
 
 vec2 reflection_ripple(vec2 world_xz, float time) {
-	float across = dot(world_xz, vec2(1.4, 4.1)) - time * 1.7;
-	float diagonal = dot(world_xz, vec2(-2.6, 2.8)) + time * 1.2;
+	float across = dot(world_xz, vec2(2.1, 6.2)) - time * 1.7;
+	float diagonal = dot(world_xz, vec2(-3.9, 4.2)) + time * 1.2;
 	return vec2(
 		reflection_wave(across) + 0.45 * reflection_wave(diagonal),
 		0.4 * reflection_wave(diagonal) - 0.22 * reflection_wave(across)
@@ -151,10 +151,16 @@ void fragment() {
 	vec3 world_pos_unrefracted = (INV_VIEW_MATRIX * vec4(view_pos_unrefracted, 1.0)).xyz;
 	vec3 surface_world_pos = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec2 wake = vec2(0.0);
+	float wake_crest = 0.0;
 	for (int i = 0; i < 8; i++) {
 		vec4 ripple = player_ripples[i];
 		if (ripple.w < 1.6 && abs(ripple.z - still_water_height) < 0.13) {
-			wake += ring_gradient(surface_world_pos.xz - ripple.xy, ripple.w * 1.05, (1.0 - ripple.w / 1.6) * 0.23);
+			vec2 offset = surface_world_pos.xz - ripple.xy;
+			float distance_to_ring = length(offset) - ripple.w * 1.18;
+			float fade = (1.0 - smoothstep(0.12, 1.6, ripple.w)) * smoothstep(0.0, 0.12, ripple.w);
+			float softness = clamp(fwidth(length(offset)), 0.015, 0.06);
+			wake_crest = max(wake_crest, (1.0 - smoothstep(0.02, 0.085 + softness, abs(distance_to_ring))) * fade);
+			wake += ring_gradient(offset, ripple.w * 1.18, fade * 0.65);
 		}
 	}
 	if (rain_ripples) {
@@ -197,7 +203,9 @@ void fragment() {
 
 	// 5. Gradiente Água Rasa -> Profunda com absorção exponencial (Beer's Law)
 	float depth_normalized = clamp(final_water_depth / depth_distance, 0.0, 1.0);
-	float water_absorption = 1.0 - exp(-depth_normalized * beer_factor * 2.5);
+	float basin_depth = UV2.y;
+	float deep_basin = smoothstep(0.27, 0.46, basin_depth);
+	float water_absorption = max(1.0 - exp(-depth_normalized * beer_factor * 2.5), deep_basin * 0.47);
 	vec4 water_tint = mix(shallow_color, deep_color, water_absorption);
 
 	// 6. Cáusticas projetadas no fundo submerso
@@ -252,8 +260,9 @@ void fragment() {
 		vec4 clip = reflection_projection * vec4(surface_world_pos.x, still_water_height, surface_world_pos.z, 1.0);
 		vec2 reflection_uv = clip.xy / max(clip.w, 0.001) * vec2(0.5, -0.5) + 0.5;
 		reflection_uv += contact_fade * (
-			normal_distortion * (rain_ripples ? 0.021 : 0.009) +
-			reflected_ripple * reflection_wave_distortion * (rain_ripples ? 0.028 : 0.019)
+			(normal_distortion - wake) * (rain_ripples ? 0.021 : 0.009) * mix(1.0, 0.04, deep_basin) +
+			reflected_ripple * reflection_wave_distortion * (rain_ripples ? 0.028 : 0.019) * mix(1.0, 0.04, deep_basin) +
+			wake * 0.018
 		);
 		float edge = min(min(reflection_uv.x, reflection_uv.y), 1.0 - max(reflection_uv.x, reflection_uv.y));
 		if (clip.w > 0.0 && edge > 0.0) {
@@ -261,7 +270,8 @@ void fragment() {
 			final_water_color = mix(final_water_color, reflection, (0.13 + fresnel * 0.53) * smoothstep(0.0, 0.06, edge));
 		}
 	}
-	final_water_color += vec3(length(wake) * 0.04 * water_scene_light);
+	final_water_color += vec3(0.10, 0.14, 0.12) * wake_crest * (0.42 + 0.58 * water_scene_light);
+	final_water_color += vec3(length(wake) * 0.03 * water_scene_light);
 	vec3 result = mix(final_water_color, foam_color.rgb * water_scene_light, foam_mask);
 	// The scene capture and the underwater buffer are already lit.
 	float peak = max(result.r, max(result.g, result.b));

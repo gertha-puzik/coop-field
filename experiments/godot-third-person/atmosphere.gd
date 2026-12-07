@@ -145,6 +145,8 @@ func _update_visuals(delta: float) -> void:
 		label.text = "%s · %s · смена погоды через %d:%02d" % [
 			PHASES[phase], WEATHERS[weather], floori(float(remaining) / 60.0), remaining % 60]
 
+var firefly_night := 0.0
+
 func _render(phase: int, weight: float) -> void:
 	var next := (phase + 1) % PHASES.size()
 	# Match the browser cycle: blend into the next phase over the final 30%.
@@ -167,6 +169,7 @@ func _render(phase: int, weight: float) -> void:
 	var cycle := (clock / phase_duration - 1.5) * PI / 2.0
 	var daylight := cos(cycle)
 	var night := smoothstep(0.1, 0.85, -daylight)
+	firefly_night = lerpf(firefly_night, smoothstep(0.36, 0.84, -daylight), weight)
 	if source_sky:
 		var disc := Vector3(sin(cycle), maxf(0.11, absf(daylight) * 0.75), -0.95).normalized()
 		custom_sky.set_shader_parameter("day_night_mix", daylight)

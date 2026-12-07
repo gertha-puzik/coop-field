@@ -22,6 +22,7 @@ const SurfaceBrush = preload("res://surface_brush.gd")
 const WATER_LEVEL := 24
 const CAVE := 25
 const ARCH := 26
+const FIREFLIES := 29
 const Olive = preload("res://olive_theme.gd")
 const Valley = preload("res://valley.gd")
 const SAVE_PATH := "user://workshop-map.json"
@@ -32,7 +33,7 @@ const MAX_OBJECTS := 4096
 const SANCTUARY_PATH := "res://assets/sanctuary.json"
 const HEIGHT := 20
 const WATER_LASSO := 14
-const TOOLS := ["Дерево", "Камень", "Растение", "Переместить", "Удалить", "Поднять землю", "Опустить землю", "Вода", "Убрать воду", "Точка появления", "Пучок травы", "Нарисовать тропу", "Вернуть траву", "Изменить размер и поворот", "Вода · лассо", "Насыпь", "Выемка", "Сгладить", "Выровнять", "Скальный уступ", "Scatter Brush", "Шум", "Установить высоту", "Кисть поверхностей", "Уровень водоёма", "Пещера", "Каменный навес", "Разместить зону", "Кисть травы"]
+const TOOLS := ["Дерево", "Камень", "Растение", "Переместить", "Удалить", "Поднять землю", "Опустить землю", "Вода", "Убрать воду", "Точка появления", "Пучок травы", "Нарисовать тропу", "Вернуть траву", "Изменить размер и поворот", "Вода · лассо", "Насыпь", "Выемка", "Сгладить", "Выровнять", "Скальный уступ", "Scatter Brush", "Шум", "Установить высоту", "Кисть поверхностей", "Уровень водоёма", "Пещера", "Каменный навес", "Разместить зону", "Кисть травы", "Светлячки"]
 
 var stage_three := StageThree.new()
 var layout: Dictionary
@@ -256,7 +257,7 @@ func _ready() -> void:
 	list.add_child(brushes)
 	list.add_child(environment_panel)
 	environment_panel.hide()
-	var sections := {"Объекты": [3, 0, ScatterBrush.TOOL, 4, CAVE, ARCH], "Поверхность": [SurfaceBrush.TOOL, GrassBrush.TOOL, WATER_LASSO, WATER_LEVEL, 7, 8], "Высоты": [Sculpt.RAISE, Sculpt.LOWER, Sculpt.SMOOTH, Sculpt.LEVEL, Sculpt.NOISE, Sculpt.ABSOLUTE, Sculpt.CLIFF], "Мир": [9], "Зоны": [ZONE_TOOL, 3, 4, WATER_LASSO, WATER_LEVEL]}
+	var sections := {"Объекты": [3, 0, ScatterBrush.TOOL, 4, CAVE, ARCH, FIREFLIES], "Поверхность": [SurfaceBrush.TOOL, GrassBrush.TOOL, WATER_LASSO, WATER_LEVEL, 7, 8], "Высоты": [Sculpt.RAISE, Sculpt.LOWER, Sculpt.SMOOTH, Sculpt.LEVEL, Sculpt.NOISE, Sculpt.ABSOLUTE, Sculpt.CLIFF], "Мир": [9], "Зоны": [ZONE_TOOL, 3, 4, WATER_LASSO, WATER_LEVEL]}
 	for caption in sections:
 		var indexes: Array = sections[caption]
 		var show_palette: bool = caption == "Объекты"
@@ -507,7 +508,9 @@ func _select_mode() -> void:
 	water_controls.visible = _tool() in [WATER_LASSO, WATER_LEVEL]
 	water_lasso_controls.visible = _tool() == WATER_LASSO
 	water_level_controls.visible = _tool() == WATER_LEVEL
-	if _tool() == ZONE_TOOL:
+	if _tool() == FIREFLIES:
+		note.text = "ЛКМ по карте — поставить светлячков. В игре они появляются ночью."
+	elif _tool() == ZONE_TOOL:
 		note.text = "Выберите тип и размеры зоны. ЛКМ по карте — разместить."
 	elif _tool() == WATER_LEVEL:
 		note.text = "Задайте смещение глади, затем щёлкните по нужному водоёму."
@@ -692,7 +695,7 @@ func decode_layout(data: Variant) -> Dictionary:
 				return {}
 			if field == "objects":
 				var model := str(entry.get("model", ""))
-				if not Kit.MODELS.has(model) and not Packs.EFFECTS.has(model) and (not model.is_empty() or entry.get("kind") not in ["tree", "stone", "plant", "grass", "cliff", "cave", "rock_arch", "gameplay_zone"]):
+				if not Kit.MODELS.has(model) and not Packs.EFFECTS.has(model) and (not model.is_empty() or entry.get("kind") not in ["tree", "stone", "plant", "grass", "cliff", "cave", "rock_arch", "gameplay_zone", "fireflies"]):
 					return {}
 				if entry.get("kind") == "gameplay_zone":
 					entry.zone = Physics.clean_zone(entry.get("zone"))
@@ -1371,9 +1374,10 @@ func _click_map(screen: Vector2, additive := false) -> void:
 	if tool == WATER_LEVEL:
 		_set_pond_level(point)
 		return
-	if tool in [CAVE, ARCH] and layout.objects.size() < MAX_OBJECTS and _valid_point(point.x, point.y):
+	if tool in [CAVE, ARCH, FIREFLIES] and layout.objects.size() < MAX_OBJECTS and _valid_point(point.x, point.y):
 		_remember()
-		layout.objects.append({"kind": "cave" if tool == CAVE else "rock_arch", "c": floori(point.x), "r": floori(point.y), "x": point.x, "y": point.y, "s": scale_box.value, "rot": angle.value})
+		var kind: String = {CAVE: "cave", ARCH: "rock_arch", FIREFLIES: "fireflies"}[tool]
+		layout.objects.append({"kind": kind, "c": floori(point.x), "r": floori(point.y), "x": point.x, "y": point.y, "s": scale_box.value, "rot": angle.value})
 		_objects_edited()
 		_select_object(layout.objects.size() - 1)
 		return

@@ -40,7 +40,7 @@ func update_water(terrain: Node3D, player: Node3D, source: Camera3D, raining: bo
 		ripples[index].w = minf(RIPPLE_LIFETIME, ripples[index].w + delta)
 	if player.water_depth > 0 and not editor:
 		var at := Vector2(player.global_position.x, player.global_position.z)
-		if at.distance_to(last_step) >= 0.32:
+		if at.distance_to(last_step) >= 0.24:
 			var height: float = terrain.water_height(at / terrain.CELL)
 			ripples.remove_at(MAX_RIPPLES - 1)
 			ripples.insert(0, Vector4(at.x, at.y, height, 0.0))

@@ -17,7 +17,8 @@ const SETTINGS_PATH := "user://display.cfg"
 var player: Player
 var stats_hud: StatsHud
 var stats_button: Button
-var skills_shortcut := Button.new()
+var action_rail := PanelContainer.new()
+var inventory_shortcut: Button
 var admin_button: Button
 var skills_page := preload("res://skills_hud.gd").new()
 var pobeda := CheckButton.new()
@@ -49,7 +50,10 @@ var page_frame := PanelContainer.new()
 var tabs: Dictionary = {}
 var active_page := ""
 var main_menu := VBoxContainer.new()
+var menu_rail := PanelContainer.new()
+var rail_shade := ColorRect.new()
 var settings := VBoxContainer.new()
+var controls := VBoxContainer.new()
 var resolution := OptionButton.new()
 var fullscreen := CheckButton.new()
 var water_reflections := CheckButton.new()
@@ -60,13 +64,7 @@ var screen_button: Button
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	layer = 10
-	skills_shortcut.text = "Навыки [T]"
-	skills_shortcut.theme = Olive.create()
-	skills_shortcut.focus_mode = Control.FOCUS_NONE
-	skills_shortcut.tooltip_text = "Навыки · удерживай Alt для курсора"
-	skills_shortcut.pressed.connect(_open_skills)
-	add_child(skills_shortcut)
-	skills_shortcut.hide()
+	_build_action_rail()
 	add_child(overlay)
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	overlay.theme = Olive.create()
@@ -79,9 +77,8 @@ func _ready() -> void:
 	blur.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.add_child(blur)
 	blur.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var rail := PanelContainer.new()
+	var rail := menu_rail
 	rail.add_theme_stylebox_override("panel", Olive.box(Color.TRANSPARENT, Color.TRANSPARENT, 0, 24))
-	var rail_shade := ColorRect.new()
 	var fade := ShaderMaterial.new()
 	fade.shader = preload("res://pause_rail.gdshader")
 	rail_shade.material = fade
@@ -129,7 +126,7 @@ func _ready() -> void:
 	page_frame.add_theme_stylebox_override("panel", Olive.box(Color("#292b1df5"), Olive.GOLD, 22, 25))
 	var pages := VBoxContainer.new()
 	page_frame.add_child(pages)
-	for page in [maps, settings, admin]:
+	for page in [maps, settings, admin, controls]:
 		pages.add_child(page)
 		page.add_theme_constant_override("separation", 10)
 	stats_hud.build_details(_close_stats)
@@ -165,6 +162,17 @@ func _ready() -> void:
 	resume_button.offset_top = 16
 	resume_button.offset_bottom = 59
 	main_menu.visibility_changed.connect(func() -> void: resume_button.visible = main_menu.visible)
+	_title(controls, "Управление")
+	for instruction in [
+		"WASD · движение     Shift · бег     Пробел · прыжок",
+		"Мышь · обзор     Колесо · масштаб     Alt · показать курсор",
+		"R · сесть / встать     B · инвентарь     T · навыки",
+		"F · взять в сумку     G · взять в пасть     Enter · чат",
+		"F3 · характеристики     Esc · меню"]:
+		var line := Label.new()
+		line.text = instruction
+		controls.add_child(line)
+	_button(controls, "Закрыть", _close_stats)
 	_title(settings, "Настройки экрана")
 	var title := Label.new()
 	title.text = "Разрешение"
@@ -235,8 +243,50 @@ func _nav(id: String, caption: String, action: Callable) -> Button:
 	tabs[id] = button
 	return button
 
+func _build_action_rail() -> void:
+	action_rail.theme = Olive.create()
+	add_child(action_rail)
+	action_rail.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+	action_rail.offset_left = -76
+	action_rail.offset_right = -16
+	action_rail.offset_top = -86
+	action_rail.offset_bottom = 86
+	action_rail.add_theme_stylebox_override("panel", Olive.box(Color("#282b1eee"), Olive.GOLD, 21, 7))
+	var buttons := VBoxContainer.new()
+	buttons.add_theme_constant_override("separation", 6)
+	action_rail.add_child(buttons)
+	_rail_button(buttons, preload("res://assets/rail-settings.svg"), "Управление", func() -> void: _open_details("controls"))
+	inventory_shortcut = _rail_button(buttons, preload("res://assets/rail-bag.svg"), "Инвентарь [B]", func() -> void: room.inventory.toggle(true))
+	_rail_button(buttons, preload("res://assets/rail-skills.svg"), "Навыки [T]", _open_skills)
+	action_rail.hide()
+
+func _rail_button(parent: Container, glyph: Texture2D, label: String, action: Callable) -> Button:
+	var button := Button.new()
+	button.icon = glyph
+	button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	button.tooltip_text = label
+	button.custom_minimum_size = Vector2(44, 44)
+	button.focus_mode = Control.FOCUS_NONE
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	button.pressed.connect(action)
+	parent.add_child(button)
+	return button
+
+func _open_main() -> void:
+	player.jump_requested = false
+	_pause_controls()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	overlay.show()
+	_show_main()
+	resume_button.grab_focus()
+
 func _page(id: String) -> void:
 	active_page = id
+	var standalone := id in ["skills", "controls"]
+	menu_rail.visible = not standalone
+	rail_shade.visible = not standalone
+	main_menu.visible = not standalone
+	controls.visible = id == "controls"
 	page_frame.visible = not id.is_empty()
 	maps.visible = id == "servers"
 	settings.visible = id == "settings"
@@ -291,12 +341,7 @@ func _input(event: InputEvent) -> void:
 		room.inventory.toggle(false)
 		return
 	if not overlay.visible:
-		player.jump_requested = false
-		_pause_controls()
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		overlay.show()
-		_show_main()
-		resume_button.grab_focus()
+		_open_main()
 	elif entry_active:
 		_back_from_settings()
 	else:
@@ -335,23 +380,25 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				_open_stats()
 
 func _open_skills() -> void:
-	_open_stats()
-	if not overlay.visible:
+	if not _open_details("skills"):
 		return
-	_page("skills")
 	skills_page.render(stats_hud.online_stats, room.connected)
 
 func _open_stats() -> void:
+	_open_details("stats")
+
+func _open_details(page: String) -> bool:
 	if entry_active or workshop.active or coat_editor.active or (room.connected and room.inventory.panel.visible):
-		return
+		return false
 	stats_from_menu = overlay.visible
 	player.jump_requested = false
 	_pause_controls()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	overlay.show()
-	_page("stats")
+	_page(page)
 	blur.show()
 	main_visibility_changed.emit(false)
+	return true
 
 func _close_stats() -> void:
 	if stats_from_menu:

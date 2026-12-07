@@ -12,6 +12,7 @@ var key_badge := ""
 var marked := false
 var compact := false
 var hit_proxy := false
+var tooltip_item := {}
 var plain: StyleBoxFlat
 var glowing: StyleBoxFlat
 
@@ -76,3 +77,42 @@ func _can_drop_data(_position: Vector2, payload: Variant) -> bool:
 
 func _drop_data(_position: Vector2, payload: Variant) -> void:
 	(get_meta("inventory_ui") as Control)._drop_on(payload, data)
+
+func set_item_tooltip(definition: Dictionary) -> void:
+	if definition == tooltip_item:
+		return
+	tooltip_item = definition
+	tooltip_text = str(definition.get("name", "Предмет")) if not definition.is_empty() else ""
+
+func _make_custom_tooltip(_text: String) -> Object:
+	var info := PanelContainer.new()
+	info.add_theme_stylebox_override("panel", Frame.box(Color("#2e3020"), ITEM_GOLD, 11, 10))
+	var rows := VBoxContainer.new()
+	rows.add_theme_constant_override("separation", 5)
+	info.add_child(rows)
+	var title := Label.new()
+	title.text = tooltip_text
+	title.add_theme_font_size_override("font_size", 17)
+	title.add_theme_color_override("font_color", ITEM_GOLD)
+	rows.add_child(title)
+	var description := str(tooltip_item.get("description", "")).strip_edges()
+	if not description.is_empty():
+		var body := Label.new()
+		body.custom_minimum_size.x = 240
+		body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		body.text = description
+		rows.add_child(body)
+	var lines := PackedStringArray()
+	for effect in [["energyRestore", "Энергия"], ["comfortRestore", "Комфорт"]]:
+		var gain := float(tooltip_item.get(effect[0], 0.0))
+		if gain > 0.0:
+			lines.append("%s +%s%s" % [effect[1], str(snappedf(gain, 0.01)).replace(".", ","), " п. п." if effect[0] == "comfortRestore" else ""])
+	var stats := Label.new()
+	stats.text = "Без эффектов" if lines.is_empty() else "\n".join(lines)
+	stats.add_theme_color_override("font_color", Color("#c6dc9b"))
+	rows.add_child(stats)
+	if tooltip_item.has("weight"):
+		var weight := Label.new()
+		weight.text = "Вес %.2f" % float(tooltip_item.weight)
+		rows.add_child(weight)
+	return info

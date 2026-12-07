@@ -39,7 +39,7 @@ var mouth_slot := Slot.new()
 var held_badge := Slot.new()
 var mouth_proxy := Slot.new()
 var mouth_row := HBoxContainer.new()
-var mouth_status := HBoxContainer.new()
+var mouth_status := VBoxContainer.new()
 var hint := Label.new()
 var notice := Label.new()
 var mouth_text := Label.new()
@@ -207,8 +207,12 @@ func _build_panel() -> void:
 	for index in 10:
 		_slot(bag, "bag", index)
 	contents.add_child(mouth_status)
-	_wire_slot(mouth_slot, {"area": "mouth", "index": 0}, Vector2(45, 41), true)
+	mouth_status.alignment = BoxContainer.ALIGNMENT_CENTER
+	mouth_status.add_theme_constant_override("separation", 10)
+	_wire_slot(mouth_slot, {"area": "mouth", "index": 0}, Vector2(78, 68), false)
 	mouth_status.add_child(mouth_slot)
+	mouth_slot.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	mouth_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	mouth_status.add_child(mouth_caption)
 	mouth_caption.text = "В пасти пусто"
 
@@ -568,8 +572,8 @@ func _process(delta: float) -> void:
 	held_badge.update_item(texture, "", false)
 	mouth_proxy.update_item(texture, "", false)
 	mouth_row.visible = mouth is Dictionary and not panel.visible
-	mouth_slot.tooltip_text = "Перетащи в слот" if mouth is Dictionary else ""
-	held_badge.tooltip_text = mouth_slot.tooltip_text
+	for button in [mouth_slot, held_badge, mouth_proxy]:
+		button.set_item_tooltip(held)
 	_refresh_slots()
 
 func _update_target(rows: Array) -> void:
@@ -602,5 +606,5 @@ func _refresh_slots() -> void:
 			var stack: Variant = _stack(slot)
 			var item: Dictionary = definitions.get(str(stack.itemId), {}) if stack != null else {}
 			var selected: bool = source == slot or (source.is_empty() and area == "hotbar" and index == active_slot)
-			button.tooltip_text = "%s · вес %.2f" % [item.get("name", "Предмет"), float(item.get("weight", 0.0))] if stack != null else ""
+			button.set_item_tooltip(item)
 			button.update_item(visuals.texture_for(str(item.get("sprite", ""))), "×%d" % int(stack.quantity) if stack != null else "", selected)

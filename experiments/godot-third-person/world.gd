@@ -22,6 +22,7 @@ var terrain: Node3D
 var stream_elapsed := 0.0
 var zone_wind := AudioStreamPlayer.new()
 var player_stats := PlayerStats.new()
+var fireflies := preload("res://firefly_swarm.gd").new()
 var stats_hud := PlayerStatsHud.new()
 var water_rules := WaterRules.new()
 var water_status := Label.new()
@@ -44,6 +45,7 @@ var weather_hud := WeatherHud.new()
 
 func _ready() -> void:
 	add_child(water_reflection)
+	add_child(fireflies)
 	for action in [&"ui_accept", &"ui_select"]:
 		for binding in InputMap.action_get_events(action):
 			if binding is InputEventKey and KEY_SPACE in [binding.keycode, binding.physical_keycode]:
@@ -257,22 +259,6 @@ func _build_water_status(layer: CanvasLayer) -> void:
 	water_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	panel.hide()
 
-func _update_skills_shortcut() -> void:
-	var shortcut := pause_menu.skills_shortcut
-	shortcut.visible = stats_hud.visible and not pause_menu.overlay.visible and not room.inventory.panel.visible
-	if not shortcut.visible:
-		return
-	var viewport_size := get_viewport().get_visible_rect().size
-	var hotbar := room.inventory.hotbar_frame.get_global_rect()
-	var hotbar_left := hotbar.position.x if room.inventory.visible else viewport_size.x / 2.0
-	var chat_right: float = room.chat_panel.get_global_rect().end.x
-	var left := maxf(18.0, (chat_right + hotbar_left - shortcut.size.x) / 2.0)
-	var top := viewport_size.y - shortcut.size.y - 18.0
-	if hotbar_left - chat_right < shortcut.size.x + 16.0:
-		left = chat_right + 8.0
-		top = hotbar.position.y - shortcut.size.y - 8.0 if room.inventory.visible else top
-	shortcut.position = Vector2(left, top).round()
-
 func _process(delta: float) -> void:
 	workshop.performance_tools.tick(delta, in_workshop and not workshop.active and not pause_menu.overlay.visible and not entry_menu.visible)
 	stream_elapsed += delta
@@ -292,6 +278,7 @@ func _process(delta: float) -> void:
 			terrain.ground_grass.set_editor_view(Vector2(pivot.x, pivot.z), distance)
 		water_reflection.update_water(terrain, player, get_viewport().get_camera_3d(), atmosphere.weather == 2, workshop.active, delta, workshop.active or pause_menu.water_reflections.button_pressed, atmosphere.environment.ambient_light_energy)
 		terrain.ground_grass.update_contact(player.global_position, not workshop.active and player.is_on_floor() and not player.swimming, delta)
+	fireflies.update_swarms(terrain if terrain is Valley else null, workshop.orbit_center if workshop.active else player.global_position, atmosphere.firefly_night, delta)
 	var wind := 0.0
 	if not workshop.active and terrain is Valley and (in_workshop or terrain.map.get("sanctuary", false)):
 		wind = maxf(float(terrain.map.get("environment", {}).get("wind_audio", 0.0)), float(player.zone_effects.get("sound", 0.0)))
@@ -301,7 +288,8 @@ func _process(delta: float) -> void:
 	if wind == 0.0 and zone_wind.playing and zone_wind.volume_db < -55.0:
 		zone_wind.stop()
 	stats_hud.visible = not workshop.active and not pause_menu.coat_editor.active and not entry_menu.visible
-	_update_skills_shortcut()
+	pause_menu.action_rail.visible = stats_hud.visible and not pause_menu.overlay.visible and not room.inventory.panel.visible
+	pause_menu.inventory_shortcut.disabled = not room.connected
 	var active := not workshop.active and player.water_depth > 0
 	var water_panel := water_status.get_parent() as Control
 	water_panel.offset_top = -284 if stats_hud.visible else -70

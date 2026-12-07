@@ -113,12 +113,15 @@ func build(source: Dictionary = {}) -> Vector3:
 				return position_at(at)
 	return Vector3(0, 1, 0)
 
+var firefly_markers: Array[Node3D] = []
+
 func sync_objects(source: Dictionary) -> void:
 	map = source
 	var retained := {}
 	scatter_chunks.clear()
 	workshop_nodes.clear()
 	gameplay_volumes.clear()
+	firefly_markers.clear()
 	var objects: Array = source.get("objects", [])
 	for index in range(objects.size()):
 		_object_index = index
@@ -145,7 +148,7 @@ func sync_objects(source: Dictionary) -> void:
 				continue
 			placed.rotation_degrees.x = float(object.get("pitch", 0))
 			placed.rotation_degrees.z = float(object.get("roll", 0))
-			if decorative_assets and object.get("kind") != "gameplay_zone":
+			if decorative_assets and object.get("kind") not in ["gameplay_zone", "fireflies"]:
 				Physics.apply(placed, physics, index)
 			cached = {"node": placed, "data": properties.duplicate(true), "index": index}
 		elif cached.index != index:
@@ -157,6 +160,8 @@ func sync_objects(source: Dictionary) -> void:
 					body.set_meta("workshop_index", index)
 			cached.index = index
 		workshop_nodes[index] = placed
+		if placed.has_node("FireflyPreview"):
+			firefly_markers.append(placed)
 		if placed.has_meta("gameplay_zone"):
 			placed.get_node("ZonePreview").visible = zone_preview
 			gameplay_volumes.append(placed)
@@ -195,6 +200,8 @@ func update_scatter_streaming(point: Vector3) -> void:
 
 func set_zone_preview(enabled: bool) -> void:
 	zone_preview = enabled
+	for marker in firefly_markers:
+		marker.get_node("FireflyPreview").visible = enabled
 	for volume in gameplay_volumes:
 		if volume.has_node("ZonePreview"):
 			volume.get_node("ZonePreview").visible = enabled
@@ -844,10 +851,11 @@ func _water_triangle(builder: SurfaceTool, ground: Array, level: float, extend_b
 	# for the actual shoreline and its small extension beneath the bank.
 	var flooded := _clip_under_level(ground, level + 0.16) if extend_bank else _clip_under_level(ground, level)
 	for index in range(1, flooded.size() - 1):
-		var surface: Array[Vector3] = []
 		for vertex: Vector3 in [flooded[0], flooded[index], flooded[index + 1]]:
-			surface.append(Vector3(vertex.x, level, vertex.z))
-		_triangle(builder, surface, Color.WHITE, 1.0)
+			builder.set_uv(Vector2(vertex.x / (CELL * cols), vertex.z / (CELL * rows)))
+			builder.set_uv2(Vector2(0.0, maxf(0.0, level - vertex.y)))
+			builder.set_normal(Vector3.UP)
+			builder.add_vertex(Vector3(vertex.x, level, vertex.z))
 	return maxi(0, flooded.size() - 2)
 
 func _clip_under_level(ground: Array, level: float) -> Array[Vector3]:
@@ -952,6 +960,8 @@ func _add_object(object: Dictionary) -> void:
 		_add_kit_model(model_id, at, size, float(object.get("rot", 0)))
 		return
 	match kind:
+		"fireflies":
+			workshop_nodes[_object_index] = preload("res://firefly_swarm.gd").place_marker(self, at, _object_index, zone_preview)
 		"gameplay_zone":
 			var zone := Physics.clean_zone(object.get("zone"))
 			if not zone.is_empty():
