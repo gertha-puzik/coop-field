@@ -3,6 +3,7 @@ import { useCallback,useEffect,useState,type ReactNode } from 'react';
 import { consoleRequest,consoleError } from '@/lib/net/http-console';
 import { ConsoleSubtabs } from './console-subtabs';
 import { WaterSettingsTab } from './water-settings-tab';
+import { WeatherSettingsTab } from './weather-settings-tab';
 import { EffectsSettingsTab } from './effects-settings-tab';
 import { SanctuaryMapTab } from './sanctuary-map-tab';
 import { ResourceSpawnTab } from './resource-spawn-tab';
@@ -69,6 +70,6 @@ function FieldPlayers() {
 export function ConsoleWorld({permissions,settings,armor}:{permissions:string[];settings:ReactNode;armor:ReactNode}) {
   return <ConsoleSubtabs tabs={[
     ...(permissions.includes('world')?[{id:'field',label:'Игроки на поле',content:<FieldPlayers/>},{id:'resource-spawn',label:'Спавн предметов',content:<ResourceSpawnTab/>},{id:'sanctuary-map',label:'Грибное святилище',content:<SanctuaryMapTab/>}]:[]),
-    ...(permissions.includes('config')?[{id:'settings',label:'Настройки мира',content:<ConsoleSubtabs inlineLabel="Настройки мира" tabs={[{id:'general',label:'Общие',content:<div className={s.stack}>{settings}{armor}</div>},{id:'water',label:'Вода',content:<WaterSettingsTab/>},{id:'effects',label:'Эффекты',content:<EffectsSettingsTab/>}]}/>}]:[]),
+    ...(permissions.includes('config')?[{id:'settings',label:'Настройки мира',content:<ConsoleSubtabs inlineLabel="Настройки мира" tabs={[{id:'general',label:'Общие',content:<div className={s.stack}>{settings}{armor}</div>},{id:'water',label:'Вода',content:<WaterSettingsTab/>},{id:'weather',label:'Погода',content:<WeatherSettingsTab/>},{id:'effects',label:'Эффекты',content:<EffectsSettingsTab/>}]}/>}]:[]),
   ]}/>;
 }

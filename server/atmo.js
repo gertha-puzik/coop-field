@@ -9,6 +9,7 @@ import {
   EV, ATMO_PHASE_LIST, ATMO_WEATHER_LIST, ATMO_PHASE_MS_DEF, ATMO_WEATHER_MS_DEF,
   ATMO_PHASE_MS_MIN, ATMO_PHASE_MS_MAX, ATMO_WEATHER_MS_MIN, ATMO_WEATHER_MS_MAX,
 } from "./protocol.js";
+import { changeNativeWeather, nativeWeatherAnchor, rollWeather, WEATHER_KINDS } from "./weather-settings.js";
 import { broadcast, rooms } from "./room.js";
 import { atmoLengths } from "./runtime-config.js";
 // F2 §3.4 + мандат владелицы 2026-11-08: гейт atmoset/atmo — ДВА слоя. Глобальный
@@ -52,7 +53,10 @@ function atmoState(room, now = Date.now()) {
   const a = room.fmt === "test"
     ? (worldAtmosphere ??= atmoDefaults(now))
     : (room.atmo ??= atmoDefaults(now));
-  if (now - a.ws >= a.wl) {
+  if (room.fmt === "test") {
+    if (!a.native || now - a.ws >= a.wl)
+      changeNativeWeather(a, a.native ? rollWeather(a.native.kind) : a.w, now, a.native?.ordinaryDuration ?? a.wl);
+  } else if (now - a.ws >= a.wl) {
     const others = [...ATMO_WEATHERS].filter((x) => x !== a.w);
     a.w = others[Math.floor(Math.random() * others.length)];
     a.ws = now;
@@ -66,7 +70,7 @@ function atmoAnchor(room, now = Date.now()) {
 }
 
 function anchorOf(a, now) {
-  return { t: now, cs: a.cs, pl: a.pl, wl: a.wl, w: a.w, ws: a.ws, dp: ATMO_PHASE_LIST[atmoPhaseIdx(a, now)] };
+  return { t: now, cs: a.cs, pl: a.pl, wl: a.wl, w: a.w, ws: a.ws, dp: ATMO_PHASE_LIST[atmoPhaseIdx(a, now)], ...(a.native ? { nativeWeather: nativeWeatherAnchor(a) } : {}) };
 }
 
 function atmoBroadcast(room, now = Date.now()) {
@@ -94,7 +98,7 @@ export function tickAtmosphere(now = Date.now()) {
     seen.add(state);
     const previous = lastPublished.get(state);
     const phase = ATMO_PHASE_LIST[atmoPhaseIdx(state, now)];
-    if (!previous || previous.dp !== phase || previous.ws !== state.ws || previous.w !== state.w) {
+    if (!previous || previous.dp !== phase || previous.ws !== state.ws || previous.w !== state.w || (state.native && previous.nativeWeather?.rules !== nativeWeatherAnchor(state).rules)) {
       publishAtmosphere(room, state, anchorOf(state, now));
     }
   }
@@ -120,8 +124,8 @@ function atmo(ws, payload = {}) {
   const now = Date.now();
   const a = atmoState(room, now);
   a.cs = now - (ATMO_PHASE_LIST.indexOf(dp) + 0.5) * a.pl;
-  a.w = w;
-  a.ws = now;
+  if (room.fmt === "test") changeNativeWeather(a, w, now, a.native.ordinaryDuration);
+  else { a.w = w; a.ws = now; }
   atmoBroadcast(room, now);
 }
 
@@ -156,9 +160,20 @@ function atmoset(ws, payload = {}) {
   }
   if (hasWl) {
     a.wl = Math.round(Math.min(ATMO_WEATHER_MS_MAX, Math.max(ATMO_WEATHER_MS_MIN, wlMin * 60_000)));
-    a.ws = now;
+    if (a.native) changeNativeWeather(a, a.native.kind, now, a.wl);
+    else a.ws = now;
   }
   atmoBroadcast(room, now);
+}
+
+export function forceWorldWeather(kind, now = Date.now()) {
+  if (!WEATHER_KINDS.includes(kind)) return false;
+  const state = worldAtmosphere ??= atmoDefaults(now);
+  changeNativeWeather(state, kind, now, state.native?.ordinaryDuration ?? state.wl);
+  const anchor = anchorOf(state, now);
+  lastPublished.set(state, anchor);
+  for (const room of rooms.values()) if (room.fmt === "test") broadcast(room, EV.ATMO, anchor, null);
+  return true;
 }
 
 export { atmoPhaseIdx, atmoState, atmoAnchor, atmoBroadcast, atmo, atmoset };

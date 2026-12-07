@@ -224,7 +224,7 @@ export function recoverZoneEnergy(resting, now) {
   if (updated) commit({ ...store, playerStats: updated });
 }
 
-export function setCharacterStat(accountId, characterId, stat, value) {
+export function setCharacterStat(accountId, characterId, stat, value, subtract = false) {
   if ((stat !== "energy" && stat !== "comfort") || !Number.isFinite(value) || value < 0 || value > 100)
     return false;
   const key = keyOf(accountId, characterId);
@@ -232,8 +232,8 @@ export function setCharacterStat(accountId, characterId, stat, value) {
   const stats = persistedStats(key, now);
   setPlayerStats(key, {
     ...stats,
-    [stat]: stat === "energy" ? value * energyLimit(key) / 100 : value,
-    ...(stat === "comfort" ? { comfortTickAt: now } : {}),
+    [stat]: subtract ? Math.max(0, stats[stat] - value) : stat === "energy" ? value * energyLimit(key) / 100 : value,
+    ...(stat === "comfort" && !subtract ? { comfortTickAt: now } : {}),
   });
   return true;
 }

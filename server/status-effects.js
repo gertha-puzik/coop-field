@@ -47,11 +47,12 @@ export function wetStage(wet) {
   return Math.ceil(Math.max(0, Math.min(100, wet)) / 25);
 }
 
-export function advanceWet(wet, seconds, { immersion = 0, rain = false, sunny = false, shelter = false, sand = false }, config = rules) {
+export function advanceWet(wet, seconds, { immersion = 0, rain = false, sunny = false, shelter = false, sand = false, rainScale = shelter ? 0 : 1, windDry = 0, allowDry = true }, config = rules) {
   const floor = wetStage(immersion * 100) * 25;
   wet = Math.max(wet, floor);
-  if (rain && !shelter) return Math.min(100, wet + seconds / config.rainSeconds);
-  let time = seconds / ((sunny ? 1 - config.sunDry / 100 : 1) *
+  if (rain && rainScale > 0) return Math.min(100, wet + seconds * rainScale / config.rainSeconds);
+  if (!allowDry) return wet;
+  let time = seconds * (1 + windDry / 100) / ((sunny ? 1 - config.sunDry / 100 : 1) *
     (shelter ? 1 - config.shelterDry / 100 : 1) * (sand ? 1 - config.sandDry / 100 : 1));
   while (wet > floor && time > 0) {
     const stage = wetStage(wet);

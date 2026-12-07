@@ -32,6 +32,8 @@ function validate(map) {
       (row.kind !== "gameplay_zone" || (record(row.zone) &&
         ["shelter", "rest", "comfort", "blocked", "sound", "camera"].includes(row.zone.type) &&
         ["width", "height", "length"].every(key => finiteOptional(row.zone, key, 0.2, 56)) &&
+        ["rain_cover", "wind_cover", "weather_audio"].every(key => finiteOptional(row.zone, key, 0, 1)) &&
+        (!("can_dry" in row.zone) || typeof row.zone.can_dry === "boolean") &&
         ["strength", "energy_rate", "comfort_rate"].every(key => finiteOptional(row.zone, key, -3, 3)))))) return false;
   const grids = [
     ["elev", 1, value => number(value, 0, 6)],
