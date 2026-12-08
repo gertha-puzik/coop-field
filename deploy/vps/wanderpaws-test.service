@@ -1,0 +1,33 @@
+[Unit]
+Description=Wanderpaws isolated TEST backend
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+User=wanderpaws-test
+Group=wanderpaws-test
+WorkingDirectory=/opt/wanderpaws-test
+StateDirectory=wanderpaws-test
+StateDirectoryMode=0700
+UMask=0077
+Environment=COOP_INSTANCE_CLASS=test
+Environment=AUTH_CSRF_STRICT=1
+Environment=WANDERPAWS_TEST_PROTOCOL=1
+Environment=HOST=127.0.0.1
+Environment=PORT=8788
+Environment=DATA_DIR=/var/lib/wanderpaws-test
+ExecStart=/opt/wanderpaws-test/.node/bin/node /opt/wanderpaws-test/deploy/vps/wanderpaws-test-start.mjs
+Restart=on-failure
+RestartSec=5
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+InaccessiblePaths=-/opt/coop-field
+MemoryHigh=192M
+MemoryMax=256M
+MemorySwapMax=64M
+IOWeight=50
+CPUQuota=50%
+TasksMax=64
