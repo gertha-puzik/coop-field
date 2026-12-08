@@ -20,7 +20,7 @@ jobs:
       # where adding it would trigger the production backend workflow.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: DIAGNOSTIC_SOURCE_COMMIT
+          ref: 98c7efe0ab1dd656bb420116b9cdbcee9e441191
           persist-credentials: false
       - name: Collect read-only diagnostics over SSH
         env:
@@ -40,7 +40,7 @@ jobs:
           printf '%s\n' '89.232.184.77 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDxM5G0ydWqnLcTcPAPUWYgBRspDlaV1oQzkUO2lJzNF' > "$work/known_hosts"
 
           result=0
-          timeout 150s ssh -F /dev/null -nN -o BatchMode=yes -o ConnectTimeout=10 \
+          timeout 150s ssh -F /dev/null -T -o BatchMode=yes -o ConnectTimeout=10 \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$work/known_hosts" \
             -o IdentitiesOnly=yes -i "$work/key" -p 22 deploy@89.232.184.77 \
             'bash -s' < deploy/vps/wanderpaws-vps-diagnose.sh 2>&1 | tee "$work/report" || result=$?
