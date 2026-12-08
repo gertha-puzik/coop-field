@@ -1,0 +1,156 @@
+name: Stage Wanderpaws TEST files
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: wanderpaws-test-transfer
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 69ca63f1d45143eda66a88862309caad67afc467
+          persist-credentials: false
+      - name: Build and verify reviewed files
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          stage="$RUNNER_TEMP/wanderpaws-test-transfer"
+          mkdir "$stage"
+          node=node-v24.22.1-linux-x64
+          curl -fsSL --retry 2 --max-time 60 "https://nodejs.org/dist/v24.22.1/$node.tar.xz" -o "$stage/node.tar.xz"
+          printf '%s  %s\n' 6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6 "$stage/node.tar.xz" | sha256sum -c -
+          tar -xJf "$stage/node.tar.xz" -C "$stage" "$node/bin/node"
+          test "$("$stage/$node/bin/node" --version)" = v24.22.1
+          npm exec --cache "$stage/npm-cache" --yes --package=npm@11.9.0 -- \
+            bash deploy/vps/wanderpaws-test-package.sh "$stage/$node/bin/node" "$stage/wanderpaws-test.tar.gz"
+          install -m 0600 deploy/vps/wanderpaws-test-install.sh "$stage/wanderpaws-test-install.sh"
+          (
+            cd "$stage"
+            printf '%s  %s\n' \
+              25c0559c81eeb1dd12ed06a68804032a82112a2aa739dd7821ed7af02345ea74 wanderpaws-test.tar.gz \
+              b6735648a31696e3be971480181c8c7e434684f39ba38a47db7a20c726199ca3 wanderpaws-test-install.sh > SHA256SUMS
+            sha256sum -c SHA256SUMS
+            test "$(stat -c %s wanderpaws-test.tar.gz)" -eq 46278929
+            test "$(stat -c %s wanderpaws-test-install.sh)" -eq 8058
+          )
+          python3 - "$stage/wanderpaws-test.tar.gz" <<'PYTHON'
+          import pathlib
+          import sys
+          import tarfile
+          with tarfile.open(sys.argv[1]) as bundle:
+              files = bundle.getmembers()
+              for item in files:
+                  path = pathlib.PurePosixPath(item.name)
+                  assert not path.is_absolute() and ".." not in path.parts
+                  assert item.isfile() or item.isdir()
+                  assert not any(part in {"data", "accounts.json", "sessions.json", "inventories.json", ".ssh"} or part.startswith(".env") or part.endswith((".key", ".pem")) for part in path.parts)
+              print(f"Validated archive entries: {len(files)}; unpacked bytes: {sum(item.size for item in files)}")
+          PYTHON
+      - name: Check production workflows are idle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for workflow in deploy-backend.yml deploy-frontend.yml; do
+            gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?per_page=100" \
+              --jq '.workflow_runs[] | select(.status != "completed") | .id' > "$RUNNER_TEMP/$workflow.active"
+            if [[ -s $RUNNER_TEMP/$workflow.active ]]; then
+              echo "::error::Production workflow $workflow is active."
+              exit 1
+            fi
+          done
+      - name: Upload files as deploy only
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$(mktemp -d)"
+          trap 'rm -rf -- "$work"' EXIT
+          test -n "$VPS_SSH_KEY"
+          printf '%s\n' "$VPS_SSH_KEY" > "$work/key"
+          unset VPS_SSH_KEY
+
+          host=157.22.213.97
+          port=22
+          fingerprint='SHA256:2aDSfaj3E13t1FKcv9CWhNv/Qe/FrqpKeealDoaAWtI'
+          ssh-keyscan -T 8 -p "$port" -t ed25519 "$host" > "$work/known_hosts" 2>/dev/null
+          test "$(ssh-keygen -E sha256 -lf "$work/known_hosts" | awk '{print $2}')" = "$fingerprint"
+          common=(-F /dev/null -o BatchMode=yes -o ConnectTimeout=10
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$work/known_hosts"
+            -o HostKeyAlgorithms=ssh-ed25519 -o IdentitiesOnly=yes -i "$work/key")
+          target="deploy@$host"
+          cat > "$work/check-live.sh" <<'CHECK'
+          set -euo pipefail
+          systemctl is-active --quiet coop-field.service
+          curl -fsS --max-time 5 http://127.0.0.1:8787/health >/dev/null
+          test "$(systemctl show wanderpaws-test.service -p LoadState --value)" = not-found
+          if getent passwd wanderpaws-test >/dev/null; then exit 1; fi
+          for path in /opt/wanderpaws-test /var/lib/wanderpaws-test /etc/systemd/system/wanderpaws-test.service; do
+            test ! -e "$path" && test ! -L "$path" || exit 1
+          done
+          sockets=$(ss -H -ltn 'sport = :8788')
+          test -z "$sockets"
+          if ps -eo comm= | grep -Ex 'rsync|restic|borg|borgbackup|rclone|duplicity' >/dev/null; then
+            echo 'Conflicting transfer or backup process detected.' >&2
+            exit 1
+          fi
+          systemctl show coop-field.service -p ActiveState -p MainPID -p ExecMainStartTimestamp
+          CHECK
+          ssh "${common[@]}" -p "$port" -T "$target" 'bash -s' < "$work/check-live.sh" > "$work/live-before"
+          cat "$work/live-before"
+          incoming=$(ssh "${common[@]}" -p "$port" -T "$target" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          available=$(df -B1 --output=avail "$HOME" | tail -n 1)
+          (( available >= 3 * 1024**3 + 46278929 + 8058 + 4096 ))
+          directory=$(mktemp -d "$HOME/.wanderpaws-test-transfer.XXXXXXXX")
+          test "$(stat -c %a "$directory")" = 700
+          basename "$directory"
+          REMOTE
+          )
+          [[ "$incoming" =~ ^\.wanderpaws-test-transfer\.[a-zA-Z0-9]{8}$ ]]
+          stage="$RUNNER_TEMP/wanderpaws-test-transfer"
+          scp "${common[@]}" -P "$port" \
+            "$stage/"{wanderpaws-test.tar.gz,wanderpaws-test-install.sh,SHA256SUMS} \
+            "$target:$incoming/"
+          ssh "${common[@]}" -p "$port" -T "$target" "bash -s -- '$incoming'" <<'REMOTE'
+          set -euo pipefail
+          cd -- "$HOME/$1"
+          test "$(stat -c %s wanderpaws-test.tar.gz)" -eq 46278929
+          test "$(stat -c %s wanderpaws-test-install.sh)" -eq 8058
+          sha256sum -c SHA256SUMS
+          chmod 0600 -- wanderpaws-test.tar.gz wanderpaws-test-install.sh SHA256SUMS
+          for file in wanderpaws-test.tar.gz wanderpaws-test-install.sh SHA256SUMS; do
+            test "$(stat -c '%a:%h' "$file")" = 600:1
+          done
+          test "$(stat -c %a .)" = 700
+          available=$(df -B1 --output=avail . | tail -n 1)
+          (( available >= 3 * 1024**3 ))
+          printf 'Staging path: %s\nFree bytes: %s\n' "$PWD" "$available"
+          stat -c '%a %s %n' -- wanderpaws-test.tar.gz wanderpaws-test-install.sh SHA256SUMS
+          REMOTE
+          ssh "${common[@]}" -p "$port" -T "$target" 'bash -s' < "$work/check-live.sh" > "$work/live-after"
+          diff -u "$work/live-before" "$work/live-after"
+          curl -fsS --max-time 8 https://phainonsmilk.ru/health >/dev/null
+          status=$(curl --http1.1 -s --max-time 4 -o /dev/null -w '%{http_code}' \
+            -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+            -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H 'Origin: https://phainonsmilk.ru' \
+            https://phainonsmilk.ru/ws || true)
+          test "$status" = 101
+          printf 'LIVE health OK, public WebSocket HTTP %s, PID and start time unchanged; TEST absent and 8788 free.\n' "$status"
+          printf 'Files staged under the deploy home in `%s`. Operator root staging is pending.\n' "$incoming" >> "$GITHUB_STEP_SUMMARY"
