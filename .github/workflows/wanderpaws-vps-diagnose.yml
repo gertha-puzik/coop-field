@@ -1,0 +1,52 @@
+name: Wanderpaws VPS diagnostics
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wanderpaws-vps-diagnostics
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The script is pinned instead of landing under deploy/vps/ on main,
+      # where adding it would trigger the production backend workflow.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: DIAGNOSTIC_SOURCE_COMMIT
+          persist-credentials: false
+      - name: Collect read-only diagnostics over SSH
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$VPS_SSH_KEY" ]]; then
+            echo '::error::Repository secret VPS_SSH_KEY is unavailable.'
+            exit 1
+          fi
+          umask 077
+          work="$(mktemp -d)"
+          trap 'rm -rf -- "$work"' EXIT
+          printf '%s\n' "$VPS_SSH_KEY" > "$work/key"
+          unset VPS_SSH_KEY
+          printf '%s\n' '89.232.184.77 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDxM5G0ydWqnLcTcPAPUWYgBRspDlaV1oQzkUO2lJzNF' > "$work/known_hosts"
+
+          result=0
+          timeout 150s ssh -F /dev/null -nN -o BatchMode=yes -o ConnectTimeout=10 \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$work/known_hosts" \
+            -o IdentitiesOnly=yes -i "$work/key" -p 22 deploy@89.232.184.77 \
+            'bash -s' < deploy/vps/wanderpaws-vps-diagnose.sh 2>&1 | tee "$work/report" || result=$?
+          {
+            printf '## Wanderpaws VPS diagnostics\n\n'
+            printf 'SSH and remote command exit status: %s\n\n' "$result"
+            sed 's/^/    /' "$work/report"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$result"
