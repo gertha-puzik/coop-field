@@ -1,3 +1,4 @@
+import { SANCTUARY_ID } from "./sanctuary.js";
 /**
  * Room domain (W4 carve, behavior-preserving): the rooms registry, per-cat
  * room state, join/leave lifecycle (one empty-room 10 min retention), spawn
@@ -344,12 +345,16 @@ function liveRoomsCount() {
 function join(ws,payload={},options={}){
   if(payload.resume===true&&normalizeRoomCode(payload.room)===TEST_ROOM&&ws.account){
     const id=lastLocationFor(activeCharacter(ws.account)?.name||ws.account.login);
-    if(knownLocation(id)){
+    if(knownLocation(id) && id !== SANCTUARY_ID){
       try{withTestLocation(id,()=>{});payload={...payload,room:locationRoom(id),resume:false};}
       catch(error){console.warn('resume location unavailable:',error.message);payload={...payload,room:TEST_ROOM,resume:false};send(ws,EV.INFO,'Предыдущая локация недоступна — возвращаем в Долину.');}
     }
   }
   const id=locationFromRoom(normalizeRoomCode(payload.room));
+  if (id === SANCTUARY_ID && !ws.wanderpawsNative) {
+    send(ws, EV.NOPLACE, { room: locationRoom(id), reason: "native_only" });
+    return;
+  }
   const from = locationFromRoom(ws.room?.code);
   if (from && id && from !== id && !options.arrival && !hasPermission(ws.account, "world")) {
     send(ws, EV.INFO, "Переход: воспользуйтесь проходом на карте.");
@@ -554,7 +559,7 @@ function roomsInfo(ws, payload = {}) {
   const list = ids.slice(0, 32).map((raw) => {
     const key = normalizeRoomCode(raw);
     // Гость простым кодом комнаты не разведает занятость закрытых комнат.
-    const ghost = requiresAccount(key) && !ws.account;
+    const ghost = (requiresAccount(key) && !ws.account) || (locationFromRoom(key) === SANCTUARY_ID && !ws.wanderpawsNative);
     const room = ghost ? null : rooms.get(key);
     return {
       id: key,

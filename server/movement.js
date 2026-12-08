@@ -23,11 +23,11 @@ import { locationFromRoom } from "./location-world.js";
 import { withTestLocation, TEST_WIDTH, TEST_HEIGHT } from "./testmap.js";
 import { testWalkable, testEntryCell, cliffBetween, terrainLevelAt, terrainPointLevelAt, terrainBodyOverlap, elevJumpOk, testElev, nearestTestCell, testPointInIsland } from "./world.js";
 
-const JUMP_ENERGY_COST = 2;
+const JUMP_ENERGY_COST = 1;
 
 function payJumpEnergy(ws,cat,now) {
   if (spendEnergy(cat.accountId,cat.characterId,JUMP_ENERGY_COST,now)) return true;
-  send(ws,EV.REFUSE,{code:"jump_energy",text:"Для прыжка нужно 2 ед. энергии."});
+  send(ws,EV.REFUSE,{code:"jump_energy",text:"Для прыжка нужна 1 ед. энергии."});
   return false;
 }
 
@@ -188,6 +188,8 @@ function freeMove(ws, payload = {}) {
   const nowGuard = Date.now();
   const jumpRequested = payload.jp === 1 || payload.jp === true;
   const continuingJump = cat.jp && nowGuard < (cat.freeJumpUntil || 0);
+  const acknowledgedJump = ws.wanderpawsNative && jumpRequested && Number.isSafeInteger(payload.jumpRequest);
+  if (acknowledgedJump && continuingJump) return;
   if (jumpRequested && !continuingJump && waterDepthFor(cat) > 1) return;
   const jumping = jumpRequested;
   if (jumping) {
@@ -223,6 +225,8 @@ function freeMove(ws, payload = {}) {
   cat.fy = ny;
   cat.fsp = Number(sprinting);
   cat.jp = Number(jumping);
+  if (acknowledgedJump)
+    send(ws, "wanderpaws-view", { jumpApproved: payload.jumpRequest });
   const depth = waterDepthFor(cat);
   cat.skillMotion = moving && !jumping && !payload.stop ? {
     at:nowGuard,kind:sprinting && depth === 0 ? "land" : previousDepth === 4 && depth === 4 ? "swim" : "walk",

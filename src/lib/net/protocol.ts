@@ -229,6 +229,7 @@ export type CoopRabHit = { zone: string; part: string; damage: number };
 
 /** Строка чата комнаты. id — кот, который написал. seq уникален в комнате. */
 export type CoopChatMessage = {
+  accountLogin?: string;
   channel?: "global" | "near";
   room?: string;
   characterId?: string;
