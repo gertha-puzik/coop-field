@@ -8,6 +8,14 @@ if [[ $# != 2 || $1 != /* || ! $2 =~ ^[0-9a-f]{64}$ ]]; then
 fi
 if (( EUID != 0 )); then echo 'This installer requires an authorized root operator' >&2; exit 1; fi
 
+incoming=/root/wanderpaws-stage
+if [[ $1 != "$incoming/wanderpaws-test.tar.gz" || $(realpath -e -- "$1") != "$1" ||
+      ! -f $1 || $(stat -c '%u:%a:%h' -- "$1") != 0:600:1 ||
+      $(stat -c '%u:%a' -- "$incoming") != 0:700 ]]; then
+  echo 'Use the root-owned staging directory (0700) and its regular archive (0600)' >&2
+  exit 1
+fi
+
 name=wanderpaws-test
 app=/opt/$name
 state=/var/lib/$name
@@ -28,6 +36,32 @@ listeners=$(ss -H -ltn 'sport = :8788')
 [[ -z $listeners ]] || { echo 'TCP/8788 already has a listener' >&2; exit 1; }
 curl -fsS --max-time 5 http://127.0.0.1:8787/health >/dev/null
 
+# Check the actual running LIVE process without printing its environment.
+live_pid=$(systemctl show coop-field.service -p MainPID --value)
+[[ $live_pid =~ ^[1-9][0-9]*$ ]]
+live_app=/opt/coop-field
+[[ $(realpath -e -- "$live_app") == "$live_app" && $(readlink -e "/proc/$live_pid/cwd") == "$live_app" ]]
+live_data=$live_app/data
+while IFS= read -r -d '' entry; do
+  case $entry in
+    DATA_DIR=*) live_data=${entry#DATA_DIR=} ;;
+    CREDENTIALS_DIRECTORY=*)
+      [[ ${entry#CREDENTIALS_DIRECTORY=} == /run/credentials/coop-field.service ]] ||
+        { echo 'Unreviewed LIVE credentials directory' >&2; exit 1; }
+      ;;
+  esac
+done < "/proc/$live_pid/environ"
+unset entry
+case $live_data in
+  "$live_app"/*) ;;
+  *) echo 'LIVE DATA_DIR is outside the protected application tree' >&2; exit 1 ;;
+esac
+[[ -d $live_data && $(realpath -e -- "$live_data") == "$live_data" ]]
+[[ -z $(systemctl show coop-field.service -p EnvironmentFiles --value) ]] ||
+  { echo 'LIVE has EnvironmentFiles; review their paths before installing TEST' >&2; exit 1; }
+aliases=$(find "$live_data" \( -type l -o -type f -links +1 \) -print -quit)
+[[ -z $aliases ]] || { echo 'LIVE data has an unreviewed link; stop for path review' >&2; exit 1; }
+
 available=$(df -B1 --output=avail /opt | tail -n 1)
 archive_size=$(stat --format=%s -- "$1")
 if (( available < archive_size + 3 * 1024 * 1024 * 1024 )); then
@@ -37,18 +71,25 @@ fi
 
 stage=$(mktemp -d /opt/.wanderpaws-test-install.XXXXXXXX)
 account_created=0
-app_created=0
-state_created=0
-unit_created=0
+app_id=
+state_id=
+unit_id=
+unit_stage=
+account_id=
+group_id=
 finished=0
+file_id() { stat -c '%d:%i' -- "$1" 2>/dev/null; }
 cleanup() {
   if (( ! finished )); then
-    if (( unit_created )); then rm -f -- "$unit"; systemctl daemon-reload || true; fi
-    if (( app_created )); then rm -rf -- "$app"; fi
-    if (( state_created )); then rmdir -- "$state" || true; fi
-    if (( account_created )); then userdel "$name" || true; fi
-    if (( account_created )) && getent group "$name" >/dev/null; then groupdel "$name" || true; fi
+    if [[ -n $unit_id && $(file_id "$unit") == "$unit_id" ]]; then
+      rm -f -- "$unit"; systemctl daemon-reload || true
+    fi
+    if [[ -n $app_id && $(file_id "$app") == "$app_id" ]]; then rm -rf -- "$app"; fi
+    if [[ -n $state_id && $(file_id "$state") == "$state_id" ]]; then rmdir -- "$state" || true; fi
+    if [[ -n $account_id && $(getent passwd "$name") == "$account_id" ]]; then userdel "$name" || true; fi
+    if [[ -n $group_id && $(getent group "$name") == "$group_id" ]]; then groupdel "$name" || true; fi
   fi
+  if [[ -n $unit_stage ]]; then rm -f -- "$unit_stage"; fi
   rm -rf -- "$stage"
 }
 trap cleanup EXIT
@@ -102,13 +143,16 @@ PY
 find "$stage/app" -type d -exec chmod 0755 {} +
 find "$stage/app" -type f -exec chmod 0644 {} +
 chmod 0755 "$stage/app/.node/bin/node"
-mv -T -- "$stage/app" "$app"
-app_created=1
+staged_app_id=$(file_id "$stage/app")
+mv -nT -- "$stage/app" "$app"
+[[ ! -e $stage/app && $(file_id "$app") == "$staged_app_id" ]]
+app_id=$staged_app_id
 
 useradd --system --user-group --no-create-home --home-dir "$state" --shell /usr/sbin/nologin "$name"
-account_created=1
+account_id=$(getent passwd "$name")
+group_id=$(getent group "$name")
 mkdir -m 0700 -- "$state"
-state_created=1
+state_id=$(file_id "$state")
 chown "$name:$name" "$state"
 runuser -u "$name" -- env -i PATH=/usr/bin:/bin "$app/.node/bin/node" --check "$app/deploy/vps/wanderpaws-test-start.mjs"
 runuser -u "$name" -- env -i PATH=/usr/bin:/bin "$app/.node/bin/node" --check "$app/server.js"
@@ -118,8 +162,12 @@ runuser -u "$name" -- env -i PATH=/usr/bin:/bin COOP_INSTANCE_CLASS=test \
   -e 'const guard = await import(process.argv[1]); guard.validateTestEnvironment(process.env);' \
   "$app/deploy/vps/wanderpaws-test-start.mjs"
 systemd-analyze verify "$app/deploy/vps/$name.service"
-install -m 0644 -- "$app/deploy/vps/$name.service" "$unit"
-unit_created=1
+unit_stage=$(mktemp "/etc/systemd/system/.$name.XXXXXXXX")
+install -m 0644 -- "$app/deploy/vps/$name.service" "$unit_stage"
+staged_unit_id=$(file_id "$unit_stage")
+ln -T -- "$unit_stage" "$unit"
+[[ $(file_id "$unit") == "$staged_unit_id" ]]
+unit_id=$staged_unit_id
 systemctl daemon-reload
 
 [[ $(systemctl show -p LoadState --value "$name.service") == loaded ]]
