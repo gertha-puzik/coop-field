@@ -1,0 +1,189 @@
+name: Wanderpaws preview release
+
+on:
+  push:
+    tags:
+      - 'build-wanderpaws-preview-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install Godot export tools
+        run: |
+          set -euo pipefail
+          version=4.6.3
+          editor="Godot_v$version-stable_linux.x86_64"
+          source="https://github.com/godotengine/godot-builds/releases/download/$version-stable"
+          templates="$HOME/.local/share/godot/export_templates/$version.stable"
+          mkdir -p "$templates"
+          curl -fsSL --retry 3 "$source/$editor.zip" -o "$RUNNER_TEMP/godot.zip"
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP"
+          curl -fsSL --retry 3 "$source/Godot_v$version-stable_export_templates.tpz" -o "$RUNNER_TEMP/templates.tpz"
+          unzip -jo "$RUNNER_TEMP/templates.tpz" templates/windows_release_x86_64.exe -d "$templates"
+          echo "GODOT_BIN=$RUNNER_TEMP/$editor" >> "$GITHUB_ENV"
+      - name: Build game and launcher
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/wanderpaws"
+          game=experiments/godot-third-person
+          launcher=experiments/wanderpaws-launcher
+          version="${GITHUB_REF_NAME#build-wanderpaws-preview-v}"
+          [[ "$version" =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]]
+          sed "s|^config/version=.*|config/version=\"$version\"|" "$game/project.godot" > "$RUNNER_TEMP/game-project.godot"
+          mv "$RUNNER_TEMP/game-project.godot" "$game/project.godot"
+          mkdir -p "$output"
+          for project in "$game" "$launcher"; do
+            "$GODOT_BIN" --headless --path "$project" --editor --import
+            "$GODOT_BIN" --headless --path "$project" --quit-after 30 > "$RUNNER_TEMP/start.log" 2>&1
+            cat "$RUNNER_TEMP/start.log"
+            ! grep -q 'ERROR' "$RUNNER_TEMP/start.log" || exit 1
+          done
+          "$GODOT_BIN" --headless --path "$game" --export-release 'Windows x86_64' "$output/Elysia3D.exe"
+          "$GODOT_BIN" --headless --path "$launcher" --export-release 'Windows x86_64' "$output/WanderpawsLauncher.exe"
+          test -s "$output/Elysia3D.exe"
+          test -s "$output/WanderpawsLauncher.exe"
+          zip -jq "$output/Elysia-3D-Windows-x64.zip" "$output/Elysia3D.exe" "$game/GODOT-LICENSES.txt" "$game/assets/renka/LICENSE.txt"
+          zip -jq "$output/Wanderpaws-Launcher-Windows-x64.zip" "$output/WanderpawsLauncher.exe" "$game/GODOT-LICENSES.txt" "$launcher/README.md"
+      - name: Build incremental update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/wanderpaws"
+          target="${GITHUB_REF_NAME#build-wanderpaws-preview-v}"
+          base="$(gh release list --limit 100 --json tagName --jq '.[].tagName' |
+            awk -v target="$target" '/^wanderpaws-preview-v[0-9]+\.[0-9]+\.[0-9]+$/ {
+              sub(/^wanderpaws-preview-v/, "")
+              split($0, a, "."); split(target, b, ".")
+              if (a[1]+0 < b[1]+0 || (a[1]+0 == b[1]+0 && (a[2]+0 < b[2]+0 ||
+                (a[2]+0 == b[2]+0 && a[3]+0 < b[3]+0)))) print
+            }' | sort -V | tail -n 1)"
+          if [ -z "$base" ]; then
+            exit 0
+          fi
+          patch="$output/Elysia-3D-Delta-from-v$base.zip"
+          old="$RUNNER_TEMP/previous.zip"
+          if ! gh release download "wanderpaws-preview-v$base" --pattern Elysia-3D-Windows-x64.zip --output "$old"; then
+            echo "Previous archive unavailable; publishing full package."
+            exit 0
+          fi
+          python3 experiments/wanderpaws-launcher/build_delta.py "$old" "$output/Elysia3D.exe" "$patch"
+          if [ "$(stat -c %s "$patch")" -ge "$(stat -c %s "$output/Elysia-3D-Windows-x64.zip")" ]; then
+            rm "$patch"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows
+          path: ${{ runner.temp }}/wanderpaws/*.zip
+          compression-level: 0
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install Godot export tools
+        run: |
+          set -euo pipefail
+          version=4.6.3
+          source="https://github.com/godotengine/godot-builds/releases/download/$version-stable"
+          tools="$RUNNER_TEMP/godot-mac"
+          templates="$HOME/Library/Application Support/Godot/export_templates/$version.stable"
+          mkdir -p "$tools" "$templates"
+          curl -fsSL --retry 3 "$source/Godot_v$version-stable_macos.universal.zip" -o "$RUNNER_TEMP/godot-mac.zip"
+          ditto -x -k "$RUNNER_TEMP/godot-mac.zip" "$tools"
+          curl -fsSL --retry 3 "$source/Godot_v$version-stable_export_templates.tpz" -o "$RUNNER_TEMP/templates-mac.tpz"
+          unzip -jo "$RUNNER_TEMP/templates-mac.tpz" templates/macos.zip -d "$templates"
+          echo "GODOT_BIN=$tools/Godot.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
+      - name: Export universal apps and smoke-test installation
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/wanderpaws"
+          bundles="$RUNNER_TEMP/wanderpaws-apps"
+          game=experiments/godot-third-person
+          launcher=experiments/wanderpaws-launcher
+          version="${GITHUB_REF_NAME#build-wanderpaws-preview-v}"
+          [[ "$version" =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]]
+          sed "s|^config/version=.*|config/version=\"$version\"|" "$game/project.godot" > "$RUNNER_TEMP/game-project.godot"
+          mv "$RUNNER_TEMP/game-project.godot" "$game/project.godot"
+          mkdir -p "$output" "$bundles"
+          for project in "$game" "$launcher"; do
+            "$GODOT_BIN" --headless --path "$project" --editor --import
+          done
+          "$GODOT_BIN" --headless --path "$game" --export-release 'macOS Universal' "$bundles/Elysia3D.app"
+          "$GODOT_BIN" --headless --path "$launcher" --export-release 'macOS Universal' "$bundles/WanderpawsLauncher.app"
+          for app in "$bundles/"*.app; do
+            codesign --verify --deep --strict "$app"
+            executable="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")"
+            lipo "$app/Contents/MacOS/$executable" -verify_arch arm64 x86_64
+            "$app/Contents/MacOS/$executable" --headless --quit-after 30 > "$RUNNER_TEMP/start-mac.log" 2>&1
+            cat "$RUNNER_TEMP/start-mac.log"
+            ! grep -q 'ERROR' "$RUNNER_TEMP/start-mac.log" || exit 1
+          done
+          (cd "$bundles" && zip -0qry "$output/Elysia-3D-macOS-Universal.zip" Elysia3D.app)
+          cp "$game/GODOT-LICENSES.txt" "$launcher/README.md" "$bundles/"
+          (cd "$bundles" && zip -qry "$output/Wanderpaws-Launcher-macOS-Universal.zip" WanderpawsLauncher.app GODOT-LICENSES.txt README.md)
+          WANDERPAWS_MAC_ARCHIVE="$output/Elysia-3D-macOS-Universal.zip" \
+          WANDERPAWS_MAC_INSTALL="$RUNNER_TEMP/wanderpaws-install-test" \
+            "$GODOT_BIN" --headless --path "$launcher" --script "$GITHUB_WORKSPACE/$launcher/tests/install_macos.gd"
+          installed="$RUNNER_TEMP/wanderpaws-install-test/Elysia3D.app"
+          executable="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$installed/Contents/Info.plist")"
+          test -x "$installed/Contents/MacOS/$executable"
+          "$installed/Contents/MacOS/$executable" --headless --quit-after 30 > "$RUNNER_TEMP/installed-mac.log" 2>&1
+          cat "$RUNNER_TEMP/installed-mac.log"
+          ! grep -q 'ERROR' "$RUNNER_TEMP/installed-mac.log" || exit 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos
+          path: ${{ runner.temp }}/wanderpaws/*.zip
+          compression-level: 0
+
+  release:
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/wanderpaws
+          merge-multiple: true
+      - name: Build macOS incremental update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/wanderpaws"
+          target="${GITHUB_REF_NAME#build-wanderpaws-preview-v}"
+          base="$(gh release list --limit 100 --json tagName --jq '.[].tagName' |
+            sed -n 's/^wanderpaws-preview-v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' |
+            sort -Vr | while read -r candidate; do
+              if [ "$candidate" != "$target" ] && [ "$(printf '%s\n' "$candidate" "$target" | sort -V | head -1)" = "$candidate" ] &&
+                gh release view "wanderpaws-preview-v$candidate" --json assets --jq '.assets[].name' | grep -Fxq 'Elysia-3D-macOS-Universal.zip'; then
+                echo "$candidate"
+                break
+              fi
+            done)"
+          [ -n "$base" ] || exit 0
+          old="$RUNNER_TEMP/previous-mac.zip"
+          gh release download "wanderpaws-preview-v$base" --pattern Elysia-3D-macOS-Universal.zip --output "$old"
+          patch="$output/Elysia-3D-macOS-Delta-from-v$base.zip"
+          python3 experiments/wanderpaws-launcher/build_delta.py "$old" "$output/Elysia-3D-macOS-Universal.zip" "$patch" --raw-archive
+          if [ "$(stat -c %s "$patch")" -ge "$(stat -c %s "$output/Elysia-3D-macOS-Universal.zip")" ]; then
+            rm "$patch"
+          fi
+      - name: Publish preview release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#build-wanderpaws-preview-v}"
+          [[ "$version" =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]]
+          gh release create "wanderpaws-preview-v$version" "$RUNNER_TEMP"/wanderpaws/*.zip \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Wanderpaws · тестовая сборка v$version" \
+            --notes "Версия игры отображается внизу бокового меню. Исправлена видимость нарисованной травы в редакторе и смягчена рябь воды при ветре и грозе."

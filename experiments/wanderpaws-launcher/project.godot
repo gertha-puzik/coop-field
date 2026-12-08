@@ -1,0 +1,20 @@
+config_version=5
+
+[application]
+config/name="Wanderpaws Launcher"
+config/icon="res://assets/paw.svg"
+config/windows_native_icon="res://assets/paw.ico"
+run/main_scene="res://launcher.tscn"
+config/features=PackedStringArray("4.6", "GL Compatibility")
+
+[display]
+window/size/viewport_width=1160
+window/size/viewport_height=740
+window/size/window_width_override=1160
+window/size/window_height_override=740
+window/stretch/mode="canvas_items"
+
+[rendering]
+textures/vram_compression/import_etc2_astc=true
+renderer/rendering_method="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.11, 0.12, 0.07, 1)

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="366" height="176" viewBox="0 0 366 176">
+ <defs>
+  <linearGradient id="plate" x2="100%" y2="100%" gradientUnits="objectBoundingBox"><stop stop-color="#4e303f"/><stop offset=".76" stop-color="#241d2e"/></linearGradient>
+  <linearGradient id="comfort" x2="0%" y2="100%" gradientUnits="objectBoundingBox"><stop stop-color="#452838"/><stop offset="1" stop-color="#2c2031"/></linearGradient>
+  <linearGradient id="scale" x2="0%" y2="100%" gradientUnits="objectBoundingBox"><stop stop-color="#2c9bff"/><stop offset=".5" stop-color="#bd5fe2"/><stop offset="1" stop-color="#ff4355"/></linearGradient>
+ </defs>
+ <rect x="3" y="25" width="358" height="134" rx="23" fill="url(#plate)" stroke="#321f2e" stroke-width="6"/>
+ <rect x="3" y="25" width="358" height="134" rx="23" fill="none" stroke="#eac398" stroke-width="2"/>
+ <rect x="9" y="31" width="346" height="122" rx="17" fill="none" stroke="#ca9768" stroke-opacity=".58" stroke-dasharray="4 3"/>
+ <path d="M24 16q1 7 8 8-7 1-8 8-1-7-8-8 7-1 8-8Z" fill="#ffe098"/>
+ <rect x="18" y="115" width="237" height="28" rx="13" fill="#201728" stroke="#694a5c"/>
+ <rect x="29" y="124" width="155" height="10" fill="#382944"/>
+ <rect x="269" y="3" width="85" height="170" rx="34" fill="url(#comfort)" stroke="#f1c99d" stroke-width="2"/>
+ <rect x="304" y="55" width="15" height="85" rx="7.5" fill="url(#scale)" stroke="#171027"/>
+ <path d="M298 55h5m-5 11h5m-5 11h5m-5 11h5m-5 11h5m-5 11h5m-5 11h5m-5 11h5 M320 55h5m-5 11h5m-5 11h5m-5 11h5m-5 11h5m-5 11h5m-5 11h5m-5 11h5" stroke="#d6a070"/>
+</svg>

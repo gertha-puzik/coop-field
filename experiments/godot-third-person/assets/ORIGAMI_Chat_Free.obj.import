@@ -1,0 +1,25 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://b16c2133gfr4s"
+path="res://.godot/imported/ORIGAMI_Chat_Free.obj-9abd9afd50b3e9538f8fed8018794ad3.mesh"
+
+[deps]
+
+files=["res://.godot/imported/ORIGAMI_Chat_Free.obj-9abd9afd50b3e9538f8fed8018794ad3.mesh"]
+
+source_file="res://assets/ORIGAMI_Chat_Free.obj"
+dest_files=["res://.godot/imported/ORIGAMI_Chat_Free.obj-9abd9afd50b3e9538f8fed8018794ad3.mesh", "res://.godot/imported/ORIGAMI_Chat_Free.obj-9abd9afd50b3e9538f8fed8018794ad3.mesh"]
+
+[params]
+
+generate_tangents=true
+generate_lods=true
+generate_shadow_mesh=true
+generate_lightmap_uv2=false
+generate_lightmap_uv2_texel_size=0.2
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+force_disable_mesh_compression=false

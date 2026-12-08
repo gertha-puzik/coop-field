@@ -521,17 +521,22 @@ export function startServer() {
   const wss = new WebSocketServer({
     server,
     maxPayload: MAX_PAYLOAD,
-    verifyClient(info) {
+    verifyClient(info, done) {
+      const testProtocol = process.env.WANDERPAWS_TEST_PROTOCOL;
+      if (testProtocol && (info.req.headers["x-wanderpaws-branch"] !== "test" ||
+          info.req.headers["x-wanderpaws-protocol"] !== testProtocol)) {
+        return done(false, 426, "Wanderpaws TEST branch or protocol mismatch");
+      }
       // B1: Origin на upgrade — ПАРА (origin, класс destination-хоста).
       // Отсутствие Origin допускается (гость-геймплей, originless-скрипты;
       // cookie-аутентифицированные кадры register/login на public/elyria
       // добьёт handleAuthFrame), но REQUIRE_ORIGIN=1 сохраняет старый смысл.
       const origin = info.origin || "";
-      if (!origin) return !REQUIRE_ORIGIN;
+      if (!origin) return done(!REQUIRE_ORIGIN);
       const destClass = siteClassOfRequest(info.req);
       const ok = originAllowedHere(origin, destClass);
       if (!ok) console.warn("ws origin rejected:", origin);
-      return ok;
+      done(ok);
     },
   });
 
