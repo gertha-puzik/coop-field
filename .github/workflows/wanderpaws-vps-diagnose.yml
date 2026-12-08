@@ -37,13 +37,53 @@ jobs:
           trap 'rm -rf -- "$work"' EXIT
           printf '%s\n' "$VPS_SSH_KEY" > "$work/key"
           unset VPS_SSH_KEY
-          printf '%s\n' '89.232.184.77 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDxM5G0ydWqnLcTcPAPUWYgBRspDlaV1oQzkUO2lJzNF' > "$work/known_hosts"
+          host=157.22.213.97
+          port=22
+          fingerprint='SHA256:2aDSfaj3E13t1FKcv9CWhNv/Qe/FrqpKeealDoaAWtI'
+          if ! ssh-keyscan -T 8 -p "$port" -t ed25519 "$host" > "$work/known_hosts" 2>/dev/null ||
+            [[ "$(ssh-keygen -E sha256 -lf "$work/known_hosts" | awk '{print $2}')" != "$fingerprint" ]]; then
+            echo '::error::Unable to verify the VPS ED25519 host key against the trusted fingerprint.'
+            exit 1
+          fi
+
+          cat > "$work/resource-samples.sh" <<'REMOTE'
+          printf '\n### LIVE cgroup and passive resource samples\n'
+          unit=coop-field.service
+          live_cgroup=$(systemctl show "$unit" -p ControlGroup --value)
+          systemctl show "$unit" -p ActiveState -p MemoryCurrent -p MemoryPeak -p MemoryHigh -p MemoryMax -p MemorySwapMax -p IOWeight -p NRestarts
+          systemctl show -p Version --value
+          for sample in 1 2 3; do
+            printf '\nSample %s at %s\n' "$sample" "$(date -u +%FT%TZ)"
+            awk '/^MemAvailable:|^SwapTotal:|^SwapFree:/' /proc/meminfo
+            awk '/^pswpin |^pswpout |^oom_kill /' /proc/vmstat
+            for resource in cpu memory io; do
+              if [[ -r /proc/pressure/$resource ]]; then
+                printf '%s PSI: ' "$resource"
+                cat "/proc/pressure/$resource"
+              fi
+            done
+            if [[ $live_cgroup == /* ]]; then
+              for metric in memory.current memory.peak memory.swap.current memory.events; do
+                file="/sys/fs/cgroup$live_cgroup/$metric"
+                if [[ -r $file ]]; then printf '%s:\n' "$metric"; cat "$file"; fi
+              done
+            fi
+            if command -v jq >/dev/null; then
+              health=$(curl -fsS --max-time 5 http://127.0.0.1:8787/health)
+              printf '%s\n' "$health" | jq -c '{ok, rooms: (if (.rooms | type) == "array" then (.rooms | length) elif (.rooms | type) == "number" then .rooms else null end)}'
+            else
+              echo 'Room count unavailable (jq missing).'
+            fi
+            if [[ $sample != 3 ]]; then sleep 5; fi
+          done
+          REMOTE
 
           result=0
-          timeout 150s ssh -F /dev/null -T -o BatchMode=yes -o ConnectTimeout=10 \
-            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$work/known_hosts" \
-            -o IdentitiesOnly=yes -i "$work/key" -p 22 deploy@89.232.184.77 \
-            'bash -s' < deploy/vps/wanderpaws-vps-diagnose.sh 2>&1 | tee "$work/report" || result=$?
+          cat deploy/vps/wanderpaws-vps-diagnose.sh "$work/resource-samples.sh" |
+            timeout 150s ssh -F /dev/null -T -o BatchMode=yes -o ConnectTimeout=10 \
+              -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$work/known_hosts" \
+              -o HostKeyAlgorithms=ssh-ed25519 -o IdentitiesOnly=yes -i "$work/key" \
+              -p "$port" "deploy@$host" 'bash -s' 2>&1 | tee "$work/report" || result=$?
           {
             printf '## Wanderpaws VPS diagnostics\n\n'
             printf 'SSH and remote command exit status: %s\n\n' "$result"
