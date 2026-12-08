@@ -319,7 +319,7 @@ func _process(delta: float) -> void:
 				pivot = origin + ray * maxf(0.0, (pivot.y - origin.y) / ray.y)
 			var distance := clampf(camera.size * 0.78, 34.0, 62.0) if camera.projection == Camera3D.PROJECTION_ORTHOGONAL else 34.0
 			terrain.ground_grass.set_editor_view(Vector2(pivot.x, pivot.z), distance)
-		water_reflection.update_water(terrain, player, get_viewport().get_camera_3d(), atmosphere.wind.precipitation > 0.025, workshop.active, delta, workshop.active or pause_menu.water_reflections.button_pressed, atmosphere.environment.ambient_light_energy, atmosphere.wind.precipitation)
+		water_reflection.update_water(terrain, player, get_viewport().get_camera_3d(), atmosphere.wind.precipitation > 0.025, workshop.active, delta, workshop.active or pause_menu.water_reflections.button_pressed, atmosphere.environment.ambient_light_energy, atmosphere.wind.precipitation, atmosphere.wind.breeze)
 		terrain.ground_grass.update_contact(player.global_position, not workshop.active and player.is_on_floor() and not player.swimming, delta)
 	fireflies.update_swarms(terrain if terrain is Valley else null, workshop.orbit_center if workshop.active else player.global_position, atmosphere.firefly_night, delta)
 	var wind: float = atmosphere.wind.strength * (1.0 - float(player.zone_effects.get("weather_audio", 0.0)) * 0.85)

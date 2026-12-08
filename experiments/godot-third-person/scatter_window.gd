@@ -3,7 +3,8 @@ extends PopupPanel
 const Valley := preload("res://valley.gd")
 const Olive := preload("res://olive_theme.gd")
 const Kit := preload("res://kit_catalog.gd")
-const OVERLAY_LAYER := 1 << 19
+# Keep preview geometry separate from grass and weather on layer 20.
+const OVERLAY_LAYER := 1 << 17
 
 var editor: CanvasLayer
 var brush: VBoxContainer

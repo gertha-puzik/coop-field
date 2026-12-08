@@ -2,6 +2,7 @@ config_version=5
 
 [application]
 config/name="Вандерпавс"
+config/version="0.1.80"
 config/icon="res://assets/paw.svg"
 config/windows_native_icon="res://assets/paw.ico"
 run/main_scene="res://world.tscn"

@@ -32,6 +32,10 @@ jobs:
           output="$RUNNER_TEMP/wanderpaws"
           game=experiments/godot-third-person
           launcher=experiments/wanderpaws-launcher
+          version="${GITHUB_REF_NAME#build-wanderpaws-preview-v}"
+          [[ "$version" =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]]
+          sed "s|^config/version=.*|config/version=\"$version\"|" "$game/project.godot" > "$RUNNER_TEMP/game-project.godot"
+          mv "$RUNNER_TEMP/game-project.godot" "$game/project.godot"
           mkdir -p "$output"
           for project in "$game" "$launcher"; do
             "$GODOT_BIN" --headless --path "$project" --editor --import
@@ -102,6 +106,10 @@ jobs:
           bundles="$RUNNER_TEMP/wanderpaws-apps"
           game=experiments/godot-third-person
           launcher=experiments/wanderpaws-launcher
+          version="${GITHUB_REF_NAME#build-wanderpaws-preview-v}"
+          [[ "$version" =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]]
+          sed "s|^config/version=.*|config/version=\"$version\"|" "$game/project.godot" > "$RUNNER_TEMP/game-project.godot"
+          mv "$RUNNER_TEMP/game-project.godot" "$game/project.godot"
           mkdir -p "$output" "$bundles"
           for project in "$game" "$launcher"; do
             "$GODOT_BIN" --headless --path "$project" --editor --import
@@ -178,4 +186,4 @@ jobs:
           gh release create "wanderpaws-preview-v$version" "$RUNNER_TEMP"/wanderpaws/*.zip \
             --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Wanderpaws · тестовая сборка v$version" \
-            --notes "Оливковые интерфейсы, каналы чата, общие навыки и дополнительный шрифт. Windows и macOS получают отдельные полные сборки и совместимые патчи."
+            --notes "Версия игры отображается внизу бокового меню. Исправлена видимость нарисованной травы в редакторе и смягчена рябь воды при ветре и грозе."

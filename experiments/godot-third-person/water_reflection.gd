@@ -1,6 +1,7 @@
 extends Node
 
-const OMIT_LAYERS := (1 << 18) | (1 << 19)
+const ScatterWindow := preload("res://scatter_window.gd")
+const OMIT_LAYERS := ScatterWindow.OVERLAY_LAYER | (1 << 18) | (1 << 19)
 const REFRESH_INTERVAL := 1.0 / 15.0
 const RIPPLE_LIFETIME := 0.95
 const MAX_RIPPLES := 8
@@ -14,6 +15,7 @@ var last_step := Vector2.INF
 var last_view := Transform3D.IDENTITY
 var last_projection := Projection()
 var last_plane := INF
+var wind_uv_offset := Vector2.ZERO
 
 func _ready() -> void:
 	viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -25,7 +27,7 @@ func _ready() -> void:
 	camera.make_current()
 	ripples.resize(MAX_RIPPLES)
 
-func update_water(terrain: Node3D, player: Node3D, source: Camera3D, raining: bool, editor: bool, delta: float, reflections_allowed := true, ambient_energy := 0.45, precipitation := 0.65) -> void:
+func update_water(terrain: Node3D, player: Node3D, source: Camera3D, raining: bool, editor: bool, delta: float, reflections_allowed := true, ambient_energy := 0.45, precipitation := 0.65, breeze := Vector2.ZERO) -> void:
 	if target != terrain:
 		target = terrain
 		ripples.fill(Vector4(0.0, 0.0, 0.0, RIPPLE_LIFETIME))
@@ -34,6 +36,9 @@ func update_water(terrain: Node3D, player: Node3D, source: Camera3D, raining: bo
 	if not is_instance_valid(terrain) or not terrain.pond_material or source == null:
 		return
 	var water: ShaderMaterial = terrain.pond_material
+	# Integrate the changing wind so a gust cannot jump to a new wave phase.
+	wind_uv_offset = (wind_uv_offset + breeze.limit_length() * (0.003 * delta)).posmod(1.0)
+	water.set_shader_parameter("wind_uv_offset", wind_uv_offset)
 	water.set_shader_parameter("rain_ripples", raining)
 	water.set_shader_parameter("weather_rain", clampf(precipitation, 0.0, 1.0))
 	water.set_shader_parameter("water_scene_light", clampf(ambient_energy * 1.6, 0.23, 1.0))

@@ -11,6 +11,7 @@ uniform float reflection_wave_distortion : hint_range(0.0, 1.0, 0.01) = 0.15;
 uniform float reflection_blur : hint_range(0.0, 1.0, 0.01) = 0.19;
 uniform bool rain_ripples = false;
 uniform float weather_rain = 0.65;
+uniform vec2 wind_uv_offset;
 uniform float water_scene_light = 0.72;
 uniform vec4 player_ripples[8];
 
@@ -139,13 +140,12 @@ void vertex() {
 
 void fragment() {
 	// 1. Normais de superfície em duas camadas cruzadas
-	vec2 weather_drift = weather_wind.xz * 0.012;
-	vec2 uv_offset1 = UV * wave_scale + TIME * (wave_speed + weather_drift);
+	vec2 uv_offset1 = UV * wave_scale + TIME * wave_speed + wind_uv_offset;
 	vec2 uv_offset2 = UV * (wave_scale * 1.35) - TIME * (wave_speed * 0.75) + vec2(0.37, 0.61);
 	vec3 n1 = texture(wave_noise_texture, uv_offset1).rgb;
 	vec3 n2 = texture(wave_noise_texture, uv_offset2).rgb;
 	vec3 blended_normal_map = normalize(mix(n1, n2, 0.5));
-	vec2 normal_distortion = (blended_normal_map.xy * 2.0 - 1.0) * normal_strength * (1.0 + length(weather_wind) * 0.5);
+	vec2 normal_distortion = (blended_normal_map.xy * 2.0 - 1.0) * normal_strength * (1.0 + clamp(length(weather_wind), 0.0, 1.0) * 0.12);
 
 	// 2. Posição 3D da superfície da água e do fundo REAL (sem distorção)
 	float raw_depth_unrefracted = textureLod(depth_texture, SCREEN_UV, 0.0).r;
@@ -168,7 +168,8 @@ void fragment() {
 	vec2 rain_wake = vec2(0.0);
 	float rain_crest = 0.0;
 	if (rain_ripples) {
-		vec2 grid = surface_world_pos.xz * mix(1.9, 3.3, weather_rain);
+		// Keep drop positions fixed as precipitation changes.
+		vec2 grid = surface_world_pos.xz * 2.8;
 		vec2 seed = hash2(floor(grid));
 		float age = fract(TIME * (1.5 + seed.x * 0.35) + seed.y);
 		vec2 drop = fract(grid) - (vec2(0.33) + seed * 0.34);
@@ -178,7 +179,7 @@ void fragment() {
 		float footprint = max(length(dFdx(grid)), length(dFdy(grid)));
 		rain_crest = (1.0 - smoothstep(0.009, 0.036 + min(footprint, 0.06), edge)) *
 			fade * (1.0 - smoothstep(0.14, 0.30, footprint));
-		rain_wake = ring_gradient(drop, radius, fade * 0.44);
+		rain_wake = ring_gradient(drop, radius, fade * 0.30 * weather_rain);
 	}
 	normal_distortion += wake + rain_wake;
 
@@ -271,8 +272,8 @@ void fragment() {
 		vec4 clip = reflection_projection * vec4(surface_world_pos.x, still_water_height, surface_world_pos.z, 1.0);
 		vec2 reflection_uv = clip.xy / max(clip.w, 0.001) * vec2(0.5, -0.5) + 0.5;
 		reflection_uv += contact_fade * (
-			(normal_distortion - wake) * (rain_ripples ? 0.021 : 0.009) * mix(1.0, 0.04, deep_basin) +
-			reflected_ripple * reflection_wave_distortion * (rain_ripples ? 0.028 : 0.019) * mix(1.0, 0.04, deep_basin) +
+			(normal_distortion - wake) * mix(0.009, 0.014, weather_rain) * mix(1.0, 0.04, deep_basin) +
+			reflected_ripple * reflection_wave_distortion * mix(0.019, 0.024, weather_rain) * mix(1.0, 0.04, deep_basin) +
 			wake * 0.012
 		);
 		float edge = min(min(reflection_uv.x, reflection_uv.y), 1.0 - max(reflection_uv.x, reflection_uv.y));

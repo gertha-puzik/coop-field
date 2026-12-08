@@ -119,6 +119,17 @@ func _ready() -> void:
 		entry_requested.emit())
 	_button(main_menu, "Выйти из игры", func() -> void: get_tree().quit())
 
+	var spacer := Control.new()
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	main_menu.add_child(spacer)
+	var version := Label.new()
+	version.name = "GameVersion"
+	version.text = "Версия игры %s" % ProjectSettings.get_setting("application/config/version")
+	version.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	version.add_theme_font_size_override("font_size", 16)
+	main_menu.add_child(version)
+
 	var center := CenterContainer.new()
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.add_child(center)
