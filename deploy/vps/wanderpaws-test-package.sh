@@ -25,6 +25,7 @@ if [[ -n $(find "$app" -mindepth 1 ! -type f ! -type d -print -quit) ]]; then
 fi
 (
   set -o noclobber
-  tar -czf - -C "$app" . > "$archive"
+  LC_ALL=C tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+    -cf - -C "$app" . | gzip -n > "$archive"
 )
 sha256sum -- "$archive"
